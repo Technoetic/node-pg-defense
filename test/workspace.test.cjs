@@ -1,0 +1,152 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { scanProject, atomicApply, restoreLatest, digest } = require('../lib/workspace.cjs');
+
+function project(t, dependencies = { pg: '8' }) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-defense-workspace-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'fixture', dependencies }));
+  return root;
+}
+
+test('only a Node project with PostgreSQL evidence is accepted', (t) => {
+  const root = project(t, { mysql2: '3' });
+  assert.throws(() => scanProject(root), /PostgreSQL/);
+  fs.writeFileSync(path.join(root, 'schema.prisma'), 'datasource db {\n provider = "postgresql"\n}\n');
+  assert.doesNotThrow(() => scanProject(root));
+});
+
+test('ignores binaries, ignored git files and vendored source', (t) => {
+  const root = project(t);
+  if (spawnSync('git', ['init', '-q', root]).status !== 0) return t.skip('git unavailable');
+  fs.writeFileSync(path.join(root, '.gitignore'), 'ignored.js\n');
+  for (const name of ['kept.js', 'ignored.js', '.env', 'vendor/a.js']) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), 'hello');
+  }
+  assert.deepEqual(
+    scanProject(root)
+      .files.map((f) => f.path)
+      .sort(),
+    ['kept.js', 'package.json'],
+  );
+});
+
+test('a change set can be restored and keeps unrelated files', (t) => {
+  const root = project(t);
+  fs.writeFileSync(path.join(root, 'service.js'), 'original\r\n');
+  fs.writeFileSync(path.join(root, 'later.js'), 'other');
+  const p = { path: 'service.js', before: 'original\r\n', after: 'updated\r\n' };
+  const tx = atomicApply(root, [p]);
+  assert.ok(tx);
+  assert.equal(fs.readFileSync(path.join(root, p.path), 'utf8'), p.after);
+  assert.equal(restoreLatest(root).count, 1);
+  assert.equal(fs.readFileSync(path.join(root, p.path), 'utf8'), p.before);
+  assert.equal(fs.readFileSync(path.join(root, 'later.js'), 'utf8'), 'other');
+  assert.equal(restoreLatest(root).count, 0);
+});
+
+test('a selected application does not inherit another package’s PostgreSQL schema', (t) => {
+  const root = project(t, { mysql2: '3' });
+  const sub = path.join(root, 'examples', 'other');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, 'package.json'), '{"private":true}');
+  fs.writeFileSync(path.join(sub, 'schema.prisma'), 'datasource db { provider = "postgresql" }');
+  assert.throws(() => scanProject(root), /PostgreSQL/);
+});
+
+test('selected CI and database configuration is inspectable, never an edit target', (t) => {
+  const root = project(t);
+  fs.mkdirSync(path.join(root, '.github', 'workflows'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'name: tests');
+  fs.writeFileSync(path.join(root, 'compose.yaml'), 'services: {}');
+  fs.writeFileSync(path.join(root, 'private.yaml'), 'secret: omitted');
+  fs.writeFileSync(path.join(root, '.env'), 'omitted');
+  const files = scanProject(root).files.map((f) => f.path);
+  assert.ok(files.includes('.github/workflows/ci.yml'));
+  assert.ok(files.includes('compose.yaml'));
+  assert.ok(!files.includes('private.yaml'));
+  assert.throws(() =>
+    atomicApply(root, [{ path: '.github/workflows/ci.yml', before: 'name: tests', after: 'new' }]),
+  );
+});
+
+test('preflight and restore refuse a changed file without partial writes', (t) => {
+  const root = project(t);
+  for (const n of ['a.js', 'b.js']) fs.writeFileSync(path.join(root, n), 'a');
+  const changes = ['a.js', 'b.js'].map((p) => ({ path: p, before: 'a', after: 'b' }));
+  fs.writeFileSync(path.join(root, 'b.js'), 'user edit');
+  assert.throws(() => atomicApply(root, changes), /changed|conflict/i);
+  assert.equal(fs.readFileSync(path.join(root, 'a.js'), 'utf8'), 'a');
+  fs.writeFileSync(path.join(root, 'b.js'), 'a');
+  atomicApply(root, changes);
+  fs.writeFileSync(path.join(root, 'b.js'), 'later edit');
+  assert.throws(() => restoreLatest(root), /changed|conflict/i);
+  assert.equal(fs.readFileSync(path.join(root, 'a.js'), 'utf8'), 'b');
+});
+
+test('rejects attempts to write outside the project or into repository metadata', (t) => {
+  const root = project(t);
+  for (const p of [
+    '../escape.js',
+    '.git/hooks/pre-commit.js',
+    'node_modules/source.js',
+    'bad:stream.js',
+  ]) {
+    assert.throws(() => atomicApply(root, [{ path: p, before: '', after: 'x' }]));
+  }
+});
+
+test('pg package aliases and local overrides are never accepted as the official driver', (t) => {
+  const root = project(t, { pg: 'npm:other-driver@1' });
+  assert.throws(() => scanProject(root), /PostgreSQL/);
+  const manifest = path.join(root, 'package.json');
+  fs.writeFileSync(
+    manifest,
+    JSON.stringify({ dependencies: { pg: '8', postgres: '3' }, overrides: { pg: 'file:shim' } }),
+  );
+  assert.equal(scanProject(root).canTransformPg, false);
+  fs.writeFileSync(manifest, JSON.stringify({ dependencies: { pg: '8', postgres: '3' } }));
+  fs.writeFileSync(
+    path.join(root, 'package-lock.json'),
+    JSON.stringify({ packages: { 'node_modules/pg': { name: 'other-driver', version: '1.0.0' } } }),
+  );
+  assert.equal(scanProject(root).canTransformPg, false);
+});
+
+test('a transformation cannot create an un-restorable oversized file', (t) => {
+  const root = project(t);
+  fs.writeFileSync(path.join(root, 'app.js'), 'a');
+  assert.throws(
+    () => atomicApply(root, [{ path: 'app.js', before: 'a', after: 'b'.repeat(4 * 1024 * 1024 + 1) }]),
+    /size|large/i,
+  );
+  assert.equal(fs.readFileSync(path.join(root, 'app.js'), 'utf8'), 'a');
+});
+
+test('a package embedded in another JS workspace requires workspace-aware driver review', (t) => {
+  const parent = project(t, {});
+  const child = path.join(parent, 'packages', 'service');
+  fs.mkdirSync(child, { recursive: true });
+  fs.writeFileSync(path.join(child, 'package.json'), '{"dependencies":{"pg":"8"}}');
+  const projectState = scanProject(child);
+  assert.equal(projectState.stack, 'pg');
+  assert.equal(projectState.canTransformPg, false);
+});
+
+test('two changes at the same clock tick are restored in reverse apply order', (t) => {
+  const root = project(t);
+  const f = path.join(root, 'app.js');
+  fs.writeFileSync(f, 'first');
+  t.mock.method(Date, 'now', () => 1800000000000);
+  const first = atomicApply(root, [{ path: 'app.js', before: 'first', after: 'second' }]);
+  const second = atomicApply(root, [{ path: 'app.js', before: 'second', after: 'third' }]);
+  assert.ok(Number(second.slice(0, 13)) > Number(first.slice(0, 13)));
+  assert.equal(restoreLatest(root).transaction, second);
+  assert.equal(restoreLatest(root).transaction, first);
+  assert.equal(fs.readFileSync(f, 'utf8'), 'first');
+});

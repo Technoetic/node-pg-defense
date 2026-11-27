@@ -1,0 +1,51 @@
+name: Verify
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['22.16.0', '24']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: node --test
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: example-for-ephemeral-ci
+          POSTGRES_DB: fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install the CI fixture driver outside the plugin
+        run: npm install --prefix "$RUNNER_TEMP/fixture-driver" --ignore-scripts --no-audit --no-fund pg@8.23.1
+      - name: Compare query results using the ephemeral database
+        env:
+          PORT: ${{ job.services.postgres.ports[5432] }}
+          NPD_FIXTURE_PASSWORD: example-for-ephemeral-ci
+        run: node scripts/verify-postgres.cjs --disposable "postgres://fixture@127.0.0.1:$PORT/fixture" --pg-module "$RUNNER_TEMP/fixture-driver/node_modules/pg"

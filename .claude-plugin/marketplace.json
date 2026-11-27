@@ -1,0 +1,15 @@
+{
+  "name": "node-pg-defense-local",
+  "description": "Node.js and PostgreSQL query refactoring with a 30-control defensive review.",
+  "owner": {
+    "name": "Technoetic"
+  },
+  "plugins": [
+    {
+      "name": "node-pg-defense",
+      "source": "./",
+      "description": "Refactor Node.js PostgreSQL access and review 30 SQL injection defense controls.",
+      "version": "0.1.0"
+    }
+  ]
+}

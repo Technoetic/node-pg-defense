@@ -1,0 +1,20 @@
+{
+  "name": "node-pg-defense-local",
+  "interface": {
+    "displayName": "Node PG Defense"
+  },
+  "plugins": [
+    {
+      "name": "node-pg-defense",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Coding"
+    }
+  ]
+}

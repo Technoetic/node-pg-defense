@@ -1,0 +1,17 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "node-pg-defense",
+  "displayName": "Node PG Defense",
+  "version": "0.1.0",
+  "description": "Refactor Node.js PostgreSQL access and review 30 SQL injection defense controls.",
+  "author": {
+    "name": "Technoetic"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Technoetic/node-pg-defense",
+  "repository": "https://github.com/Technoetic/node-pg-defense",
+  "suggestedPrompts": [
+    "Review the 30 Node.js and PostgreSQL defense controls in this project.",
+    "Apply the supported Node.js PostgreSQL refactorings and show what needs a policy decision."
+  ]
+}

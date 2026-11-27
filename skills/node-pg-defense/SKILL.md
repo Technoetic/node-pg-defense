@@ -1,0 +1,24 @@
+---
+name: node-pg-defense
+description: Review, apply and verify 30 SQL injection defense controls in a Node.js application using PostgreSQL, including node-postgres (pg). Use when the user requests SQL defense review, installation with refactoring, or query hardening for that stack.
+---
+
+# Node PG Defense
+
+Work on the application selected by the user. Use its absolute package directory, including the package subdirectory in a monorepo. Keep the installed plugin directory separate from the application directory. Use the project's existing code conventions and test fixtures. When the intended package is ambiguous, identify the matching Node.js and PostgreSQL packages before selecting one.
+
+## Locate the engine
+
+This file is installed at `skills/node-pg-defense/SKILL.md`. Its containing directory's second parent is the plugin root on all three hosts. In Claude Code, `CLAUDE_PLUGIN_ROOT` also identifies the installed root when the host provides it. Resolve the actual skill path provided by Codex or Antigravity. Never resolve the engine relative to the target application's working directory. Pass the resolved paths as separate, quoted process arguments. No package downloads are needed.
+
+## Review or refactor
+
+1. Run `node "<plugin-root>/scripts/pg-defense.cjs" check --project "<application-root>" --json`. For review-only requests, report findings and stop before any writes. If the engine reports a failure, preserve the diagnostics and do not present an incomplete report as a successful assessment.
+2. For an installation-with-refactoring or apply request, run `node "<plugin-root>/scripts/pg-defense.cjs" apply --project "<application-root>" --json`. An agent marketplace install makes this skill available; the refactor acts on the project named during invocation. Recheck the project and inspect the exact diff, preserving changes the user already had.
+3. Work through every control in the report. Where the requested refactor extends beyond the deterministic transformer, trace the actual driver or ORM, its PostgreSQL dialect, the value types, transaction lifetime and the repository's own authorization model. Make the narrowly supported change when existing behavior and tests establish those facts. For example, bind data separately from query text, and map a UI sort key through the application's existing permitted sort options. Reuse existing validation, query helpers and migrations.
+4. Keep resource limits, permitted identifiers, tenant memberships, role privileges, log retention and other business decisions explicit. When repository evidence is insufficient, report the missing input and the decision needed for that control. Configuration templates, an installed library, keyword matches and migrations on disk are insufficient to establish runtime behavior. The code review does not require credentials or a connection to a live database.
+5. Run the project's relevant local tests and re-run the engine's check. For behavioral changes, check dimensions relevant to the modified path: SQL text and value arrays, exact rows for synthetic inputs, role boundaries and connection reuse in an isolated test database when one is available. Preserve the existing scope of any authorization check. Report the coverage and skip reason when an environment-dependent check cannot run.
+
+## Report
+
+Return the 30 controls in their seven categories. Identify the changed files, tests run and observed results. Distinguish edits and source-level observations from runtime evidence or remaining manual work. Surface unrecognized source patterns, skipped files and review limits from the engine. Use only defensive, synthetic fixtures for examples and keep customer data, credentials and bound values out of the report.

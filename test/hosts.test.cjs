@@ -1,0 +1,121 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+const name = 'node-pg-defense';
+const catalog = 'node-pg-defense-local';
+const read = (rel) => JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
+
+test('one native skill ships for agy, Claude Code, and Codex', () => {
+  const hosts = ['plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json'].map(read);
+  assert.deepEqual(
+    hosts.map((host) => host.name),
+    [name, name, name],
+  );
+  assert.equal(new Set(hosts.map((host) => host.version)).size, 1);
+  assert.equal(hosts[2].skills, './skills/');
+  const claude = read('.claude-plugin/marketplace.json');
+  const codex = read('.agents/plugins/marketplace.json');
+  for (const market of [claude, codex]) {
+    assert.equal(market.name, catalog);
+    assert.deepEqual(
+      market.plugins.map((item) => item.name),
+      [name],
+    );
+  }
+  assert.equal(claude.plugins[0].source, './');
+  assert.deepEqual(codex.plugins[0].source, { source: 'local', path: './' });
+  const skill = fs.readFileSync(path.join(root, 'skills', name, 'SKILL.md'), 'utf8');
+  assert.match(skill, /^---\r?\nname: node-pg-defense\r?\n/);
+  assert.match(skill, /scripts\/pg-defense\.cjs/);
+  assert.match(skill, /--project/);
+});
+
+test('native installation uses separate argv and registers only the requested host', async () => {
+  const { installHost } = require('../scripts/install-host.cjs');
+  const commands = {
+    agy: [['agy', ['plugin', 'install', root]]],
+    claude: [
+      ['claude', ['plugin', 'marketplace', 'add', root]],
+      ['claude', ['plugin', 'install', name + '@' + catalog]],
+    ],
+    codex: [
+      ['codex', ['plugin', 'marketplace', 'add', root]],
+      ['codex', ['plugin', 'add', name + '@' + catalog]],
+    ],
+  };
+  for (const host of Object.keys(commands)) {
+    const seen = [];
+    await installHost(host, {
+      root,
+      run: (command, args) => {
+        seen.push([command, args]);
+      },
+    });
+    assert.deepEqual(seen, commands[host]);
+  }
+});
+
+test('unsupported host and registration errors stop installation', async () => {
+  const { installHost } = require('../scripts/install-host.cjs');
+  await assert.rejects(
+    async () =>
+      installHost('unknown', {
+        root,
+        run() {
+          assert.fail('unexpected native call');
+        },
+      }),
+    /host/i,
+  );
+  let calls = 0;
+  await assert.rejects(
+    async () =>
+      installHost('codex', {
+        root,
+        run() {
+          calls++;
+          throw new Error('native host denied');
+        },
+      }),
+    /native host denied/,
+  );
+  assert.equal(calls, 1);
+});
+
+test('agent handoff sends one interactive prompt in the selected application directory', async () => {
+  const { launchReview } = require('../scripts/install-host.cjs');
+  const cwd = fs.realpathSync(root);
+  for (const host of ['agy', 'claude', 'codex']) {
+    const calls = [];
+    await launchReview(host, {
+      project: root,
+      run: (command, args, options) => {
+        calls.push({ command, args, options });
+      },
+    });
+    assert.equal(calls.length, 1);
+    const [{ command, args, options }] = calls;
+    assert.equal(command, host);
+    assert.deepEqual(options, { cwd });
+    const prompt = args.at(-1);
+    assert.match(prompt, /node-pg-defense/);
+    assert.match(prompt, /30/);
+    assert.match(prompt, /existing policies/);
+    assert.match(prompt, /tests/);
+    assert.deepEqual(
+      args.slice(0, -1),
+      host === 'agy' ? ['--prompt-interactive'] : host === 'codex' ? ['--cd', cwd] : [],
+    );
+  }
+});
+
+test('agent handoff rejects unknown hosts and non-directories without launching a session', async () => {
+  const { launchReview } = require('../scripts/install-host.cjs');
+  const run = () => assert.fail('unexpected agent session');
+  await assert.rejects(async () => launchReview('other', { project: root, run }), /host/i);
+  await assert.rejects(async () => launchReview('codex', { project: '.', run }), /absolute/i);
+  await assert.rejects(async () => launchReview('claude', { project: __filename, run }), /directory/i);
+});
