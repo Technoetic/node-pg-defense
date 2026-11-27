@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="116" height="28" viewBox="0 0 116 28" role="img" aria-labelledby="title desc">
+  <title id="title">License · MIT</title>
+  <desc id="desc">저장소의 공개 라이선스</desc>
+  <rect width="73" height="28" fill="#172633" />
+  <rect x="73" width="43" height="28" fill="#F3C484" />
+  <g font-family="Verdana, DejaVu Sans, Malgun Gothic, sans-serif" font-size="11" font-weight="700" text-anchor="middle" letter-spacing=".7">
+    <text x="36.5" y="18" fill="#ffffff" textLength="53" lengthAdjust="spacingAndGlyphs">License</text>
+    <text x="94.5" y="18" fill="#000000" textLength="23" lengthAdjust="spacingAndGlyphs">MIT</text>
+  </g>
+</svg>
