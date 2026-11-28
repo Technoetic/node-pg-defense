@@ -186,6 +186,12 @@ test('restoreLatest refuses a truncated or tampered backup with BACKUP_INTEGRITY
   const tx = atomicApply(root, [{ path: 'app.js', before: 'original', after: 'modified' }]);
   fs.writeFileSync(path.join(root, '.node-pg-defense', tx, '0.bak'), '');
   assert.throws(() => restoreLatest(root), (err) => err.code === 'BACKUP_INTEGRITY');
+  fs.writeFileSync(path.join(root, '.node-pg-defense', tx, 'journal.json'), '{not-json');
+  assert.throws(() => restoreLatest(root), (err) => err.code === 'INVALID_JOURNAL');
+  assert.throws(
+    () => restoreLatest(path.join(root, 'does-not-exist')),
+    (err) => err.code === 'INVALID_PROJECT',
+  );
 });
 
 test('scanProject reports typed skipped reasonCode entries for oversized, binary and invalid UTF-8 files', (t) => {

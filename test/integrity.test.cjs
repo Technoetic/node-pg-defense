@@ -99,7 +99,9 @@ test('manifests, release badge, README and package tree membership stay aligned 
     'test',
     'vendor',
   ]);
-  const actualRootEntries = fs.readdirSync(root).filter((name) => name !== 'node_modules');
+  const actualRootEntries = fs
+    .readdirSync(root)
+    .filter((name) => name !== 'node_modules' && name !== '.DS_Store');
   for (const name of actualRootEntries) {
     assert.ok(expectedRootEntries.has(name), 'unexpected root entry: ' + name);
   }
@@ -192,10 +194,12 @@ test('none of the 34 controls echo source literals into report JSON (zero-leakag
   assert.equal(examples.length, 34);
   for (const [id, file, line] of examples) {
     const marker = 'SYNTHETIC_CANARY_TOKEN_' + id;
-    const suffix = file.endsWith('.json') ? '' : file.endsWith('.sql') ? ' -- ' + marker : ' # ' + marker;
-    const report = assessControls([{ path: file, text: line + suffix }]);
+    const text = file.endsWith('.json')
+      ? JSON.stringify({ ...JSON.parse(line), canary: marker })
+      : line + (file.endsWith('.sql') ? ' -- ' + marker : ' # ' + marker);
+    const report = assessControls([{ path: file, text }]);
     const item = report.find((c) => c.id === id);
     assert.ok(item.evidence.length >= 1, 'expected evidence for control ' + id);
-    if (suffix) assert.ok(!JSON.stringify(report).includes(marker), 'canary leaked on control ' + id);
+    assert.ok(!JSON.stringify(report).includes(marker), 'canary leaked on control ' + id);
   }
 });

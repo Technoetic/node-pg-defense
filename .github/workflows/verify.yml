@@ -4,13 +4,14 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-permissions:
-  contents: read
+permissions: {}
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
+    permissions:
+      contents: read
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -28,11 +29,14 @@ jobs:
           package-manager-cache: false
       - run: node --test
   postgres:
+    permissions:
+      contents: read
     timeout-minutes: 15
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        # Pinned multi-arch OCI manifest index for official docker.io/library/postgres:17
+        image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
         env:
           POSTGRES_USER: fixture
           POSTGRES_PASSWORD: example-for-ephemeral-ci
@@ -52,14 +56,18 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      # The plugin ships with zero runtime dependencies; install pg only into an ephemeral runner temp dir.
       - name: Install the CI fixture driver outside the plugin
-        run: npm install --prefix "$RUNNER_TEMP/fixture-driver" --ignore-scripts --no-audit --no-fund pg@8.23.1
+        run: | # zizmor: ignore[adhoc-packages]
+          npm install --prefix "$RUNNER_TEMP/fixture-driver" --ignore-scripts --no-audit --no-fund pg@8.23.1
       - name: Compare query results using the ephemeral database
         env:
-          PORT: ${{ job.services.postgres.ports[5432] }}
+          PORT: ${{ job.services.postgres.ports['5432'] }}
           NPD_FIXTURE_PASSWORD: example-for-ephemeral-ci
         run: node scripts/verify-postgres.cjs --disposable "postgres://fixture@127.0.0.1:$PORT/fixture" --pg-module "$RUNNER_TEMP/fixture-driver/node_modules/pg"
   hygiene:
+    permissions:
+      contents: read
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
@@ -84,5 +92,5 @@ jobs:
       # CI-only static workflow security analysis (never added to plugin runtime).
       - name: Workflow security static analysis (zizmor)
         run: |
-          python -m pip install --disable-pip-version-check zizmor==1.32.0
+          python -m pip install --no-cache-dir --disable-pip-version-check zizmor==1.32.0
           zizmor --offline .github/workflows/verify.yml

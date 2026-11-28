@@ -152,4 +152,9 @@ test('CLI JSON errors include deterministic errorCode and nextLegalSteps and sum
   assert.equal(badOpt.exit, 1);
   assert.equal(badOpt.data.errorCode, 'INVALID_OPTIONS');
   assert.ok(Array.isArray(badOpt.data.nextLegalSteps) && badOpt.data.nextLegalSteps.length >= 1);
+
+  const { nextLegalStepsFor } = require('../scripts/pg-defense.cjs');
+  assert.ok(Array.isArray(nextLegalStepsFor('toString')));
+  assert.ok(Array.isArray(nextLegalStepsFor('INVALID_JOURNAL')));
+  assert.match(nextLegalStepsFor('INVALID_JOURNAL')[0], /journal/i);
 });

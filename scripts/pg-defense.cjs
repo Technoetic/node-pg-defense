@@ -10,59 +10,62 @@ const usage =
   'node scripts/pg-defense.cjs check|apply|restore --project <package-directory> [--json] [--fail-on-candidate]';
 
 // Deterministic, content-free recovery guidance (SkillCFI pattern, arXiv:2611.24185).
-const NEXT_LEGAL_STEPS = Object.freeze({
-  INVALID_OPTIONS: [
-    'Run with --help to inspect supported subcommands and flags.',
-    'Pass --project <package-directory> with check, apply, or restore.',
-  ],
-  INVALID_PROJECT: [
-    'Verify the target directory exists and pass the application package root containing package.json.',
-  ],
-  INVALID_MANIFEST: [
-    'Select a Node.js package directory containing a valid UTF-8 package.json file.',
-  ],
-  MISSING_PG_EVIDENCE: [
-    'Verify package.json declares a supported PostgreSQL driver or a PostgreSQL Prisma datasource.',
-    'In a monorepo, pass the specific service package directory instead of the workspace root.',
-  ],
-  FILE_LIMIT_EXCEEDED: [
-    'Pass a narrower Node.js package directory with at most 15,000 eligible files.',
-  ],
-  BUDGET_EXCEEDED: [
-    'Pass a narrower Node.js package directory within the 64 MiB scan budget.',
-  ],
-  GIT_REQUIRED: [
-    'Ensure git is installed and readable for this repository so .gitignore rules are respected.',
-  ],
-  LOCK_PRESENT: [
-    'Inspect .node-pg-defense/writer.lock PID and host to confirm no other pg-defense process is active.',
-    'Only after confirming the prior process exited, remove writer.lock and run restore.',
-  ],
-  UNFINISHED_CHANGESET: [
-    'Inspect git status/diff in the target project and resolve any conflicting manual edits.',
-    'Run node scripts/pg-defense.cjs restore --project <package-directory> --json to finish rollback.',
-  ],
-  CONFLICT_CHANGED: [
-    'Review recent edits to the conflicting file with git diff.',
-    'Re-run check to refresh analysis before re-running apply or restore.',
-  ],
-  BACKUP_INTEGRITY: [
-    'Do not overwrite source files; inspect .node-pg-defense/ backups and recover originals from git.',
-  ],
-  UNSAFE_STATE_DIR: [
-    'Inspect .node-pg-defense/ for unexpected files or symlinks before retrying apply or restore.',
-  ],
-  UNSAFE_PATH: [
-    'Ensure all target paths stay inside the package root without symlinks or special filenames.',
-  ],
-});
+const NEXT_LEGAL_STEPS = Object.freeze(
+  Object.assign(Object.create(null), {
+    INVALID_OPTIONS: [
+      'Run with --help to inspect supported subcommands and flags.',
+      'Pass --project <package-directory> with check, apply, or restore.',
+    ],
+    INVALID_PROJECT: [
+      'Verify the target directory exists and pass the application package root containing package.json.',
+    ],
+    INVALID_MANIFEST: [
+      'Select a Node.js package directory containing a valid UTF-8 package.json file.',
+    ],
+    MISSING_PG_EVIDENCE: [
+      'Verify package.json declares a supported PostgreSQL driver or a PostgreSQL Prisma datasource.',
+      'In a monorepo, pass the specific service package directory instead of the workspace root.',
+    ],
+    FILE_LIMIT_EXCEEDED: [
+      'Pass a narrower Node.js package directory with at most 15,000 eligible files.',
+    ],
+    BUDGET_EXCEEDED: [
+      'Pass a narrower Node.js package directory within the 64 MiB scan budget.',
+    ],
+    GIT_REQUIRED: [
+      'Ensure git is installed and readable for this repository so .gitignore rules are respected.',
+    ],
+    LOCK_PRESENT: [
+      'Inspect .node-pg-defense/writer.lock PID and host to confirm no other pg-defense process is active.',
+      'Only after confirming the prior process exited, remove writer.lock and run restore.',
+    ],
+    UNFINISHED_CHANGESET: [
+      'Inspect git status/diff in the target project and resolve any conflicting manual edits.',
+      'Run node scripts/pg-defense.cjs restore --project <package-directory> --json to finish rollback.',
+    ],
+    CONFLICT_CHANGED: [
+      'Review recent edits to the conflicting file with git diff.',
+      'Re-run check to refresh analysis before re-running apply or restore.',
+    ],
+    BACKUP_INTEGRITY: [
+      'Do not overwrite source files; inspect .node-pg-defense/ backups and recover originals from git.',
+    ],
+    INVALID_JOURNAL: [
+      'Inspect .node-pg-defense/ journal files for corruption or tampering and recover original sources from git.',
+    ],
+    UNSAFE_STATE_DIR: [
+      'Inspect .node-pg-defense/ for unexpected files or symlinks before retrying apply or restore.',
+    ],
+    UNSAFE_PATH: [
+      'Ensure all target paths stay inside the package root without symlinks or special filenames.',
+    ],
+  }),
+);
 
 function nextLegalStepsFor(code) {
-  return (
-    NEXT_LEGAL_STEPS[code] || [
-      'Review the error message and re-run check --project <package-directory> --json.',
-    ]
-  );
+  return typeof code === 'string' && Object.hasOwn(NEXT_LEGAL_STEPS, code)
+    ? NEXT_LEGAL_STEPS[code]
+    : ['Review the error message and re-run check --project <package-directory> --json.'];
 }
 
 function parseOptions(argv, valueKeys, flagKeys) {
