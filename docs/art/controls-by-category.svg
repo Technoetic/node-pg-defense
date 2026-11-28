@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="510" height="378" viewBox="0 0 510 378" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="510" height="420" viewBox="0 0 510 420" role="img" aria-labelledby="title desc">
   <title id="title">분류별 점검 항목</title>
-  <desc id="desc">SQL 값 바인딩 01–03번 3개, 안전한 데이터 접근 API 04–06번 3개, 입력 검증 07–09번 3개, 동적 SQL 처리 10–16번 7개, DB 권한과 피해 범위 17–21번 5개, 배포 전 검증 22–26번 5개, 운영 탐지와 유지관리 27–30번 4개. 총 30개.</desc>
-  <rect width="510" height="378" rx="12" fill="#101B25" stroke="#354A56" stroke-width="1.5" />
+  <desc id="desc">SQL 값 바인딩 01–03번 3개, 안전한 데이터 접근 API 04–06번 3개, 입력 검증 07–09번 3개, 동적 SQL 처리 10–16번 7개, DB 권한과 피해 범위 17–21번 5개, 배포 전 검증 22–26번 5개, 운영 탐지와 유지관리 27–30번 4개, 서버 기능과 권한 상승 경로 31–34번 4개. 총 34개.</desc>
+  <rect width="510" height="420" rx="12" fill="#101B25" stroke="#354A56" stroke-width="1.5" />
   <rect x="0" y="0" width="510" height="3" rx="2" fill="#64EAD0" />
   <text x="21" y="40" fill="#F8FAFC" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="24" font-weight="700">분류별 점검 항목</text>
-  <text x="486" y="39" text-anchor="end" fill="#89F1D8" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="16" font-weight="700">총 30개</text>
+  <text x="486" y="39" text-anchor="end" fill="#89F1D8" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="16" font-weight="700">총 34개</text>
   <text x="86" y="101" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="18" font-weight="550">SQL 값 바인딩</text>
   <rect x="308" y="90" width="150.00" height="9" rx="4.5" fill="#263945" />
   <rect x="308" y="90" width="64.29" height="9" rx="4.5" fill="#64EAD0" />
@@ -33,6 +33,10 @@
   <rect x="308" y="342" width="150.00" height="9" rx="4.5" fill="#263945" />
   <rect x="308" y="342" width="85.71" height="9" rx="4.5" fill="#64EAD0" />
   <text x="487" y="353" fill="#D4F9EF" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="19" font-weight="700" text-anchor="end">4</text>
+  <text x="86" y="395" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="18" font-weight="550" textLength="206" lengthAdjust="spacingAndGlyphs">서버 기능과 권한 상승 경로</text>
+  <rect x="308" y="384" width="150.00" height="9" rx="4.5" fill="#263945" />
+  <rect x="308" y="384" width="85.71" height="9" rx="4.5" fill="#64EAD0" />
+  <text x="487" y="395" fill="#D4F9EF" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="19" font-weight="700" text-anchor="end">4</text>
   <text x="21" y="67" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="13" font-weight="620" fill="#A2BCC9">번호</text>
   <text x="86" y="67" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="13" font-weight="620" fill="#A2BCC9">분류</text>
   <text x="308" y="67" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="13" font-weight="620" fill="#A2BCC9">항목 수</text>
@@ -49,4 +53,6 @@
   <text x="21" y="310" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="15" font-weight="500" fill="#B0C7D3">22–26</text>
   <path d="M21 325h466" stroke="#263642" fill="none" />
   <text x="21" y="352" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="15" font-weight="500" fill="#B0C7D3">27–30</text>
+  <path d="M21 367h466" stroke="#263642" fill="none" />
+  <text x="21" y="394" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="15" font-weight="500" fill="#B0C7D3">31–34</text>
 </svg>

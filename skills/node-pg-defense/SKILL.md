@@ -1,6 +1,6 @@
 ---
 name: node-pg-defense
-description: Review, apply and verify 30 SQL injection defense controls in a Node.js application using PostgreSQL, including node-postgres (pg). Use when the user requests SQL defense review, installation with refactoring, or query hardening for that stack.
+description: Review, apply and verify 34 Node.js and PostgreSQL defense controls in a Node.js application using PostgreSQL, including node-postgres (pg). Use when the user requests SQL defense review, installation with refactoring, or query hardening for that stack.
 ---
 
 # Node PG Defense
@@ -21,4 +21,4 @@ This file is installed at `skills/node-pg-defense/SKILL.md`. Its containing dire
 
 ## Report
 
-Return the 30 controls in their seven categories. Identify the changed files, tests run and observed results. Distinguish edits and source-level observations from runtime evidence or remaining manual work. Surface unrecognized source patterns, skipped files and review limits from the engine. Use only defensive, synthetic fixtures for examples and keep customer data, credentials and bound values out of the report.
+Return the 34 controls in their eight categories. Identify the changed files, tests run and observed results. Distinguish edits and source-level observations from runtime evidence or remaining manual work. Surface unrecognized source patterns, skipped files and review limits from the engine. Use only defensive, synthetic fixtures for examples and keep customer data, credentials and bound values out of the report.

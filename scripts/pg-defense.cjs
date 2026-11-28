@@ -120,7 +120,7 @@ function format(report) {
   for (const f of report.findings) lines.push('review ' + f.file + ':' + f.line + ' ' + f.message);
   for (const s of report.skipped) lines.push('skipped ' + s.file + ' — ' + s.reason);
   if (report.transaction) lines.push('Local change set ' + report.transaction);
-  lines.push('Use --json for evidence, next actions and verification for all 30 controls.');
+  lines.push('Use --json for evidence, next actions and verification for all 34 controls.');
   return lines.join('\n');
 }
 function main(argv) {

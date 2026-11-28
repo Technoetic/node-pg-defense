@@ -1,7 +1,7 @@
 {
   "name": "node-pg-defense",
-  "version": "0.1.0",
-  "description": "Refactor Node.js PostgreSQL access and review 30 SQL injection defense controls.",
+  "version": "0.2.0",
+  "description": "Refactor Node.js PostgreSQL access and review 34 defense controls.",
   "author": {
     "name": "Technoetic"
   },
@@ -11,7 +11,7 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Node PG Defense",
-    "shortDescription": "Refactor Node.js PostgreSQL queries and review 30 SQL injection defense controls.",
+    "shortDescription": "Refactor Node.js PostgreSQL queries and review 34 defense controls.",
     "developerName": "Technoetic",
     "category": "Coding",
     "capabilities": [

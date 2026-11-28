@@ -14,7 +14,7 @@ test('returns the complete, ordered checklist even when the input has no evidenc
   const report = assessControls([]);
   assert.deepEqual(
     report.map((c) => c.id),
-    Array.from({ length: 30 }, (_, i) => String(i + 1).padStart(2, '0')),
+    Array.from({ length: 34 }, (_, i) => String(i + 1).padStart(2, '0')),
   );
   for (const item of report) {
     assert.deepEqual(
@@ -43,7 +43,7 @@ test('returns the complete, ordered checklist even when the input has no evidenc
   assert.equal(byId(report, '10').mode, 'review');
 });
 
-test('keeps the seven original categories in order with stable numeric IDs and Korean labels', () => {
+test('keeps the eight categories in order with stable numeric IDs and Korean labels', () => {
   const expected = [
     ['SQL 값 바인딩', 3],
     ['안전한 데이터 접근 API', 3],
@@ -52,11 +52,27 @@ test('keeps the seven original categories in order with stable numeric IDs and K
     ['DB 권한과 피해 범위', 5],
     ['배포 전 검증', 5],
     ['운영 탐지와 유지관리', 4],
+    ['서버 기능과 권한 상승 경로', 4],
   ];
   const report = assessControls([]);
   assert.deepEqual(
     report.map((c) => [c.categoryId, c.category]),
     expected.flatMap(([label, count], i) => Array.from({ length: count }, () => [i + 1, label])),
+  );
+});
+
+test('every control has a category with a numeric ID from 1 to 8', () => {
+  const report = assessControls([]);
+  assert.equal(report.length, 34);
+  for (const item of report) {
+    assert.ok(Number.isInteger(item.categoryId), item.id);
+    assert.ok(item.categoryId >= 1 && item.categoryId <= 8, item.id);
+    assert.equal(typeof item.category, 'string', item.id);
+    assert.ok(item.category.length > 0, item.id);
+  }
+  assert.deepEqual(
+    [...new Set(report.map((item) => item.categoryId))],
+    [1, 2, 3, 4, 5, 6, 7, 8],
   );
 });
 
@@ -128,16 +144,23 @@ test('package version inventory points at relevant manifest entries without expo
   assert.ok(!JSON.stringify(item).includes('private-version-string'));
 });
 
-test('every documented table row corresponds to exactly one of the 30 runtime controls', () => {
+test('every documented table row corresponds to exactly one of the 34 runtime controls', () => {
   const docs = readFileSync(join(__dirname, '..', 'docs', 'controls.md'), 'utf8');
   const rows = [...docs.matchAll(/^\| (\d{2}) \| (.*?) \|/gm)].map((m) => [m[1], m[2]]);
   assert.deepEqual(
     rows,
     assessControls([]).map(({ id, title }) => [id, title]),
   );
+  const cells = [...docs.matchAll(/^\| (\d{2}) \| .*? \| .*? \| (.*?) \| (.*?) \|$/gm)].map(
+    (m) => [m[1], m[2], m[3]],
+  );
+  assert.deepEqual(
+    cells,
+    assessControls([]).map(({ id, action, verification }) => [id, action, verification]),
+  );
 });
 
-test('all 30 controls can point a reviewer to a benign source or configuration example', () => {
+test('all 34 controls can point a reviewer to a benign source or configuration example', () => {
   const examples = [
     ['01', 'db.ts', 'client.query(text)'],
     ['02', 'db.ts', 'const options = {name: "report", text: sql};'],
@@ -169,7 +192,12 @@ test('all 30 controls can point a reviewer to a benign source or configuration e
     ['28', 'db.conf', 'pgaudit.log = write'],
     ['29', 'stats.sql', 'SELECT queryid FROM pg_stat_statements'],
     ['30', 'pnpm-lock.yaml', '  pg:'],
+    ['31', 'load.sql', "COPY invoices FROM '/srv/import/invoices.csv'"],
+    ['32', 'schema.sql', 'CREATE EXTENSION IF NOT EXISTS postgres_fdw;'],
+    ['33', 'role.sql', 'GRANT pg_read_all_data TO backup_reader;'],
+    ['34', 'settings.sql', 'GRANT SET ON PARAMETER work_mem TO report_role;'],
   ];
+  assert.equal(examples.length, 34);
   for (const [id, path, line] of examples) {
     const item = byId(assessControls([{ path, text: '\n' + line }]), id);
     assert.equal(item.evidence[0]?.line, 2, id);
@@ -201,4 +229,143 @@ test('filters rooted paths even when preceded by a current-directory prefix', ()
     byId(assessControls(files), '10').evidence.map((item) => item.file),
     ['relative/search.ts'],
   );
+});
+
+// Each case is [path, text, expected evidence lines]. An empty list means no match.
+function assertMatches(id, cases) {
+  for (const [path, text, lines] of cases) {
+    const item = byId(assessControls([{ path, text }]), id);
+    const label = id + ' ' + JSON.stringify(text);
+    assert.deepEqual(
+      item.evidence.map((e) => e.line),
+      lines,
+      label,
+    );
+    assert.equal(item.status, lines.length > 0 ? 'observed' : 'needs-review', label);
+  }
+}
+
+test('control 31 finds server file access and program execution, not client-side copies', () => {
+  assertMatches('31', [
+    ['load.sql', "-- fixture\nCOPY t TO PROGRAM 'gzip'", [2]],
+    ['load.sql', "COPY t\nFROM PROGRAM 'cat x'", [2]],
+    ['read.sql', "-- fixture\nSELECT pg_read_file('postgresql.conf')", [2]],
+    ['import.sql', "-- fixture\nSELECT lo_import('/etc/hosts')", [2]],
+    ['src/load.js', `// fixture\nawait client.query("COPY t FROM '/tmp/a.csv'")`, [2]],
+    ['load.sql', '-- fixture\nCOPY t FROM STDIN WITH (FORMAT csv)', []],
+    ['export.sql', '-- fixture\nCOPY (SELECT 1) TO STDOUT', []],
+    ['client.sql', "-- fixture\n\\copy t FROM 'local.csv'", []],
+    ['src/load.js', "// fixture\nconst stream = client.query(copyFrom('COPY t FROM STDIN'))", []],
+    ['src/files.js', "// fixture\nimport { copy, move } from 'fs-extra';", []],
+    ['src/files.js', "// fixture\nimport copy from 'copy-to-clipboard';", []],
+    ['src/files.js', "// fixture\nimport { copy as cp } from 'fs-extra';", []],
+  ]);
+});
+
+test('control 32 finds extensions and languages that reach outside the server', () => {
+  assertMatches('32', [
+    ['schema.sql', '-- fixture\nCREATE EXTENSION dblink;', [2]],
+    ['schema.sql', '-- fixture\nCREATE EXTENSION IF NOT EXISTS "file_fdw";', [2]],
+    ['schema.sql', '-- fixture\nCREATE LANGUAGE plperlu;', [2]],
+    ['function.sql', '-- fixture\n$$ LANGUAGE plpython3u;', [2]],
+    ['server.sql', "-- fixture\nOPTIONS (user 'svc', password_required 'false')", [2]],
+    ['server.sql', '-- fixture\nCREATE USER MAPPING FOR PUBLIC SERVER remote', [2]],
+    ['remote.sql', "-- fixture\nSELECT dblink_connect_u('dbname=x')", [2]],
+    ['function.sql', '-- fixture\n$$ LANGUAGE "plperlu";', [2]],
+    ['function.sql', '-- fixture\n$$ LANGUAGE plpythonu;', [2]],
+    ['schema.sql', '-- fixture\nCREATE EXTENSION IF NOT EXISTS pgcrypto;', []],
+    ['schema.sql', '-- fixture\nCREATE EXTENSION "uuid-ossp";', []],
+    ['function.sql', '-- fixture\nCREATE FUNCTION f() RETURNS int LANGUAGE plpgsql', []],
+    ['server.sql', '-- fixture\nCREATE USER MAPPING FOR app_user SERVER remote', []],
+    ['server.sql', "-- fixture\nOPTIONS (password_required 'true')", []],
+  ]);
+});
+
+test('control 33 finds high-risk role attributes and predefined role grants', () => {
+  assertMatches('33', [
+    ['role.sql', '-- fixture\nCREATE ROLE admin SUPERUSER LOGIN;', [2]],
+    ['role.sql', '-- fixture\nALTER ROLE app BYPASSRLS;', [2]],
+    ['role.sql', '-- fixture\nCREATE USER ops WITH CREATEROLE;', [2]],
+    ['role.sql', 'CREATE ROLE repl WITH\n  REPLICATION\n  LOGIN;', [2]],
+    ['role.sql', '-- fixture\nGRANT pg_read_server_files TO loader;', [2]],
+    ['role.sql', '-- fixture\nGRANT pg_write_all_data TO etl;', [2]],
+    ['role.sql', '-- fixture\nCREATE ROLE mapping_admin SUPERUSER;', [2]],
+    ['role.sql', '-- fixture\nREVOKE GRANT OPTION FOR pg_read_all_data FROM analyst;', []],
+    ['role.sql', '-- fixture\nCREATE ROLE app NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOREPLICATION;', []],
+    ['role.sql', '-- fixture\nREVOKE pg_read_all_data FROM analyst;', []],
+    ['src/config.js', '// fixture\n  replication: {', []],
+    ['role.sql', '-- fixture\nGRANT SELECT ON invoices TO app;', []],
+  ]);
+});
+
+test('control 34 finds ALTER SYSTEM and parameter privilege grants', () => {
+  assertMatches('34', [
+    ['settings.sql', "-- fixture\nALTER SYSTEM SET archive_command = '/usr/local/bin/archive %p %f';", [2]],
+    ['settings.sql', '-- fixture\nALTER SYSTEM RESET ALL;', [2]],
+    ['settings.sql', '-- fixture\nGRANT ALTER SYSTEM ON PARAMETER archive_command TO ops;', [2]],
+    ['settings.sql', '-- fixture\nGRANT SET ON PARAMETER work_mem TO report_role;', [2]],
+    ['settings.sql', '-- fixture\nGRANT ALL ON PARAMETER archive_command TO ops;', [2]],
+    ['settings.sql', '-- fixture\nGRANT ALL PRIVILEGES ON PARAMETER work_mem TO ops;', [2]],
+    ['settings.sql', '-- fixture\nREVOKE GRANT OPTION FOR SET ON PARAMETER work_mem FROM r;', []],
+    ['settings.sql', '-- fixture\nGRANT ALL ON TABLE t TO app;', []],
+    ['settings.sql', "-- fixture\nSET work_mem = '64MB';", []],
+    ['settings.sql', "-- fixture\nALTER DATABASE app SET work_mem = '64MB';", []],
+    ['settings.sql', '-- fixture\nALTER ROLE app SET search_path = app;', []],
+    ['settings.sql', '-- fixture\nGRANT SELECT ON invoices TO app;', []],
+  ]);
+});
+
+test('control 17 ignores user mappings and control 19 sees security_invoker views', () => {
+  const mapping = byId(
+    assessControls([{ path: 'server.sql', text: 'CREATE USER MAPPING FOR app_user SERVER remote' }]),
+    '17',
+  );
+  assert.equal(mapping.evidence.length, 0);
+  const user = byId(assessControls([{ path: 'role.sql', text: 'CREATE USER app_user LOGIN' }]), '17');
+  assert.equal(user.evidence.length, 1);
+  const prefixed = byId(
+    assessControls([{ path: 'role.sql', text: 'CREATE USER mapping_svc LOGIN;' }]),
+    '17',
+  );
+  assert.equal(prefixed.evidence.length, 1);
+  const view = byId(
+    assessControls([
+      { path: 'view.sql', text: 'CREATE VIEW v WITH (security_invoker = true) AS SELECT 1' },
+    ]),
+    '19',
+  );
+  assert.equal(view.evidence.length, 1);
+});
+
+test('new server capability evidence does not echo the matched source line', () => {
+  const report = assessControls([
+    { path: 'load.sql', text: "-- fixture\nCOPY t TO PROGRAM 'cat /srv/example-private-value'" },
+  ]);
+  const item = byId(report, '31');
+  assert.deepEqual(
+    item.evidence,
+    [{ file: 'load.sql', line: 2, detail: '서버 파일 접근 또는 프로그램 실행 SQL 표식' }],
+  );
+  assert.ok(!JSON.stringify(report).includes('example-private-value'));
+});
+
+test('long lines without semicolons are checked in linear time', () => {
+  // Unbounded gaps between keywords made these inputs take seconds per line.
+  // The limit is generous on purpose: a regression to quadratic time takes far longer.
+  const size = 300000;
+  const repeat = (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+  const inputs = [
+    repeat('COPY '),
+    repeat('GRANT x '),
+    repeat('CREATE ROLE r '),
+    repeat('GRANT SET ON x '),
+    'CREATE ROLE ' + 'a'.repeat(size),
+    'CREATE ROLE "' + 'b'.repeat(size),
+  ];
+  for (const text of inputs) {
+    const started = process.hrtime.bigint();
+    assessControls([{ path: 'long.sql', text }]);
+    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+    assert.ok(elapsedMs < 3000, text.slice(0, 20) + ' took ' + Math.round(elapsedMs) + ' ms');
+  }
 });
