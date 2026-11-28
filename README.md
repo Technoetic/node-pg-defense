@@ -198,4 +198,4 @@ node-pg-defense/  ← 플러그인 저장소
 
 </details>
 
-[MIT 라이선스](LICENSE) · [포함된 Acorn 파서의 출처와 라이선스](vendor/README.md)
+[MIT 라이선스](LICENSE) · [포함된 Acorn 파서의 출처와 라이선스](vendor/README.md) · [공개 참고 출처](docs/references.md)
