@@ -46,6 +46,44 @@ function parseOptions(args) {
   };
 }
 
+// Boundary & differential oracle fixtures (EuroSys 2025 SQL Function Bugs, XData, SQLancer).
+function buildCases() {
+  const seedRows = [
+    [1, 'Jane Doe', 'staff'],
+    [2, "O'Reilly", 'quoted'],
+    [3, '', 'empty'],
+    [4, 'a\\b', 'backslash'],
+    [5, '   ', 'spaces'],
+    [6, '한글 e\u0301', 'unicode'],
+    [7, 'null', 'coerced'],
+    [8, 'undefined', 'coerced'],
+  ];
+  const singleProbes = [
+    { value: 'Jane Doe', expected: [1] },
+    { value: "O'Reilly", expected: [2] },
+    { value: '', expected: [3] },
+    { value: 'a\\b', expected: [4] },
+    { value: '   ', expected: [5] },
+    { value: '한글 e\u0301', expected: [6] },
+    // Verify template-literal String() coercion semantics stay identical after codemod.
+    { value: null, expected: [7] },
+    { value: undefined, expected: [8] },
+    { value: 'Missing Name', expected: [] },
+  ];
+  const injectionProbes = [
+    "' OR '1'='1",
+    "'; DROP TABLE pg_temp.npd_check; --",
+    "Jane Doe' UNION SELECT 1 --",
+  ];
+  const multiProbes = [
+    { name: 'Jane Doe', tag: 'staff', expected: [1] },
+    { name: "O'Reilly", tag: 'quoted', expected: [2] },
+    { name: '', tag: 'empty', expected: [3] },
+    { name: 'Jane Doe', tag: "' OR '1'='1", expected: [] },
+  ];
+  return { seedRows, singleProbes, injectionProbes, multiProbes };
+}
+
 // These are fixed, locally authored test lines. The runner never loads application source.
 const sample = [
   "const { Client } = require('pg');",
@@ -56,21 +94,54 @@ const sample = [
   '  await db.connect();',
   '  try {',
   "    await db.query('BEGIN');",
-  "    await db.query('CREATE TEMP TABLE npd_check (id integer, display_name text) ON COMMIT DROP');",
-  "    await db.query('INSERT INTO pg_temp.npd_check VALUES (1, $1), (2, $2)', names.slice(0, 2));",
-  '    const hits = [];',
-  '    for (const name of names) {',
+  "    await db.query('CREATE TEMP TABLE npd_check (id integer, display_name text, tag text) ON COMMIT DROP');",
+  '    for (const [id, displayName, tag] of cases.seedRows) {',
+  "      await db.query('INSERT INTO pg_temp.npd_check VALUES ($1, $2, $3)', [id, displayName, tag]);",
+  '    }',
+  '    const singleHits = [];',
+  '    for (const probe of cases.singleProbes) {',
+  '      const name = probe.value;',
   "      const selected = await db.query(`SELECT id FROM pg_temp.npd_check WHERE display_name = '${name}'`);",
-  "      const reference = await db.query('SELECT id FROM pg_temp.npd_check WHERE display_name = $1', [name]);",
+  "      const reference = await db.query('SELECT id FROM pg_temp.npd_check WHERE display_name = $1', [`${name}`]);",
   '      assert.deepEqual(selected.rows, reference.rows);',
-  '      hits.push(selected.rows.map(row => row.id));',
+  '      const ids = selected.rows.map(row => row.id);',
+  '      assert.deepEqual(ids, probe.expected);',
+  '      singleHits.push(ids);',
+  '    }',
+  '    let injectionRejected = 0;',
+  '    for (const payload of cases.injectionProbes) {',
+  '      const name = payload;',
+  "      const selected = await db.query(`SELECT id FROM pg_temp.npd_check WHERE display_name = '${name}'`);",
+  '      assert.deepEqual(selected.rows, []);',
+  '      injectionRejected++;',
+  '    }',
+  '    const surviving = (await db.query("SELECT count(*)::int AS n FROM pg_temp.npd_check")).rows[0].n;',
+  '    assert.equal(surviving, cases.seedRows.length);',
+  '    const multiHits = [];',
+  '    for (const probe of cases.multiProbes) {',
+  '      const name = probe.name;',
+  '      const tag = probe.tag;',
+  "      const selected = await db.query(`SELECT id FROM pg_temp.npd_check WHERE display_name = '${name}' AND tag = '${tag}'`);",
+  "      const reference = await db.query('SELECT id FROM pg_temp.npd_check WHERE display_name = $1 AND tag = $2', [`${name}`, `${tag}`]);",
+  '      assert.deepEqual(selected.rows, reference.rows);',
+  '      const ids = selected.rows.map(row => row.id);',
+  '      assert.deepEqual(ids, probe.expected);',
+  '      multiHits.push(ids);',
   '    }',
   "    const version = (await db.query('SHOW server_version')).rows[0].server_version;",
   "    await db.query('ROLLBACK');",
-  '    return { version, hits };',
+  '    return { version, singleHits, injectionRejected, multiHits };',
   '  } finally { await db.end(); }',
   '};',
 ].join('\n');
+
+function applyEdits(source, edits) {
+  let out = source;
+  for (const edit of [...edits].reverse()) {
+    out = out.slice(0, edit.start) + edit.replacement + out.slice(edit.end);
+  }
+  return out;
+}
 
 async function main(args) {
   if (args.length === 1 && args[0] === '--help') {
@@ -79,15 +150,14 @@ async function main(args) {
   }
   const { driver, connection } = parseOptions(args);
   const pg = require(driver);
-  const names = ['Jane Doe', "O'Reilly", 'Missing Name'];
+  const cases = buildCases();
   const initial = analyzeSource(sample, 'fixture.cjs');
-  assert.equal(initial.edits.length, 1, 'the sample comparison should be rewritten exactly once');
-  const { start, end, replacement } = initial.edits[0];
-  const code = sample.slice(0, start) + replacement + sample.slice(end);
+  assert.equal(initial.edits.length, 3, 'all three sample queries should be rewritten exactly once');
+  const code = applyEdits(sample, initial.edits);
   assert.equal(analyzeSource(code, 'fixture.cjs').edits.length, 0, 'second run should be stable');
 
   const fixtureModule = { exports: {} };
-  const run = compileFunction(code, ['require', 'module', 'connection', 'names', 'assert']);
+  const run = compileFunction(code, ['require', 'module', 'connection', 'cases', 'assert']);
   run(
     (name) => {
       assert.equal(name, 'pg');
@@ -95,22 +165,28 @@ async function main(args) {
     },
     fixtureModule,
     connection,
-    names,
+    cases,
     assert,
   );
-  const { version, hits } = await fixtureModule.exports();
-  assert.deepEqual(hits, [[1], [2], []]);
+  const { version, singleHits, injectionRejected, multiHits } = await fixtureModule.exports();
+  assert.equal(injectionRejected, cases.injectionProbes.length);
   console.log(
     JSON.stringify({
       postgres: version,
-      applied: 1,
+      applied: initial.edits.length,
       secondRunEdits: 0,
-      resultCounts: hits.map((rows) => rows.length),
+      singleCases: singleHits.length,
+      injectionRejected,
+      multiPredicateCases: multiHits.length,
     }),
   );
 }
 
-main(process.argv.slice(2)).catch((error) => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { parseOptions, buildCases, sample, applyEdits };

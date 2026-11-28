@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.2.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.2.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.3.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.3.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -25,7 +25,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.2.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.3.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
@@ -181,7 +181,7 @@ node --test
 node scripts/verify-postgres.cjs --help
 ```
 
-두 번째 명령은 일회용 PostgreSQL에서 변환 결과를 대조하는 방법을 안내합니다. 테스트 DB와 드라이버를 명시하면 세션 임시 테이블에서 일반 이름, 따옴표를 포함하는 이름, 존재하지 않는 이름을 기준 쿼리와 비교합니다. [GitHub Actions 검증 기록](https://github.com/Technoetic/node-pg-defense/actions/workflows/verify.yml)
+두 번째 명령은 일회용 PostgreSQL에서 변환 결과를 대조하는 방법을 안내합니다. 테스트 DB와 드라이버를 명시하면 세션 임시 테이블에서 일반 이름·따옴표·빈 문자열·역슬래시·유니코드·문자열 강제 변환·SQL 인젝션 페이로드와 다중 `AND` 조건을 기준 쿼리와 비교합니다. [GitHub Actions 검증 기록](https://github.com/Technoetic/node-pg-defense/actions/workflows/verify.yml) · [보안 정책](SECURITY.md) · [공개 참고 출처](docs/references.md)
 
 <details>
 <summary><strong>저장소 구조</strong></summary>

@@ -3,40 +3,150 @@
 const path = require('node:path');
 const { analyzeSource } = require('../lib/refactor.cjs');
 const { assessControls } = require('../lib/controls.cjs');
+const { scanInvisibleUnicode } = require('../lib/unicode.cjs');
 const { scanProject, atomicApply, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
 
 const usage =
   'node scripts/pg-defense.cjs check|apply|restore --project <package-directory> [--json] [--fail-on-candidate]';
+
+// Deterministic, content-free recovery guidance (SkillCFI pattern, arXiv:2611.24185).
+const NEXT_LEGAL_STEPS = Object.freeze({
+  INVALID_OPTIONS: [
+    'Run with --help to inspect supported subcommands and flags.',
+    'Pass --project <package-directory> with check, apply, or restore.',
+  ],
+  INVALID_PROJECT: [
+    'Verify the target directory exists and pass the application package root containing package.json.',
+  ],
+  INVALID_MANIFEST: [
+    'Select a Node.js package directory containing a valid UTF-8 package.json file.',
+  ],
+  MISSING_PG_EVIDENCE: [
+    'Verify package.json declares a supported PostgreSQL driver or a PostgreSQL Prisma datasource.',
+    'In a monorepo, pass the specific service package directory instead of the workspace root.',
+  ],
+  FILE_LIMIT_EXCEEDED: [
+    'Pass a narrower Node.js package directory with at most 15,000 eligible files.',
+  ],
+  BUDGET_EXCEEDED: [
+    'Pass a narrower Node.js package directory within the 64 MiB scan budget.',
+  ],
+  GIT_REQUIRED: [
+    'Ensure git is installed and readable for this repository so .gitignore rules are respected.',
+  ],
+  LOCK_PRESENT: [
+    'Inspect .node-pg-defense/writer.lock PID and host to confirm no other pg-defense process is active.',
+    'Only after confirming the prior process exited, remove writer.lock and run restore.',
+  ],
+  UNFINISHED_CHANGESET: [
+    'Inspect git status/diff in the target project and resolve any conflicting manual edits.',
+    'Run node scripts/pg-defense.cjs restore --project <package-directory> --json to finish rollback.',
+  ],
+  CONFLICT_CHANGED: [
+    'Review recent edits to the conflicting file with git diff.',
+    'Re-run check to refresh analysis before re-running apply or restore.',
+  ],
+  BACKUP_INTEGRITY: [
+    'Do not overwrite source files; inspect .node-pg-defense/ backups and recover originals from git.',
+  ],
+  UNSAFE_STATE_DIR: [
+    'Inspect .node-pg-defense/ for unexpected files or symlinks before retrying apply or restore.',
+  ],
+  UNSAFE_PATH: [
+    'Ensure all target paths stay inside the package root without symlinks or special filenames.',
+  ],
+});
+
+function nextLegalStepsFor(code) {
+  return (
+    NEXT_LEGAL_STEPS[code] || [
+      'Review the error message and re-run check --project <package-directory> --json.',
+    ]
+  );
+}
+
 function parseOptions(argv, valueKeys, flagKeys) {
   const out = Object.create(null);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
-    if (!key.startsWith('--') || Object.hasOwn(out, key))
-      throw Error('Invalid or repeated option: ' + key);
+    if (!key.startsWith('--') || Object.hasOwn(out, key)) {
+      const err = new Error('Invalid or repeated option: ' + key);
+      err.code = 'INVALID_OPTIONS';
+      throw err;
+    }
     if (valueKeys.includes(key)) {
-      if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw Error('Missing value for ' + key);
+      if (!argv[i + 1] || argv[i + 1].startsWith('--')) {
+        const err = new Error('Missing value for ' + key);
+        err.code = 'INVALID_OPTIONS';
+        throw err;
+      }
       out[key] = argv[++i];
     } else if (flagKeys.includes(key)) {
       out[key] = true;
-    } else throw Error('Unknown option: ' + key);
+    } else {
+      const err = new Error('Unknown option: ' + key);
+      err.code = 'INVALID_OPTIONS';
+      throw err;
+    }
   }
   return out;
 }
+
+function countSkippedByReason(skipped) {
+  const counts = Object.create(null);
+  for (const item of skipped) {
+    const key = item.reasonCode || 'unreadable';
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  return counts;
+}
+
 function runDefense(command, project) {
-  if (!project) throw Error('Choose an explicit application package with --project');
+  if (!project) {
+    const err = new Error('Choose an explicit application package with --project');
+    err.code = 'INVALID_OPTIONS';
+    throw err;
+  }
   if (command === 'restore')
     return { schemaVersion: 1, command, ...restoreLatest(path.resolve(project)) };
-  if (!['check', 'apply'].includes(command)) throw Error(usage);
+  if (!['check', 'apply'].includes(command)) {
+    const err = new Error(usage);
+    err.code = 'INVALID_OPTIONS';
+    throw err;
+  }
   const { root, files, skipped, stack, canTransformPg } = scanProject(path.resolve(project));
   const changes = [],
     locations = [],
     findings = [];
+  let unicodeFindings = 0;
   for (const f of files) {
+    const unicodeHits = scanInvisibleUnicode(f.text);
+    const hasUnicodeHazard = unicodeHits.length > 0;
+    for (const hit of unicodeHits) {
+      unicodeFindings++;
+      findings.push({
+        file: f.path,
+        control: '23',
+        line: hit.line,
+        message:
+          'Hidden bidirectional or invisible Unicode control character detected; inspect raw bytes before approving this file.',
+      });
+    }
     if (!/\.(?:[cm]?[jt]sx?)$/i.test(f.path)) continue;
     const result = analyzeSource(f.text, f.path);
     for (const r of result.findings)
       findings.push({ file: f.path, control: r.control, line: r.line, message: r.message });
     if (!result.edits.length) continue;
+    if (hasUnicodeHazard) {
+      findings.push({
+        file: f.path,
+        control: '01',
+        line: result.edits[0].line,
+        message:
+          'Automatic edit skipped because the file contains hidden bidirectional or invisible Unicode control characters; inspect raw bytes and edit manually.',
+      });
+      continue;
+    }
     if (!canTransformPg) {
       findings.push({
         file: f.path,
@@ -83,6 +193,8 @@ function runDefense(command, project) {
     summary: {
       scannedFiles: files.length,
       skippedFiles: skipped.length,
+      skippedByReason: countSkippedByReason(skipped),
+      unicodeFindings,
       plannedEdits: locations.length,
       appliedEdits: tx ? locations.length : 0,
     },
@@ -118,7 +230,8 @@ function format(report) {
   const lines = [header, ...report.controls.map((c) => c.id + '  ' + c.status + '  ' + c.title)];
   for (const c of report.candidates) lines.push('candidate ' + c.file + ':' + c.line);
   for (const f of report.findings) lines.push('review ' + f.file + ':' + f.line + ' ' + f.message);
-  for (const s of report.skipped) lines.push('skipped ' + s.file + ' — ' + s.reason);
+  for (const sk of report.skipped)
+    lines.push('skipped ' + sk.file + ' [' + (sk.reasonCode || 'unreadable') + '] — ' + sk.reason);
   if (report.transaction) lines.push('Local change set ' + report.transaction);
   lines.push('Use --json for evidence, next actions and verification for all 34 controls.');
   return lines.join('\n');
@@ -131,15 +244,24 @@ function main(argv) {
   const [command, ...rest] = argv;
   try {
     const opts = parseOptions(rest, ['--project'], ['--json', '--fail-on-candidate']);
-    if (opts['--fail-on-candidate'] && command !== 'check')
-      throw Error('--fail-on-candidate is for check only');
+    if (opts['--fail-on-candidate'] && command !== 'check') {
+      const err = new Error('--fail-on-candidate is for check only');
+      err.code = 'INVALID_OPTIONS';
+      throw err;
+    }
     const report = runDefense(command, opts['--project']);
     console.log(opts['--json'] ? JSON.stringify(report, null, 2) : format(report));
     if (opts['--fail-on-candidate'] && report.summary.plannedEdits) process.exitCode = 2;
   } catch (e) {
-    console.error(argv.includes('--json') ? JSON.stringify({ error: e.message }) : e.message);
+    const errorCode = typeof e.code === 'string' ? e.code : 'ENGINE_ERROR';
+    const nextLegalSteps = nextLegalStepsFor(errorCode);
+    console.error(
+      argv.includes('--json')
+        ? JSON.stringify({ error: e.message, errorCode, nextLegalSteps })
+        : e.message + '\nNext legal steps: ' + nextLegalSteps.join(' '),
+    );
     process.exitCode = 1;
   }
 }
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { runDefense, parseOptions, format };
+module.exports = { runDefense, parseOptions, format, nextLegalStepsFor };
