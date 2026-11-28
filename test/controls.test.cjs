@@ -371,3 +371,68 @@ test('long lines without semicolons are checked in linear time', () => {
     assert.ok(elapsedMs < 3000, text.slice(0, 20) + ' took ' + Math.round(elapsedMs) + ' ms');
   }
 });
+
+test('invisible and bidirectional Unicode characters do not hide high-risk SQL markers', () => {
+  assertMatches('31', [
+    ['load.sql', "-- fixture\nCOPY t TO PRO\u200BGRAM 'id'", [2]],
+    ['load.sql', "-- fixture\nCOPY t TO \u202EPROGRAM 'id'", [2]],
+    ['load.sql', "-- fixture\nCOPY t TO PRO\u00ADGRAM 'id'", [2]],
+    ['load.sql', "-- fixture\nCOPY t TO PRO\uFEFFGRAM 'id'", [2]],
+    ['load.sql', "-- fixture\nCOPY t TO PRO\u{E0041}GRAM 'id'", [2]],
+    ['load.sql', "-- fixture\nCOPY t TO PRO\u2062GRAM 'id'", [2]],
+  ]);
+  assertMatches('32', [['ext.sql', '-- fixture\nCREATE EXTENSION db\u200Blink;', [2]]]);
+  assertMatches('33', [['role.sql', '-- fixture\nCREATE ROLE app SUPER\u034FUSER;', [2]]]);
+  assertMatches('34', [['sys.sql', "-- fixture\nALTER SYS\u200BTEM SET archive_command = 'x';", [2]]]);
+  const { scanInvisibleUnicode } = require('../lib/unicode.cjs');
+  assert.deepEqual(scanInvisibleUnicode('\uFEFFSELECT 1;\n'), []);
+  assert.deepEqual(scanInvisibleUnicode('SELECT \uFEFF1;\n'), [{ line: 1, kinds: ['invisible'] }]);
+  assert.deepEqual(scanInvisibleUnicode('SELECT \u{E0041}1;\n'), [{ line: 1, kinds: ['invisible'] }]);
+  assert.deepEqual(scanInvisibleUnicode('SELECT \u20621;\n'), [{ line: 1, kinds: ['invisible'] }]);
+});
+
+test('inline block comments, multiline SQL, escape strings, dollar idents and wide whitespace gaps are caught in linear time', () => {
+  assertMatches('31', [
+    ['load.sql', "COPY t " + ' '.repeat(510) + "TO PROGRAM 'id';", [1]],
+    ['load.sql', "COPY t /* a /* nested */ b */ TO PROGRAM 'id';", [1]],
+    ['src/load.js', "COPY t " + ' '.repeat(510) + "TO /* note */ PROGRAM 'id';", [1]],
+  ]);
+  assertMatches('32', [['ext.sql', '-- fixture\nCREATE\n  EXTENSION dblink;', [2]]]);
+  assertMatches('33', [['role.sql', 'CREATE ROLE a ' + ' '.repeat(510) + 'SUPERUSER;', [1]]]);
+  assertMatches('34', [
+    ['sys.sql', "ALTER /* note */ SYSTEM SET archive_command = 'x';", [1]],
+    ['sys.sql', "ALTER /* outer /* inner */ */ SYSTEM RESET ALL;", [1]],
+    ['sys.sql', "-- fixture\nALTER\n  SYSTEM SET archive_command = 'x';", [2]],
+    ['sys.sql', "SELECT E'don\\'t';\nALTER /* note */\nSYSTEM RESET ALL;", [2]],
+    ['sys.sql', "SELECT foo$bar$baz;\nALTER /* note */\nSYSTEM RESET ALL;", [2]],
+    ['src/sys.js', 'await client.query("ALTER /* hide */ SYSTEM RESET ALL");', [1]],
+    ['src/sys.js', "const s = \"SELECT E'don\\'t'; ALTER /* note */ SYSTEM RESET ALL;\";", [1]],
+  ]);
+  const giantComment = '/* ' + 'x'.repeat(200000) + ' */ ALTER SYSTEM RESET ALL;';
+  const started = process.hrtime.bigint();
+  const report = assessControls([{ path: 'giant.sql', text: giantComment }]);
+  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(elapsedMs < 2000, 'giant comment took ' + Math.round(elapsedMs) + ' ms');
+  assert.equal(byId(report, '34').evidence[0]?.line, 1);
+});
+
+test('control 19 surfaces partitioned child tables, attach partition, rules and NOT VALID constraints without ordinary prose FPs', () => {
+  for (const sql of [
+    "CREATE TABLE inv_2026 PARTITION OF invoices FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');",
+    "ALTER TABLE invoices ATTACH PARTITION inv_2026 FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');",
+    'CREATE TABLE invoices (id int, tenant_id int) PARTITION BY RANGE (id);',
+    'CREATE RULE protect_del AS ON DELETE TO invoices DO INSTEAD NOTHING;',
+    'ALTER TABLE invoices ADD CONSTRAINT chk_pos CHECK (amount > 0) NOT VALID;',
+  ]) {
+    const item = byId(assessControls([{ path: 'schema.sql', text: '\n' + sql }]), '19');
+    assert.equal(item.evidence[0]?.line, 2, sql);
+    assert.equal(item.status, 'external-evidence-required', sql);
+  }
+  for (const [file, benign] of [
+    ['src/validator.ts', 'const msg = "Email is not valid";'],
+    ['queries/report.sql', 'SELECT id, row_number() OVER (PARTITION BY tenant_id ORDER BY id) FROM invoices;'],
+  ]) {
+    const item = byId(assessControls([{ path: file, text: benign }]), '19');
+    assert.deepEqual(item.evidence, [], benign);
+  }
+});

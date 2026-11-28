@@ -113,3 +113,48 @@ test('if interactive startup fails the installer reports the edits already made'
   );
   assert.match(lookup(), /\$1/);
 });
+
+test('files with hidden Bidi or invisible Unicode controls are flagged without echoing and skipped by apply', (t) => {
+  const { dir } = fixture(t);
+  const secretToken = 'CANARY_HIDDEN_UNICODE_SECRET';
+  const hiddenSrc =
+    "const { Pool } = require('pg');\nconst db = new Pool();\n" +
+    "// \u202E " + secretToken + "\n" +
+    "exports.lookup = email => db.query(`SELECT id FROM people WHERE email = '${email}'`);\n";
+  fs.writeFileSync(path.join(dir, 'hidden.cjs'), hiddenSrc);
+  const checked = run(dir, 'check');
+  assert.equal(checked.exit, 0);
+  assert.equal(checked.data.summary.unicodeFindings, 1);
+  assert.ok(checked.data.findings.some((f) => f.file === 'hidden.cjs' && f.control === '23'));
+  assert.ok(checked.data.findings.some((f) => f.file === 'hidden.cjs' && f.control === '01'));
+  assert.ok(!JSON.stringify(checked.data).includes(secretToken));
+
+  const applied = run(dir, 'apply');
+  assert.equal(applied.exit, 0);
+  assert.deepEqual(applied.data.changedFiles, ['lookup.cjs']);
+  assert.equal(fs.readFileSync(path.join(dir, 'hidden.cjs'), 'utf8'), hiddenSrc);
+});
+
+test('CLI JSON errors include deterministic errorCode and nextLegalSteps and summary tracks skippedByReason', (t) => {
+  const { dir } = fixture(t);
+  fs.writeFileSync(path.join(dir, 'bin.js'), Buffer.from([0x41, 0x00, 0x42]));
+  const ok = run(dir, 'check');
+  assert.equal(ok.exit, 0);
+  assert.equal(ok.data.summary.skippedByReason.binary, 1);
+
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'x', dependencies: { mysql2: '3' } }));
+  const badStack = run(dir, 'check');
+  assert.equal(badStack.exit, 1);
+  assert.equal(badStack.data.errorCode, 'MISSING_PG_EVIDENCE');
+  assert.ok(Array.isArray(badStack.data.nextLegalSteps) && badStack.data.nextLegalSteps.length >= 1);
+
+  const badOpt = run(dir, 'apply', '--fail-on-candidate');
+  assert.equal(badOpt.exit, 1);
+  assert.equal(badOpt.data.errorCode, 'INVALID_OPTIONS');
+  assert.ok(Array.isArray(badOpt.data.nextLegalSteps) && badOpt.data.nextLegalSteps.length >= 1);
+
+  const { nextLegalStepsFor } = require('../scripts/pg-defense.cjs');
+  assert.ok(Array.isArray(nextLegalStepsFor('toString')));
+  assert.ok(Array.isArray(nextLegalStepsFor('INVALID_JOURNAL')));
+  assert.match(nextLegalStepsFor('INVALID_JOURNAL')[0], /journal/i);
+});

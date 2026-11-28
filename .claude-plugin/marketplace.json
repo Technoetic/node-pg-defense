@@ -9,7 +9,7 @@
       "name": "node-pg-defense",
       "source": "./",
       "description": "Refactor Node.js PostgreSQL access and review 34 defense controls.",
-      "version": "0.2.0"
+      "version": "0.3.0"
     }
   ]
 }

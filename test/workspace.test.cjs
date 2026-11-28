@@ -150,3 +150,60 @@ test('two changes at the same clock tick are restored in reverse apply order', (
   assert.equal(restoreLatest(root).transaction, first);
   assert.equal(fs.readFileSync(f, 'utf8'), 'first');
 });
+
+test('atomicApply fsyncs every backup file and tolerates leftover .preparing staging directories', (t) => {
+  const root = project(t);
+  fs.writeFileSync(path.join(root, 'a.js'), 'before-a');
+  fs.writeFileSync(path.join(root, 'b.js'), 'before-b');
+
+  let fsyncCalls = 0;
+  const origFsync = fs.fsyncSync;
+  t.mock.method(fs, 'fsyncSync', (...args) => {
+    fsyncCalls++;
+    return origFsync.apply(fs, args);
+  });
+
+  const tx = atomicApply(root, [
+    { path: 'a.js', before: 'before-a', after: 'after-a' },
+    { path: 'b.js', before: 'before-b', after: 'after-b' },
+  ]);
+  assert.ok(tx);
+  // Minimum durable fsyncs: .gitignore (1) + writer.lock (1) + 2 backups (2) + prepared journal (1) + 2 target files (2) + applied journal (1) = 8 on Windows; POSIX also fsyncs directories.
+  const minFsyncs = process.platform === 'win32' ? 8 : 12;
+  assert.ok(fsyncCalls >= minFsyncs, 'expected >= ' + minFsyncs + ' fsyncSync calls, saw ' + fsyncCalls);
+
+  // A leftover .preparing-* folder from a pre-rename crash must not block restoreLatest.
+  const stale = path.join(root, '.node-pg-defense', '.preparing-9999999999999-00000000-0000-0000-0000-000000000000');
+  fs.mkdirSync(stale, { recursive: true });
+  assert.equal(restoreLatest(root).count, 2);
+  assert.equal(fs.readFileSync(path.join(root, 'a.js'), 'utf8'), 'before-a');
+  assert.equal(fs.readFileSync(path.join(root, 'b.js'), 'utf8'), 'before-b');
+});
+
+test('restoreLatest refuses a truncated or tampered backup with BACKUP_INTEGRITY', (t) => {
+  const root = project(t);
+  fs.writeFileSync(path.join(root, 'app.js'), 'original');
+  const tx = atomicApply(root, [{ path: 'app.js', before: 'original', after: 'modified' }]);
+  fs.writeFileSync(path.join(root, '.node-pg-defense', tx, '0.bak'), '');
+  assert.throws(() => restoreLatest(root), (err) => err.code === 'BACKUP_INTEGRITY');
+  fs.writeFileSync(path.join(root, '.node-pg-defense', tx, 'journal.json'), '{not-json');
+  assert.throws(() => restoreLatest(root), (err) => err.code === 'INVALID_JOURNAL');
+  assert.throws(
+    () => restoreLatest(path.join(root, 'does-not-exist')),
+    (err) => err.code === 'INVALID_PROJECT',
+  );
+});
+
+test('scanProject reports typed skipped reasonCode entries for oversized, binary and invalid UTF-8 files', (t) => {
+  const root = project(t);
+  fs.writeFileSync(path.join(root, 'ok.js'), 'const x = 1;\n');
+  fs.writeFileSync(path.join(root, 'huge.sql'), 'A'.repeat(4 * 1024 * 1024 + 16));
+  fs.writeFileSync(path.join(root, 'bin.js'), Buffer.from([0x61, 0x00, 0x62]));
+  fs.writeFileSync(path.join(root, 'badutf8.sql'), Buffer.from([0xff, 0xfe, 0x61]));
+  const scanned = scanProject(root);
+  const byFile = new Map(scanned.skipped.map((s) => [s.file, s]));
+  assert.equal(byFile.get('huge.sql')?.reasonCode, 'oversized');
+  assert.equal(byFile.get('bin.js')?.reasonCode, 'binary');
+  assert.equal(byFile.get('badutf8.sql')?.reasonCode, 'invalid_utf8');
+  for (const s of scanned.skipped) assert.ok(typeof s.reason === 'string' && s.reason.length > 0);
+});
