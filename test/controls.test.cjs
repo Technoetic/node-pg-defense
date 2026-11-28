@@ -307,6 +307,7 @@ test('control 34 finds ALTER SYSTEM and parameter privilege grants', () => {
     ['settings.sql', '-- fixture\nGRANT ALL ON PARAMETER archive_command TO ops;', [2]],
     ['settings.sql', '-- fixture\nGRANT ALL PRIVILEGES ON PARAMETER work_mem TO ops;', [2]],
     ['settings.sql', '-- fixture\nREVOKE GRANT OPTION FOR SET ON PARAMETER work_mem FROM r;', []],
+    ['settings.sql', '-- fixture\nREVOKE GRANT  OPTION FOR SET ON PARAMETER work_mem FROM r;', []],
     ['settings.sql', '-- fixture\nGRANT ALL ON TABLE t TO app;', []],
     ['settings.sql', "-- fixture\nSET work_mem = '64MB';", []],
     ['settings.sql', "-- fixture\nALTER DATABASE app SET work_mem = '64MB';", []],
@@ -361,6 +362,7 @@ test('long lines without semicolons are checked in linear time', () => {
     repeat('GRANT SET ON x '),
     'CREATE ROLE ' + 'a'.repeat(size),
     'CREATE ROLE "' + 'b'.repeat(size),
+    'GRANT' + ' '.repeat(size),
   ];
   for (const text of inputs) {
     const started = process.hrtime.bigint();
