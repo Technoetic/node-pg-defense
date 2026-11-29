@@ -28,7 +28,7 @@ test('CLI check/apply/check/restore and CI status', (t) => {
   const { dir, code, lookup } = fixture(t);
   const first = run(dir, 'check', '--fail-on-candidate');
   assert.equal(first.exit, 2);
-  assert.equal(first.data.controls.length, 34);
+  assert.equal(first.data.controls.length, 38);
   assert.equal(first.data.summary.plannedEdits, 1);
   assert.equal(lookup(), code);
   assert.equal(fs.existsSync(path.join(dir, '.node-pg-defense')), false);

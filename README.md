@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.3.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.3.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.4.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.4.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -11,9 +11,9 @@
 **Node.js + PostgreSQL** 프로젝트의 SQL 인젝션 방어를 리팩터링하는 **Antigravity CLI(agy) · Claude Code · Codex** 플러그인입니다. 설치기는 기존 코드에서 단순한 `pg` 조회를 찾아 매개변수 쿼리로 고칩니다. 이어서 에이전트가 프로젝트의 정책과 테스트를 근거로 후속 변경을 적용합니다.
 
 > [!IMPORTANT]
-> **8개 분류의 34개 항목**을 점검하며, 설치기가 직접 고치는 범위는 **01번 ‘SQL 본문과 값 분리’의 일부**입니다. 테넌트 간 접근이나 감사 로그 보존 기간처럼 운영 정책이 필요한 항목은 보고서에 확인할 근거를 남깁니다. [34개 항목과 확인 방법](docs/controls.md)
+> **9개 분류의 38개 항목**을 점검하며, 설치기가 직접 고치는 범위는 **01번 ‘SQL 본문과 값 분리’의 일부**입니다. 테넌트 간 접근이나 호스트 인증·감사 로그 보존 기간처럼 운영 정책이 필요한 항목은 보고서에 확인할 근거를 남깁니다. [38개 항목과 확인 방법](docs/controls.md)
 
-[설치](#install) · [코드 예시](#example) · [8개 분류](#coverage) · [미리보기와 복구](#commands) · [검증](#verification)
+[설치](#install) · [코드 예시](#example) · [9개 분류](#coverage) · [미리보기와 복구](#commands) · [검증](#verification)
 
 <a name="install"></a>
 <a name="설치하고-적용하기"></a>
@@ -25,7 +25,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.3.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.4.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
@@ -63,7 +63,7 @@ node scripts/install.cjs --host codex --project "../my-service" --start-agent
 | Claude Code | `/node-pg-defense:node-pg-defense` |
 | Codex | `$node-pg-defense:node-pg-defense` |
 
-“이 프로젝트의 34개 항목을 검토하고, 기존 테스트로 확인할 수 있는 변경을 적용해 줘. 운영 증거가 필요한 항목은 따로 표시해 줘”라고 요청할 수 있습니다.
+“이 프로젝트의 38개 항목을 검토하고, 기존 테스트로 확인할 수 있는 변경을 적용해 줘. 운영 증거가 필요한 항목은 따로 표시해 줘”라고 요청할 수 있습니다.
 
 </details>
 
@@ -90,16 +90,16 @@ pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 ## 🗂️ 적용 범위
 
 <details open>
-<summary><strong>8개 분류의 점검 항목과 로컬 명령</strong></summary>
+<summary><strong>9개 분류의 점검 항목과 로컬 명령</strong></summary>
 
 | 점검 항목의 분포 | 파일을 다루는 명령 |
 | :---: | :---: |
-| <img src="docs/art/controls-by-category.svg" width="420" alt="SQL 값 바인딩 3개, 안전한 데이터 접근 API 3개, 입력 검증 3개, 동적 SQL 처리 7개, DB 권한과 피해 범위 5개, 배포 전 검증 5개, 운영 탐지와 유지관리 4개, 서버 기능과 권한 상승 경로 4개"> | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/art/refactor-flow.png"><img src="docs/art/refactor-flow.gif" width="420" alt="check는 미리보기, apply는 원본 보관 후 자동 변환, restore는 필요할 때 최근 자동 변환 복구"></picture> |
-| [34개 항목별 적용·확인 방법](docs/controls.md) | [미리보기·적용·복구 명령](#commands) |
+| <img src="docs/art/controls-by-category.svg" width="420" alt="SQL 값 바인딩 3개, 안전한 데이터 접근 API 3개, 입력 검증 3개, 동적 SQL 처리 7개, DB 권한과 피해 범위 5개, 배포 전 검증 5개, 운영 탐지와 유지관리 4개, 서버 기능과 권한 상승 경로 4개, 전송 암호화·인증·자격증명과 백업 경계 4개"> | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/art/refactor-flow.png"><img src="docs/art/refactor-flow.gif" width="420" alt="check는 미리보기, apply는 원본 보관 후 자동 변환, restore는 필요할 때 최근 자동 변환 복구"></picture> |
+| [38개 항목별 적용·확인 방법](docs/controls.md) | [미리보기·적용·복구 명령](#commands) |
 
 </details>
 
-8번 분류 ‘서버 기능과 권한 상승 경로’(31–34번)는 서버 파일·프로그램 실행 SQL, 서버 밖에 닿는 확장·절차 언어, 고위험 역할 속성, ALTER SYSTEM과 매개변수 권한 위임의 표식이 있는 앱 코드와 SQL·Prisma 파일의 줄을 검토 위치로 알려 줍니다.
+8번 분류 ‘서버 기능과 권한 상승 경로’(31–34번)와 9번 분류 ‘전송 암호화·인증·자격증명과 백업 경계’(35–38번)는 서버 파일·프로그램 실행 SQL, 서버 밖에 닿는 확장·절차 언어, 고위험 역할 속성, ALTER SYSTEM, 하드코딩 DB 자격증명(값 비노출), TLS 검증 우회(`rejectUnauthorized: false`·`sslmode=require` 약화), `pg_hba.conf`/`postgresql.conf`/`pgbouncer.ini` 인증 설정, 논리 복제 슬롯과 비신뢰 `psql` 덤프 메타명령의 줄을 검토 위치로 알려 줍니다. 또한 잠금 파일·컨테이너 설정의 2025–2026 주요 PostgreSQL·PgBouncer·ORM CVE 오프라인 패치 하한도 함께 대조합니다.
 
 | 처리 방식 | 적용할 수 있는 범위 |
 | --- | --- |
@@ -188,7 +188,7 @@ node scripts/verify-postgres.cjs --help
 
 ```text
 node-pg-defense/  ← 플러그인 저장소
-├── docs/         ← 34개 방어 항목과 확인 방법
+├── docs/         ← 38개 방어 항목과 확인 방법
 ├── lib/          ← 소스 분석·자동 변환·복구
 ├── scripts/      ← 설치·점검·PostgreSQL 검증 명령
 ├── skills/       ← 에이전트의 점검·리팩터링 지침

@@ -14,7 +14,7 @@ test('returns the complete, ordered checklist even when the input has no evidenc
   const report = assessControls([]);
   assert.deepEqual(
     report.map((c) => c.id),
-    Array.from({ length: 34 }, (_, i) => String(i + 1).padStart(2, '0')),
+    Array.from({ length: 38 }, (_, i) => String(i + 1).padStart(2, '0')),
   );
   for (const item of report) {
     assert.deepEqual(
@@ -43,7 +43,7 @@ test('returns the complete, ordered checklist even when the input has no evidenc
   assert.equal(byId(report, '10').mode, 'review');
 });
 
-test('keeps the eight categories in order with stable numeric IDs and Korean labels', () => {
+test('keeps the nine categories in order with stable numeric IDs and Korean labels', () => {
   const expected = [
     ['SQL 값 바인딩', 3],
     ['안전한 데이터 접근 API', 3],
@@ -53,6 +53,7 @@ test('keeps the eight categories in order with stable numeric IDs and Korean lab
     ['배포 전 검증', 5],
     ['운영 탐지와 유지관리', 4],
     ['서버 기능과 권한 상승 경로', 4],
+    ['전송 암호화·인증·자격증명과 백업 경계', 4],
   ];
   const report = assessControls([]);
   assert.deepEqual(
@@ -61,18 +62,18 @@ test('keeps the eight categories in order with stable numeric IDs and Korean lab
   );
 });
 
-test('every control has a category with a numeric ID from 1 to 8', () => {
+test('every control has a category with a numeric ID from 1 to 9', () => {
   const report = assessControls([]);
-  assert.equal(report.length, 34);
+  assert.equal(report.length, 38);
   for (const item of report) {
     assert.ok(Number.isInteger(item.categoryId), item.id);
-    assert.ok(item.categoryId >= 1 && item.categoryId <= 8, item.id);
+    assert.ok(item.categoryId >= 1 && item.categoryId <= 9, item.id);
     assert.equal(typeof item.category, 'string', item.id);
     assert.ok(item.category.length > 0, item.id);
   }
   assert.deepEqual(
     [...new Set(report.map((item) => item.categoryId))],
-    [1, 2, 3, 4, 5, 6, 7, 8],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9],
   );
 });
 
@@ -144,7 +145,7 @@ test('package version inventory points at relevant manifest entries without expo
   assert.ok(!JSON.stringify(item).includes('private-version-string'));
 });
 
-test('every documented table row corresponds to exactly one of the 34 runtime controls', () => {
+test('every documented table row corresponds to exactly one of the 38 runtime controls', () => {
   const docs = readFileSync(join(__dirname, '..', 'docs', 'controls.md'), 'utf8');
   const rows = [...docs.matchAll(/^\| (\d{2}) \| (.*?) \|/gm)].map((m) => [m[1], m[2]]);
   assert.deepEqual(
@@ -160,7 +161,7 @@ test('every documented table row corresponds to exactly one of the 34 runtime co
   );
 });
 
-test('all 34 controls can point a reviewer to a benign source or configuration example', () => {
+test('all 38 controls can point a reviewer to a benign source or configuration example', () => {
   const examples = [
     ['01', 'db.ts', 'client.query(text)'],
     ['02', 'db.ts', 'const options = {name: "report", text: sql};'],
@@ -196,8 +197,12 @@ test('all 34 controls can point a reviewer to a benign source or configuration e
     ['32', 'schema.sql', 'CREATE EXTENSION IF NOT EXISTS postgres_fdw;'],
     ['33', 'role.sql', 'GRANT pg_read_all_data TO backup_reader;'],
     ['34', 'settings.sql', 'GRANT SET ON PARAMETER work_mem TO report_role;'],
+    ['35', 'docker-compose.yml', '      POSTGRES_PASSWORD: example-fixture-value'],
+    ['36', 'db.js', 'const tlsOpts = { rejectUnauthorized: false };'],
+    ['37', 'pg_hba.conf', 'host all all 10.0.0.0/8 md5'],
+    ['38', 'repl.sql', "SELECT * FROM pg_create_logical_replication_slot('s1', 'pgoutput');"],
   ];
-  assert.equal(examples.length, 34);
+  assert.equal(examples.length, 38);
   for (const [id, path, line] of examples) {
     const item = byId(assessControls([{ path, text: '\n' + line }]), id);
     assert.equal(item.evidence[0]?.line, 2, id);

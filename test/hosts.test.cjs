@@ -102,7 +102,7 @@ test('agent handoff sends one interactive prompt in the selected application dir
     assert.deepEqual(options, { cwd });
     const prompt = args.at(-1);
     assert.match(prompt, /node-pg-defense/);
-    assert.match(prompt, /34/);
+    assert.match(prompt, /38/);
     assert.match(prompt, /existing policies/);
     assert.match(prompt, /tests/);
     assert.deepEqual(
