@@ -129,7 +129,7 @@ test('CLI runs cleanly from an unrelated current working directory (relocated-CW
   });
   assert.equal(res.status, 0, res.stderr);
   const data = JSON.parse(res.stdout);
-  assert.equal(data.controls.length, 34);
+  assert.equal(data.controls.length, 38);
   assert.equal(data.summary.plannedEdits, 1);
   assert.equal(fs.existsSync(path.join(foreignCwd, '.node-pg-defense')), false);
 });
@@ -154,7 +154,7 @@ test('verify-postgres fixture rewrites all 3 queries idempotently and rejects un
   }
 });
 
-test('none of the 34 controls echo source literals into report JSON (zero-leakage sweep)', () => {
+test('none of the 38 controls echo source literals into report JSON (zero-leakage sweep)', () => {
   const examples = [
     ['01', 'db.ts', 'client.query(text)'],
     ['02', 'db.ts', 'const options = {name: "report", text: sql};'],
@@ -190,13 +190,22 @@ test('none of the 34 controls echo source literals into report JSON (zero-leakag
     ['32', 'schema.sql', 'CREATE EXTENSION IF NOT EXISTS postgres_fdw;'],
     ['33', 'role.sql', 'GRANT pg_read_all_data TO backup_reader;'],
     ['34', 'settings.sql', 'GRANT SET ON PARAMETER work_mem TO report_role;'],
+    ['35', 'docker-compose.yml', '      POSTGRES_PASSWORD: example-fixture-value'],
+    ['36', 'db.js', 'const tlsOpts = { rejectUnauthorized: false };'],
+    ['37', 'pg_hba.conf', 'host all all 10.0.0.0/8 md5'],
+    ['38', 'repl.sql', "SELECT * FROM pg_create_logical_replication_slot('s1', 'pgoutput');"],
   ];
-  assert.equal(examples.length, 34);
+  assert.equal(examples.length, 38);
   for (const [id, file, line] of examples) {
     const marker = 'SYNTHETIC_CANARY_TOKEN_' + id;
     const text = file.endsWith('.json')
       ? JSON.stringify({ ...JSON.parse(line), canary: marker })
-      : line + (file.endsWith('.sql') ? ' -- ' + marker : ' # ' + marker);
+      : line +
+        (file.endsWith('.sql')
+          ? ' -- ' + marker
+          : /\.(?:[cm]?[jt]sx?)$/i.test(file)
+            ? ' // ' + marker
+            : ' # ' + marker);
     const report = assessControls([{ path: file, text }]);
     const item = report.find((c) => c.id === id);
     assert.ok(item.evidence.length >= 1, 'expected evidence for control ' + id);

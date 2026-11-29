@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "node-pg-defense",
   "displayName": "Node PG Defense",
-  "version": "0.3.0",
-  "description": "Refactor Node.js PostgreSQL access and review 34 defense controls.",
+  "version": "0.4.0",
+  "description": "Refactor Node.js PostgreSQL access and review 38 defense controls.",
   "author": {
     "name": "Technoetic"
   },
@@ -11,7 +11,7 @@
   "homepage": "https://github.com/Technoetic/node-pg-defense",
   "repository": "https://github.com/Technoetic/node-pg-defense",
   "suggestedPrompts": [
-    "Review the 34 Node.js and PostgreSQL defense controls in this project.",
+    "Review the 38 Node.js and PostgreSQL defense controls in this project.",
     "Apply the supported Node.js PostgreSQL refactorings and show what needs a policy decision."
   ]
 }

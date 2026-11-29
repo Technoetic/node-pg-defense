@@ -3,7 +3,11 @@
 const path = require('node:path');
 const { analyzeSource } = require('../lib/refactor.cjs');
 const { assessControls } = require('../lib/controls.cjs');
-const { scanInvisibleUnicode } = require('../lib/unicode.cjs');
+const { scanInvisibleUnicode, stripInvisibleUnicode } = require('../lib/unicode.cjs');
+const { extractSqlStatements, inspectSqlSecurity } = require('../lib/sql-scan.cjs');
+const { inspectJsSecurity } = require('../lib/js-scan.cjs');
+const { inspectConfigSecurity } = require('../lib/config-scan.cjs');
+const { inspectAdvisories } = require('../lib/advisories.cjs');
 const { scanProject, atomicApply, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
 
 const usage =
@@ -120,44 +124,64 @@ function runDefense(command, project) {
   const { root, files, skipped, stack, canTransformPg } = scanProject(path.resolve(project));
   const changes = [],
     locations = [],
-    findings = [];
+    findings = [],
+    controlFindings = [];
   let unicodeFindings = 0;
+  function pushFinding(file, control, line, message, detail) {
+    findings.push({ file, control, line, message });
+    controlFindings.push(detail ? { file, control, line, detail } : { file, control, line });
+  }
   for (const f of files) {
     const unicodeHits = scanInvisibleUnicode(f.text);
     const hasUnicodeHazard = unicodeHits.length > 0;
     for (const hit of unicodeHits) {
       unicodeFindings++;
-      findings.push({
-        file: f.path,
-        control: '23',
-        line: hit.line,
-        message:
-          'Hidden bidirectional or invisible Unicode control character detected; inspect raw bytes before approving this file.',
-      });
+      pushFinding(
+        f.path,
+        '23',
+        hit.line,
+        'Hidden bidirectional or invisible Unicode control character detected; inspect raw bytes before approving this file.',
+      );
+    }
+    for (const adv of inspectAdvisories(f.text, f.path)) {
+      pushFinding(adv.file, adv.control, adv.line, adv.message, adv.detail);
+    }
+    for (const cfg of inspectConfigSecurity(f.text, f.path)) {
+      pushFinding(cfg.file, cfg.control, cfg.line, cfg.message, cfg.detail);
+    }
+    if (/\.(?:sql|prisma)$/i.test(f.path)) {
+      const cleanSql = stripInvisibleUnicode(f.text);
+      const sqlStatements = extractSqlStatements(cleanSql);
+      const sqlCleanLines = cleanSql.split(/\r\n|\r|\n/);
+      for (const sf of inspectSqlSecurity(sqlStatements, sqlCleanLines, f.path)) {
+        pushFinding(sf.file, sf.control, sf.line, sf.message, sf.detail);
+      }
+      continue;
     }
     if (!/\.(?:[cm]?[jt]sx?)$/i.test(f.path)) continue;
+    const jsSec = inspectJsSecurity(f.text, f.path);
+    for (const jf of jsSec.findings) {
+      pushFinding(jf.file, jf.control, jf.line, jf.message, jf.detail);
+    }
     const result = analyzeSource(f.text, f.path);
-    for (const r of result.findings)
-      findings.push({ file: f.path, control: r.control, line: r.line, message: r.message });
+    for (const r of result.findings) pushFinding(f.path, r.control, r.line, r.message);
     if (!result.edits.length) continue;
     if (hasUnicodeHazard) {
-      findings.push({
-        file: f.path,
-        control: '01',
-        line: result.edits[0].line,
-        message:
-          'Automatic edit skipped because the file contains hidden bidirectional or invisible Unicode control characters; inspect raw bytes and edit manually.',
-      });
+      pushFinding(
+        f.path,
+        '01',
+        result.edits[0].line,
+        'Automatic edit skipped because the file contains hidden bidirectional or invisible Unicode control characters; inspect raw bytes and edit manually.',
+      );
       continue;
     }
     if (!canTransformPg) {
-      findings.push({
-        file: f.path,
-        control: '01',
-        line: result.edits[0].line,
-        message:
-          'Resolve the driver identity, lockfile and enclosing workspace before editing this package.',
-      });
+      pushFinding(
+        f.path,
+        '01',
+        result.edits[0].line,
+        'Resolve the driver identity, lockfile and enclosing workspace before editing this package.',
+      );
       continue;
     }
     let after = '',
@@ -170,12 +194,12 @@ function runDefense(command, project) {
     }
     after += f.text.slice(last);
     if (Buffer.byteLength(after) > sizeLimit) {
-      findings.push({
-        file: f.path,
-        control: '01',
-        line: result.edits[0].line,
-        message: 'The result would exceed the recoverable file size; review manually.',
-      });
+      pushFinding(
+        f.path,
+        '01',
+        result.edits[0].line,
+        'The result would exceed the recoverable file size; review manually.',
+      );
       continue;
     }
     const replay = analyzeSource(after, f.path);
@@ -184,7 +208,7 @@ function runDefense(command, project) {
     changes.push({ path: f.path, before: f.text, after });
     locations.push(...result.edits.map((e) => ({ file: f.path, control: e.control, line: e.line })));
   }
-  const controls = assessControls(files, { changes: locations, findings });
+  const controls = assessControls(files, { changes: locations, findings: controlFindings });
   const tx = command === 'apply' ? atomicApply(root, changes) : null;
   return {
     schemaVersion: 1,
@@ -236,7 +260,7 @@ function format(report) {
   for (const sk of report.skipped)
     lines.push('skipped ' + sk.file + ' [' + (sk.reasonCode || 'unreadable') + '] — ' + sk.reason);
   if (report.transaction) lines.push('Local change set ' + report.transaction);
-  lines.push('Use --json for evidence, next actions and verification for all 34 controls.');
+  lines.push('Use --json for evidence, next actions and verification for all 38 controls.');
   return lines.join('\n');
 }
 function main(argv) {
