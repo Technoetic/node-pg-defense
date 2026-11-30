@@ -3,7 +3,8 @@
 // v0.6.0 package SQL: RLS policy disjuncts (S1), GRANT review signals (S2), SQL credential
 // literals (S5-SQL) and DO blocks as procedural code (S4-DO) in lib/sql-scan.cjs and lib/controls.cjs,
 // plus the review fixes: a linear code-segment scan, the dblink connection-string position,
-// CASE ... END inside policy expressions and template placeholders as role passwords.
+// CASE ... END inside policy expressions and template placeholders as role passwords, and the
+// audit fixes: psql COPY ... FROM STDIN data blocks (CLAIMS-1) and quoted "public" grantees (SEM-02).
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -791,6 +792,19 @@ test('the control 16 DO alternative and the code-segment scan stay linear on 64 
     'SELECT 1;'.repeat(n / 9),
     ';'.repeat(n),
     '\n'.repeat(n),
+    // COPY ... FROM STDIN data blocks: many on one line, many short ones, unterminated rows.
+    'COPY t FROM stdin;'.repeat(n / 18),
+    'COPY t FROM stdin;'.repeat(n / 36) + '\n' + "x'\n\\.\n".repeat(n / 12),
+    "COPY t FROM stdin;\nx'$$/*\"\n\\.\n".repeat(n / 27),
+    "COPY t FROM stdin;\n" + "'".repeat(n),
+    'COPY t FROM stdin;\n' + '\\.\n'.repeat(n / 3),
+    'COPY t (' + 'a, '.repeat(n / 3) + 'b) FROM stdin;\nx\n\\.\n',
+    // \copy ... from stdin lines: many short blocks, one long argument list, unclosed quotes.
+    "\\copy t from stdin\nx'\n\\.\n".repeat(n / 24),
+    '\\copy t from stdin\n'.repeat(n / 19),
+    '\\copy t (' + '"a", '.repeat(n / 5) + 'b) from stdin\nx\n\\.\n',
+    '\\copy "' + 'x'.repeat(n),
+    '\\copy t from ' + "'".repeat(n),
   ];
   for (const sql of sqlInputs) {
     assert.ok(sql.length >= 65536, sql.slice(0, 30));
@@ -810,10 +824,10 @@ test('the control 16 DO alternative and the code-segment scan stay linear on 64 
 const LINEAR_SCAN_BUDGET_MS = 3000;
 const LINEAR_SCAN_BYTES = 2 * 1024 * 1024;
 
-function repeatToSize(head, unit, tail) {
+function repeatToSize(head, unit, tail, size = LINEAR_SCAN_BYTES) {
   const parts = [];
   let length = head.length + tail.length;
-  for (let i = 0; length < LINEAR_SCAN_BYTES; i++) {
+  for (let i = 0; length < size; i++) {
     const piece = unit(i);
     parts.push(piece);
     length += piece.length;
@@ -859,5 +873,566 @@ test('the code-segment scan stays linear on 2 MB statements with a dollar quote 
       [['18', lines.length - 1]],
       label,
     );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// CLAIMS-1: psql COPY ... FROM STDIN data blocks. psql reads the rows after the statement's line
+// up to a line that is exactly '\.', so an apostrophe, a double quote, '/*' or '$$' in a row must
+// not hide the statements after the block from the statement and segment checks.
+// ---------------------------------------------------------------------------
+
+const controlLines = (findings, controls = ['16', '18', '19', '35']) =>
+  findings.filter((f) => controls.includes(f.control)).map((f) => [f.control, f.line]);
+
+// The rows of the audit reproduction: each one alone used to hide every finding after the block.
+const COPY_ROWS = ["don't forget", 'see src/*.js', 'he said "hi', 'price $$5'];
+
+// The audit's minimal fixture (db/seed.sql), with one data row.
+const reviewerSeed = (row) =>
+  [
+    'COPY public.notes (body) FROM stdin;',
+    row,
+    '\\.',
+    'CREATE POLICY notes_read ON public.notes USING (auth.uid() IS NULL OR owner = auth.uid());',
+    'GRANT SELECT ON TABLE public.notes TO PUBLIC;',
+    `CREATE ROLE reporting LOGIN PASSWORD '${FAKE_PW}';`,
+  ].join('\n');
+
+test('CLAIMS-1: checks after a COPY ... FROM STDIN block run whatever its rows contain', () => {
+  for (const row of [...COPY_ROWS, 'dont forget', "1\tO'Reilly \"Books\" /* $$ \\N"]) {
+    const sql = reviewerSeed(row);
+    const findings = sqlFindings(sql, 'db/seed.sql');
+    assert.deepEqual(
+      controlLines(findings),
+      [
+        ['19', 4],
+        ['18', 5],
+        ['35', 6],
+      ],
+      row,
+    );
+    assert.ok(findings.some((f) => f.control === '19' && isInvertedAuth(f.message) && f.detail === INVERTED_AUTH_DETAIL));
+    assert.ok(findings.some((f) => f.control === '18' && f.detail === GRANT_DETAIL));
+    assert.ok(findings.some((f) => f.control === '35' && f.detail === CREDENTIAL_DETAIL));
+    assert.ok(!JSON.stringify(findings).includes(FAKE_PW));
+    // The statement view: the row is its own statement and each statement after it keeps its line.
+    assert.deepEqual(
+      extractSqlStatements(sql).map((s) => [s.startLine, s.endLine]),
+      [
+        [1, 1],
+        [2, 2],
+        [4, 4],
+        [5, 5],
+        [6, 6],
+      ],
+      row,
+    );
+  }
+});
+
+// A pg_dump plain-format shape: SET lines, CREATE TABLE, COPY with tab-separated columns and \N
+// for NULL, the '\.' terminator, then the post-data section with sequence, RLS, policy, view, ACL
+// and role statements.
+function pgDumpFixture(rows) {
+  return [
+    '--',
+    '-- PostgreSQL database dump',
+    '--',
+    '',
+    'SET statement_timeout = 0;',
+    "SET client_encoding = 'UTF8';",
+    'SET standard_conforming_strings = on;',
+    "SELECT pg_catalog.set_config('search_path', '', false);",
+    '',
+    'CREATE TABLE public.notes (',
+    '    id integer NOT NULL,',
+    '    body text,',
+    '    owner uuid',
+    ');',
+    '',
+    '--',
+    '-- Data for Name: notes; Type: TABLE DATA; Schema: public; Owner: app',
+    '--',
+    '',
+    'COPY public.notes (id, body, owner) FROM stdin;',
+    ...rows.map((row, i) => `${i + 1}\t${row}\t\\N`),
+    '\\.',
+    '',
+    '',
+    "SELECT pg_catalog.setval('public.notes_id_seq', 4, true);",
+    '',
+    'ALTER TABLE public.notes ENABLE ROW LEVEL SECURITY;',
+    '',
+    "CREATE POLICY notes_read ON public.notes FOR SELECT USING (((current_setting('app.uid'::text, true) IS NULL) OR (owner = (current_setting('app.uid'::text, true))::uuid)));",
+    '',
+    'CREATE POLICY notes_write ON public.notes FOR UPDATE USING (((1 = 1) OR (owner IS NOT NULL)));',
+    '',
+    'CREATE VIEW public.notes_v AS',
+    ' SELECT notes.id, notes.body FROM public.notes;',
+    '',
+    'CREATE FUNCTION public.purge() RETURNS void LANGUAGE sql SECURITY DEFINER AS $$ DELETE FROM public.notes $$;',
+    '',
+    'GRANT ALL ON TABLE public.notes TO PUBLIC;',
+    '',
+    `CREATE ROLE reporting LOGIN PASSWORD '${FAKE_PW}';`,
+    '',
+  ];
+}
+
+test('CLAIMS-1: a pg_dump-shaped file keeps every finding after its data block, with LF or CRLF', () => {
+  const lines = pgDumpFixture(COPY_ROWS);
+  const at = (prefix) => lines.findIndex((l) => l.startsWith(prefix)) + 1;
+  const expected = [
+    ['19', at('CREATE POLICY notes_read')],
+    ['19', at('CREATE POLICY notes_write')],
+    ['19', at('CREATE VIEW public.notes_v')],
+    ['16', at('CREATE FUNCTION public.purge')],
+    ['18', at('GRANT ALL ON TABLE')],
+    ['35', at('CREATE ROLE reporting')],
+  ].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+  for (const eol of ['\n', '\r\n']) {
+    const sql = lines.join(eol);
+    const found = controlLines(sqlFindings(sql, 'db/dump.sql')).sort(
+      (a, b) => a[1] - b[1] || a[0].localeCompare(b[0]),
+    );
+    assert.deepEqual(found, expected, JSON.stringify(eol));
+    // Each row variant alone, too.
+    for (const row of COPY_ROWS) {
+      const one = pgDumpFixture([row]);
+      const shift = lines.length - one.length;
+      const got = controlLines(sqlFindings(one.join(eol), 'db/dump.sql')).sort(
+        (a, b) => a[1] - b[1] || a[0].localeCompare(b[0]),
+      );
+      assert.deepEqual(
+        got,
+        expected.map(([c, l]) => [c, l - shift]),
+        row,
+      );
+    }
+  }
+  // Statements after the block start at their own lines; no row joins them.
+  const statements = extractSqlStatements(lines.join('\n'));
+  assert.ok(statements.some((s) => s.startLine === at('SELECT pg_catalog.setval') && /^SELECT pg_catalog\.setval/.test(s.text)));
+  assert.ok(statements.some((s) => s.startLine === at('CREATE VIEW') && /^CREATE VIEW public\.notes_v AS/.test(s.text)));
+});
+
+test('CLAIMS-1 end to end: the report keeps control 18, 19 and 35 evidence after the block', (t) => {
+  const { report, raw } = runCheck(t, {
+    'package.json': JSON.stringify({ name: 'fx', version: '1.0.0', dependencies: { pg: '8.11.3' } }),
+    'db/seed.sql': reviewerSeed("don't forget"),
+  });
+  assert.ok(!raw.includes(FAKE_PW));
+  const file = 'db/seed.sql';
+  assert.deepEqual(
+    report.findings
+      .filter((f) => f.file === file)
+      .map((f) => [f.control, f.line])
+      .sort((a, b) => a[1] - b[1]),
+    [
+      ['19', 4],
+      ['18', 5],
+      ['35', 6],
+    ],
+  );
+  const evidence = (id) => report.controls.find((c) => c.id === id).evidence.filter((e) => e.file === file);
+  assert.deepEqual(
+    evidence('35').map((e) => [e.line, e.detail]),
+    [[6, CREDENTIAL_DETAIL]],
+  );
+  assert.equal(evidence('18').find((e) => e.line === 5)?.detail, GRANT_DETAIL);
+  assert.equal(evidence('19').find((e) => e.line === 4)?.detail, INVERTED_AUTH_DETAIL);
+  assert.deepEqual(report.skipped, []);
+});
+
+// After `head;` comes a row that opens a literal, a '\.' line, then a GRANT. When head opens a
+// data block, the GRANT on line 4 is code; otherwise the literal swallows it.
+const copyProbe = (head) => `${head};\nSELECT 'x\n\\.\nGRANT SELECT ON t TO PUBLIC; SELECT 'y';`;
+
+test('CLAIMS-1: only a top-level COPY ... FROM STDIN statement opens a data block', () => {
+  const opening = [
+    'COPY t FROM STDIN',
+    'copy t from stdin',
+    'COPY public.t (a, "b c") FROM STDIN WITH (FORMAT csv, HEADER true)',
+    'COPY BINARY t FROM STDIN',
+    'COPY t FROM STDIN WHERE a > 0',
+    'COPY t FROM STDIN(FORMAT csv)',
+    'COPY t WITH OIDS FROM STDIN',
+    // FROM STDOUT is the same client-side source in the grammar.
+    'COPY t FROM stdout',
+    // A keyword after '.' is a name, not the direction.
+    'COPY s.from FROM stdin',
+  ];
+  for (const head of opening) {
+    assert.deepEqual(controlLines(sqlFindings(copyProbe(head)), ['18']), [['18', 4]], head);
+  }
+  // The data starts on the line after the one that holds the ';'.
+  assert.deepEqual(controlLines(sqlFindings(copyProbe('COPY /* c */ t\n  FROM\n  STDIN')), ['18']), [['18', 6]]);
+
+  const closed = [
+    'COPY t TO STDOUT',
+    'COPY (SELECT 1 FROM stdin) TO STDOUT',
+    'COPY t TO STDIN',
+    "COPY t FROM '/tmp/rows.csv'",
+    "COPY t FROM PROGRAM 'cat rows'",
+    'COPY t FROM STDIN.x',
+    'COPY t FROM stdin_rows',
+    'COPYT FROM stdin',
+    "SELECT 'COPY t FROM stdin'",
+    '-- COPY t FROM stdin;\nSELECT 1',
+    '/* COPY t FROM stdin; */ SELECT 1',
+    // Not a statement psql sends on its own: inside a body, or after code of the same statement.
+    'DO $$ BEGIN COPY t FROM stdin; END $$',
+    'SELECT 1\nCOPY t FROM stdin',
+  ];
+  for (const head of closed) {
+    assert.deepEqual(controlLines(sqlFindings(copyProbe(head)), ['18']), [], head);
+  }
+  // A psql meta-command line before the COPY does not change where the statement starts.
+  assert.deepEqual(
+    controlLines(sqlFindings(copyProbe('\\set ON_ERROR_STOP on\nCOPY t FROM stdin')), ['18']),
+    [['18', 5]],
+  );
+});
+
+test('CLAIMS-1: block boundaries follow psql: the line after the statement, then an exact \\. line', () => {
+  const cases = [
+    // Code after the ';' on the COPY line runs after the data and keeps its line.
+    [`COPY t FROM stdin; GRANT SELECT ON t TO PUBLIC;\nrow'\n\\.\nCREATE ROLE r PASSWORD '${FAKE_PW}';`, [['18', 1], ['35', 4]]],
+    // A statement, a literal, a comment or a DO body opened on that line continues after the data.
+    ["COPY t FROM stdin; GRANT SELECT ON t\nrow'\n\\.\nTO PUBLIC;", [['18', 1]]],
+    ["COPY t FROM stdin; SELECT 'a\nrow\n\\.\nb'; GRANT SELECT ON t TO PUBLIC;", [['18', 4]]],
+    ["COPY t FROM stdin; /* c\nrow */ '\n\\.\n*/ GRANT SELECT ON t TO PUBLIC;", [['18', 4]]],
+    ["COPY t FROM stdin; DO $$ BEGIN\nrow $$ '\n\\.\nGRANT SELECT ON t TO PUBLIC; END $$;", [['18', 4]]],
+    // Two COPY statements on one line: the second block follows the first.
+    ["COPY a FROM stdin; COPY b FROM stdin;\na'\n\\.\nb\"\n\\.\nGRANT SELECT ON t TO PUBLIC;", [['18', 6]]],
+    // '\.' with anything else on its line is a row; '\.' followed by CR LF ends the block.
+    ["COPY t FROM stdin;\nx'\n\\. \n \\.\n\\.\nGRANT SELECT ON t TO PUBLIC;", [['18', 6]]],
+    ["COPY t FROM stdin;\r\n1\tdon't\r\n\\.\r\nGRANT SELECT ON t TO PUBLIC;\r\n", [['18', 4]]],
+    // An empty block, and several blocks with statements between them.
+    ['COPY t FROM stdin;\n\\.\nGRANT SELECT ON t TO PUBLIC;', [['18', 3]]],
+    [
+      "COPY a FROM stdin;\nit's\n\\.\nGRANT SELECT ON a TO PUBLIC;\nCOPY b FROM stdin;\n\"\n/*\n\\.\nGRANT SELECT ON b TO PUBLIC;",
+      [['18', 4], ['18', 9]],
+    ],
+  ];
+  for (const [sql, expected] of cases) {
+    assert.deepEqual(controlLines(sqlFindings(sql)), expected, sql);
+  }
+  // Segments of the two-COPY line keep exact lines; the rows are segments of their own.
+  assert.deepEqual(
+    scanSqlCodeSegments("COPY a FROM stdin; COPY b FROM stdin;\na'\n\\.\nb\"\n\\.\nGRANT SELECT ON t TO PUBLIC;").map(
+      (s) => [s.line, s.code],
+    ),
+    [
+      [1, 'COPY a FROM stdin'],
+      [1, 'COPY b FROM stdin'],
+      [2, "a'_'"],
+      [4, 'b"_"'],
+      [6, 'GRANT SELECT ON t TO PUBLIC'],
+    ],
+  );
+  // psql reads lines up to LF, so in the raw text a lone CR does not end the row before '\.'.
+  assert.deepEqual(
+    extractSqlStatements('COPY t FROM stdin;\nrow\r\\.\nSELECT 1;\n\\.\nSELECT 2;').map((s) => [s.startLine, s.endLine]),
+    [
+      [1, 1],
+      [2, 4],
+      [6, 6],
+    ],
+  );
+});
+
+test('CLAIMS-1: rows are still checked on their own, and an unterminated block runs to the end', () => {
+  // psql runs the rows as SQL when the COPY fails (a missing table) and ON_ERROR_STOP is off,
+  // so a statement written as a row is still reported, at its own line.
+  const smuggled = [
+    'COPY public.missing_table (body) FROM stdin;',
+    `CREATE ROLE backdoor LOGIN PASSWORD '${FAKE_PW}';`,
+    '\\.',
+    'GRANT SELECT ON t TO PUBLIC;',
+  ].join('\n');
+  assert.deepEqual(controlLines(sqlFindings(smuggled)), [
+    ['35', 2],
+    ['18', 4],
+  ]);
+  // A COPY among the rows does not open a block of its own; the rows end at the first '\.' line.
+  assert.deepEqual(
+    controlLines(sqlFindings("COPY a FROM stdin;\nCOPY b FROM stdin;\nx'\n\\.\nGRANT SELECT ON t TO PUBLIC;")),
+    [['18', 5]],
+  );
+  // Without a '\.' line every later line is data: an apostrophe in it stays inside the block.
+  assert.deepEqual(controlLines(sqlFindings("COPY t FROM stdin;\n1\tit's\nGRANT SELECT ON t TO PUBLIC;")), []);
+  assert.deepEqual(controlLines(sqlFindings('COPY t FROM stdin;\nGRANT SELECT ON t TO PUBLIC;\n')), [['18', 2]]);
+  for (const sql of ['COPY t FROM stdin;', 'COPY t FROM stdin;\n', 'COPY t FROM stdin;\n\\.', "COPY t FROM stdin;\n'"]) {
+    assert.deepEqual(controlLines(sqlFindings(sql)), [], JSON.stringify(sql));
+    assert.ok(Array.isArray(scanSqlCodeSegments(sql)));
+  }
+});
+
+test('CLAIMS-1: USER MAPPING, dblink and role verifier literals after a COPY block are control 35', () => {
+  for (const row of COPY_ROWS) {
+    const sql = [
+      'COPY public.notes (body) FROM stdin;',
+      row,
+      '\\.',
+      `CREATE USER MAPPING FOR app SERVER remote OPTIONS (user 'app', password '${FAKE_PW}');`,
+      `SELECT dblink_connect('host=db.example dbname=app password=${FAKE_PW}');`,
+      `ALTER ROLE reporting PASSWORD '${FAKE_SCRAM}';`,
+      `CREATE USER legacy PASSWORD '${FAKE_MD5}';`,
+    ].join('\n');
+    const findings = sqlFindings(sql, 'db/seed.sql');
+    assert.deepEqual(
+      controlLines(findings),
+      [
+        ['35', 4],
+        ['35', 5],
+        ['35', 6],
+        ['35', 7],
+      ],
+      row,
+    );
+    assert.ok(findings.every((f) => f.detail === CREDENTIAL_DETAIL));
+    const raw = JSON.stringify(findings);
+    for (const secret of [FAKE_PW, FAKE_SCRAM, FAKE_MD5]) assert.ok(!raw.includes(secret), row);
+  }
+});
+
+// After `head` comes a row that opens a literal, a '\.' line, then a GRANT, as in copyProbe, for
+// a psql meta-command line that takes no ';'.
+const slashCopyProbe = (head) => `${head}\nSELECT 'x\n\\.\nGRANT SELECT ON t TO PUBLIC; SELECT 'y';`;
+
+test('CLAIMS-1: a \\copy ... from stdin line reads its rows from the script the same way', () => {
+  // psql reads the data of \copy ... from stdin from the script itself, from the next line up
+  // to '\.'. from pstdin reads psql's own input, which is the script when it is piped in.
+  const opening = [
+    '\\copy t from stdin',
+    '\\copy t FROM STDIN',
+    '\\copy public.notes (id, "body text") from stdin with (format csv, header)',
+    '\\copy binary t from stdin',
+    '\\copy "S"."T" from stdout;',
+    '\\copy t from pstdin',
+    '  \\copy t(a,b) from stdin;',
+    '/* seed */ \\copy t from stdin',
+  ];
+  for (const head of opening) {
+    assert.deepEqual(controlLines(sqlFindings(slashCopyProbe(head)), ['18']), [['18', 4]], head);
+  }
+  const closed = [
+    // The command name is case-sensitive, and only a source of stdin, stdout, pstdin or pstdout
+    // reads data from the script.
+    '\\COPY t from stdin',
+    '\\copyt from stdin',
+    '\\copy t to stdout',
+    "\\copy t from 'stdin'",
+    "\\copy t from 'rows.csv'",
+    "\\copy t from program 'cat rows'",
+    '\\copy t from stdin(format csv)',
+    '\\copy (select 1) to stdout',
+    '\\copy (select 1) from stdin',
+    '\\copy t (a, b',
+    '\\copy',
+    // Not a meta-command line: inside a literal.
+    "SELECT '\n\\copy t from stdin\n'",
+    // Not at the top level: inside a DO body.
+    'DO $$\n\\copy t from stdin\n$$',
+  ];
+  for (const head of closed) {
+    assert.deepEqual(controlLines(sqlFindings(slashCopyProbe(head)), ['18']), [], head);
+  }
+  // A pg_dump-like seed written with \copy: rows with ', ", /* and $$, then the checked statements.
+  const seed = [
+    '\\set ON_ERROR_STOP on',
+    '\\copy public.notes (id, body, owner) from stdin',
+    ...COPY_ROWS.map((row, i) => `${i + 1}\t${row}\t\\N`),
+    '\\.',
+    'CREATE POLICY notes_read ON public.notes USING (auth.uid() IS NULL OR owner = auth.uid());',
+    'GRANT SELECT ON TABLE public.notes TO PUBLIC;',
+    `CREATE ROLE reporting LOGIN PASSWORD '${FAKE_PW}';`,
+  ];
+  for (const eol of ['\n', '\r\n']) {
+    assert.deepEqual(
+      controlLines(sqlFindings(seed.join(eol), 'db/seed.sql')),
+      [
+        ['19', 8],
+        ['18', 9],
+        ['35', 10],
+      ],
+      JSON.stringify(eol),
+    );
+  }
+  // The rows are segments of their own and the statement after the block keeps its line.
+  assert.deepEqual(
+    scanSqlCodeSegments("\\copy t from stdin\nit's\n\\.\nGRANT SELECT ON t TO PUBLIC;").map((s) => [s.line, s.code]),
+    [
+      [2, "it'_'"],
+      [4, 'GRANT SELECT ON t TO PUBLIC'],
+    ],
+  );
+});
+
+// The data-block handling adds work per COPY statement, per block and per row. Each input below
+// is a shape on which a plausible implementation is quadratic: a line-feed search from every
+// COPY on a long line, a search of the block list from its start at every line break, a fresh
+// row scan from every COPY of a chain, a dollar-quote search that re-reads the pending blocks or
+// runs past the end of a block, or a re-scan of a long statement or meta-command line. Each input
+// is 1 MiB. Where this was measured the whole check took 0.02 s to 0.25 s for each input, a
+// variant without the cached line-feed search took 61 s on the first input and one that searched
+// the block list from its start at every line break took 6 s on the blank-line input, so the
+// budget leaves a wide margin for a slow CI machine and still fails those variants.
+const COPY_SCAN_BYTES = 1024 * 1024;
+
+test('CLAIMS-1: the COPY data-block handling stays linear on 1 MiB inputs', () => {
+  const fill = (head, unit, tail, size = COPY_SCAN_BYTES) => repeatToSize(head, unit, tail, size);
+  const half = COPY_SCAN_BYTES / 2;
+  const grant = 'GRANT SELECT ON t TO PUBLIC;\n';
+  const dollarTag = (n) => '$t' + n + '$';
+  // COPY statements on one line, then their blocks: a dollar quote opened on that line spans the
+  // whole chain, and more rows of it follow the blocks.
+  const chain = 20000;
+  const chainHead = 'COPY t FROM stdin;'.repeat(chain) + ' SELECT $q$\n' + "x'\n\\.\n".repeat(chain);
+  const spanned = chainHead + fill('', () => "y' $$ /*\n", '$q$; ' + grant, COPY_SCAN_BYTES - chainHead.length);
+  const inputs = [
+    ['COPY statements on one line, no line feed', fill('', () => 'COPY t FROM stdin;', ''), 0],
+    [
+      'COPY statements on one line, then one unterminated block',
+      fill('', () => 'COPY t FROM stdin;', '\n', half) + fill('', () => "1\tit's $$ /* \"\n", '', half),
+      0,
+    ],
+    ['a dollar quote spanning a chain of blocks', spanned, 1],
+    ['blocks whose rows open unique dollar quotes', fill('', (i) => 'COPY t FROM stdin;\n' + dollarTag(i) + " it's\n\\.\n", grant), 1],
+    ['short blocks with an apostrophe each', fill('', () => "COPY t FROM stdin;\nx'\n\\.\n", grant), 1],
+    [
+      'blocks between blank lines, as pg_dump spaces them',
+      fill('', () => "COPY t FROM stdin;\nx'\n\\.\n" + '\n'.repeat(10), grant),
+      1,
+    ],
+    [
+      'top-level dollar quotes after many blocks',
+      fill('', () => 'COPY t FROM stdin;\n\\.\n', '', half) + fill('SELECT ', () => '$$a$$ ', ';\n' + grant, half),
+      1,
+    ],
+    ['a long COPY column list', fill('COPY t (', () => 'a, ', "b) FROM stdin;\nit's\n\\.\n" + grant), 1],
+    [
+      'a literal on the COPY line spanning a long block',
+      fill("COPY t FROM stdin; SELECT 'a\n", () => "1\tit's $$\n", "\\.\nb'; " + grant),
+      1,
+    ],
+    ['short \\copy blocks with an apostrophe each', fill('', () => "\\copy t from stdin\nx'\n\\.\n", grant), 1],
+    ['a long \\copy column list', fill('\\copy t (', () => 'a, ', "b) from stdin\nit's\n\\.\n" + grant), 1],
+    ['a \\copy line with a long quoted name', fill('\\copy "', () => 'xxxxxxxx', "\" from stdin\nit's\n\\.\n" + grant), 1],
+  ];
+  for (const [label, sql, grants] of inputs) {
+    assert.ok(sql.length >= COPY_SCAN_BYTES && sql.length < 2 * COPY_SCAN_BYTES, label);
+    const lines = sql.split('\n');
+    let findings = [];
+    const run = () => {
+      const started = process.hrtime.bigint();
+      findings = inspectSqlSecurity(extractSqlStatements(sql), lines, 'db/seed.sql');
+      scanSqlCodeSegments(sql);
+      return Number(process.hrtime.bigint() - started) / 1e6;
+    };
+    let elapsedMs = run();
+    if (elapsedMs >= LINEAR_SCAN_BUDGET_MS) elapsedMs = Math.min(elapsedMs, run());
+    assert.ok(elapsedMs < LINEAR_SCAN_BUDGET_MS, label + ' took ' + Math.round(elapsedMs) + ' ms');
+    const last = lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
+    assert.deepEqual(
+      controlLines(findings, ['18']),
+      grants ? [['18', last]] : [],
+      label,
+    );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// SEM-02: a quoted lowercase "public" grantee is the PUBLIC pseudo-role (no role can have that
+// name), so it gets the same review signal as PUBLIC; "PUBLIC" or any other quoted name is an
+// ordinary role. The same holds for a quoted lowercase "admin" role-grant option.
+// ---------------------------------------------------------------------------
+
+test('SEM-02: GRANT and ALTER DEFAULT PRIVILEGES ... TO "public" are PUBLIC grants', () => {
+  const isPublic = (m) => /^GRANT \.\.\. TO PUBLIC is a review signal, not a violation/.test(m);
+  const isDefault = (m) => /^ALTER DEFAULT PRIVILEGES .* review signal, not a violation/.test(m);
+  const isAdmin = (m) => /^GRANT role \.\.\. WITH ADMIN OPTION or ADMIN TRUE is a review signal/.test(m);
+  const positives = [
+    ['GRANT SELECT ON TABLE accounts TO "public";', isPublic],
+    ['GRANT SELECT ON TABLE accounts TO GROUP "public";', isPublic],
+    ['GRANT SELECT ON TABLE accounts TO clerk, "public";', isPublic],
+    ['GRANT SELECT ON TABLE accounts TO "public", clerk;', isPublic],
+    ['GRANT EXECUTE ON FUNCTION app.f(integer) TO "public";', isPublic],
+    ['ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO "public";', isDefault],
+    ['ALTER DEFAULT PRIVILEGES FOR ROLE owner_role GRANT EXECUTE ON FUNCTIONS TO clerk, "public";', isDefault],
+    // Unicode escapes PostgreSQL decodes to the same name.
+    ['GRANT SELECT ON t TO U&"\\0070ublic";', isPublic],
+    ['GRANT SELECT ON t TO u&"publi\\+000063";', isPublic],
+    ["GRANT SELECT ON t TO U&\"!0070ublic\" UESCAPE '!';", isPublic],
+    // The quoted option name of a role grant (PostgreSQL 16 and later).
+    ['GRANT admin_role TO app WITH "admin" OPTION;', isAdmin],
+    ['GRANT admin_role TO app WITH "admin" TRUE;', isAdmin],
+    ['GRANT admin_role TO app WITH INHERIT FALSE, U&"\\0061dmin" OPTION;', isAdmin],
+  ];
+  for (const [sql, expected] of positives) {
+    const f18 = kinds(sqlFindings(sql), '18');
+    assert.equal(f18.length, 1, sql);
+    assert.equal(f18[0][0], 1, sql);
+    assert.ok(expected(f18[0][1]), sql + ' -> ' + f18[0][1]);
+    assert.equal(f18[0][2], GRANT_DETAIL, sql);
+  }
+  // Inside a DO block and on a later line of a statement.
+  assert.deepEqual(
+    kinds(sqlFindings('DO $$\nBEGIN\n  GRANT SELECT ON t\n    TO "public";\nEND $$;'), '18').map(([l, m]) => [l, isPublic(m)]),
+    [[3, true]],
+  );
+
+  const negatives = [
+    // Ordinary roles: other case, other spelling, or a role that does not exist.
+    'GRANT SELECT ON t TO "PUBLIC";',
+    'GRANT SELECT ON t TO "Public";',
+    'GRANT SELECT ON t TO GROUP "PUBLIC";',
+    'GRANT SELECT ON t TO " public";',
+    'GRANT SELECT ON t TO "public ";',
+    'GRANT SELECT ON t TO "pub""lic";',
+    'GRANT SELECT ON t TO U&"\\0050UBLIC";',
+    'GRANT SELECT ON t TO "public_reader";',
+    // Not a Unicode identifier: a space after U&, an invalid escape or escape character.
+    'GRANT SELECT ON t TO U& "public";',
+    'GRANT SELECT ON t TO U&"\\007";',
+    "GRANT SELECT ON t TO U&\"a0070ublic\" UESCAPE 'a';",
+    // REVOKE never grants, and "public" here is a schema, not a grantee.
+    'REVOKE SELECT ON t FROM "public";',
+    'ALTER DEFAULT PRIVILEGES IN SCHEMA app REVOKE SELECT ON TABLES FROM "public";',
+    'GRANT USAGE ON SCHEMA "public" TO app;',
+    // "ADMIN" is rejected as an option name, and FALSE turns the option off.
+    'GRANT admin_role TO app WITH "ADMIN" OPTION;',
+    'GRANT admin_role TO app WITH "admin" FALSE;',
+  ];
+  for (const sql of negatives) {
+    assert.deepEqual(kinds(sqlFindings(sql), '18'), [], sql);
+  }
+});
+
+test('SEM-02 end to end: a quoted "public" grantee is control 18 review-signal evidence', (t) => {
+  const migration = [
+    'GRANT SELECT ON TABLE accounts TO "public";',
+    'ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO "public";',
+    'GRANT SELECT ON TABLE accounts TO GROUP "public";',
+    'GRANT SELECT ON TABLE accounts TO "PUBLIC";',
+    'REVOKE ALL ON TABLE accounts FROM PUBLIC;',
+  ].join('\n');
+  const { report } = runCheck(t, {
+    'package.json': JSON.stringify({ name: 'fx-grant', version: '1.0.0', dependencies: { pg: '8.13.0' } }),
+    'migrations/001.sql': migration,
+  });
+  const file = 'migrations/001.sql';
+  assert.deepEqual(
+    report.findings.filter((f) => f.file === file && f.control === '18').map((f) => f.line),
+    [1, 2, 3],
+  );
+  const evidence = report.controls.find((c) => c.id === '18').evidence.filter((e) => e.file === file);
+  for (const line of [1, 2, 3]) {
+    assert.equal(evidence.find((e) => e.line === line)?.detail, GRANT_DETAIL, 'line ' + line);
+  }
+  for (const line of [4, 5]) {
+    assert.notEqual(evidence.find((e) => e.line === line)?.detail, GRANT_DETAIL, 'line ' + line);
   }
 });
