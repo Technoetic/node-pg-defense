@@ -13,7 +13,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in `node-pg-defense` (for example, a path-traversal bypass in `lib/workspace.cjs`, an unsound codemod rewrite in `lib/refactor.cjs`, or a regex denial-of-service vector in `lib/controls.cjs`):
+If you discover a security vulnerability in `node-pg-defense` (for example, a path-traversal bypass in `lib/workspace.cjs`, an unsound codemod rewrite in `lib/refactor.cjs`, or a scan that takes super-linear time on one file within the size limits, such as a regex denial-of-service vector in `lib/controls.cjs` or a lockfile lookup in `lib/advisories.cjs` that rescans the file for every entry):
 
 1. If GitHub Private Vulnerability Reporting is enabled on this repository, use the **Security → Report a vulnerability** form to submit details privately.
 2. Otherwise, open a minimal public issue asking for a private contact channel without posting exploit payloads, customer data, or credentials.
