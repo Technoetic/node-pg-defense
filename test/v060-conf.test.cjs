@@ -1489,3 +1489,13 @@ test('new script, PowerShell, YAML, .pgpass and Docker readers stay linear at 1 
   ];
   assertLinearAtSize(cases, 1024 * 1024, LINEAR_BUDGET_MS, LINEAR_TIMEOUT_MS);
 });
+
+test('<name>.Dockerfile gets the same container value checks as Dockerfile.<name>', () => {
+  const text = ['FROM node:22', 'ENV PGSSLMODE=disable', 'ENV POSTGRES_PASSWORD=' + FAKE].join('\n');
+  const expected = pairs(text, 'Dockerfile.db');
+  assert.deepEqual(expected.map(([control]) => control).sort(), ['35', '36']);
+  assert.deepEqual(pairs(text, 'db.Dockerfile'), expected);
+  assert.deepEqual(pairs(text, 'deploy/app.prod.Dockerfile'), expected);
+  assert.ok(!JSON.stringify(inspectConfigSecurity(text, 'db.Dockerfile')).includes(FAKE));
+  assert.deepEqual(pairs(text, 'notes.dockerfile.txt'), []);
+});
