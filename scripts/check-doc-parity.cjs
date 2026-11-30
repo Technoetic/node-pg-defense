@@ -143,35 +143,50 @@ function checkCliFlagParity(root) {
   const scriptCallRe = /(?:^|[\s/\\"'])([a-z0-9_-]+\.cjs)(?=[\s"']|$)/g;
   const flagRe = /(?<![\w-])(--[a-z][a-z0-9-]*)/g;
 
-  for (const doc of docs) {
-    for (const block of iterFencedBlocks(doc.text)) {
-      if (!shellLangs.has(block.lang)) continue;
-      for (const entry of block.lines) {
-        const trimmed = entry.text.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        for (const seg of trimmed.split(/\s*(?:&&|\|\||;|\|)\s*/)) {
-          const matches = [...seg.matchAll(scriptCallRe)];
-          if (!matches.length) continue;
-          const first = matches[0];
-          const scriptName = first[1];
-          const allowed = scriptFlags.get(scriptName);
-          if (!allowed) continue;
-          const tailEnd = matches.length > 1 ? matches[1].index : seg.length;
-          const tail = seg.slice(first.index + first[0].length, tailEnd);
-          const foundFlags = [...tail.matchAll(flagRe)].map((m) => m[1]);
-          if (!foundFlags.length) continue;
-          invocationsChecked++;
-          for (const fl of foundFlags) {
-            if (!allowed.has(fl)) {
-              phantomDocFlags.push({
-                doc: doc.rel,
-                line: entry.line,
-                script: scriptName,
-                flag: fl,
-              });
-            }
+  function inspectCommandLine(docRel, lineNum, cmdText) {
+    const trimmed = cmdText.trim();
+    if (!trimmed || trimmed.startsWith('#')) return;
+    for (const seg of trimmed.split(/\s*(?:&&|\|\||;|\|)\s*/)) {
+      const knownMatches = [...seg.matchAll(scriptCallRe)].filter((m) => scriptFlags.has(m[1]));
+      if (!knownMatches.length) continue;
+      for (let idx = 0; idx < knownMatches.length; idx++) {
+        const cur = knownMatches[idx];
+        const scriptName = cur[1];
+        const allowed = scriptFlags.get(scriptName);
+        const tailEnd = idx + 1 < knownMatches.length ? knownMatches[idx + 1].index : seg.length;
+        const tail = seg.slice(cur.index + cur[0].length, tailEnd);
+        const foundFlags = [...tail.matchAll(flagRe)].map((m) => m[1]);
+        if (!foundFlags.length) continue;
+        invocationsChecked++;
+        for (const fl of foundFlags) {
+          if (!allowed.has(fl)) {
+            phantomDocFlags.push({
+              doc: docRel,
+              line: lineNum,
+              script: scriptName,
+              flag: fl,
+            });
           }
         }
+      }
+    }
+  }
+
+  for (const doc of docs) {
+    const fencedLines = new Set();
+    for (const block of iterFencedBlocks(doc.text)) {
+      for (const entry of block.lines) fencedLines.add(entry.line);
+      if (!shellLangs.has(block.lang)) continue;
+      for (const entry of block.lines) {
+        inspectCommandLine(doc.rel, entry.line, entry.text);
+      }
+    }
+    // Also inspect inline backtick invocations outside fenced blocks (e.g., SKILL.md / README.md).
+    const rawLines = doc.text.split(/\r?\n/);
+    for (let i = 0; i < rawLines.length; i++) {
+      if (fencedLines.has(i + 1)) continue;
+      for (const m of rawLines[i].matchAll(/`([^`]+)`/g)) {
+        inspectCommandLine(doc.rel, i + 1, m[1]);
       }
     }
   }
@@ -191,7 +206,7 @@ function checkErrorCodeParity(root) {
   const emitted = new Set();
   for (const rel of ['lib/workspace.cjs', 'scripts/pg-defense.cjs']) {
     const src = readText(path.join(root, rel));
-    for (const m of src.matchAll(/codedError\([\s\S]*?,\s*['"]([A-Z][A-Z0-9_]+)['"]/g)) {
+    for (const m of src.matchAll(/(?<!\bfunction\s+)\bcodedError\([^)]*?,\s*['"]([A-Z][A-Z0-9_]+)['"]/g)) {
       emitted.add(m[1]);
     }
     for (const m of src.matchAll(/\.code\s*=\s*['"]([A-Z][A-Z0-9_]+)['"]/g)) {
@@ -370,6 +385,11 @@ function isNonEmptyString(val) {
   return typeof val === 'string' && val.trim().length > 0;
 }
 
+function normalizeCoveragePath(raw) {
+  const norm = raw.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+  return norm || raw.trim();
+}
+
 function parseStringArray(val) {
   if (!Array.isArray(val)) return null;
   const out = [];
@@ -406,8 +426,8 @@ function validateAuditReport(report) {
       if (!parsed) {
         errors.push('invalid_coverage_' + bucket);
       } else {
-        sets[bucket] = new Set(parsed);
-        if (bucket === 'read_clean') readCleanCount = parsed.length;
+        sets[bucket] = new Set(parsed.map(normalizeCoveragePath));
+        if (bucket === 'read_clean') readCleanCount = sets[bucket].size;
       }
     }
     if (Object.keys(sets).length === 3) {
@@ -486,7 +506,7 @@ function runParityChecks(root, options = {}) {
     controlCatalogueParity.ok &&
     securityClaimsParity.ok &&
     badgeParity.ok &&
-    (auditReport === null || auditReport.ok);
+    (auditReport === null || (auditReport.ok && auditReport.verdict === 'PASS'));
   return {
     schema: SCHEMA,
     status: ok ? 'pass' : 'fail',
@@ -529,7 +549,8 @@ function main(argv) {
       console.log(JSON.stringify(report, null, 2));
     } else {
       console.log(
-        `[${report.status.toUpperCase()}] cli=${report.cliFlagParity.ok} errors=${report.errorCodeParity.ok} controls=${report.controlCatalogueParity.ok} security=${report.securityClaimsParity.ok} badges=${report.badgeParity.ok}`,
+        `[${report.status.toUpperCase()}] cli=${report.cliFlagParity.ok} errors=${report.errorCodeParity.ok} controls=${report.controlCatalogueParity.ok} security=${report.securityClaimsParity.ok} badges=${report.badgeParity.ok}` +
+          (report.auditReport ? ` audit=${report.auditReport.ok && report.auditReport.verdict === 'PASS'}` : ''),
       );
     }
     if (report.status !== 'pass') process.exitCode = 1;
