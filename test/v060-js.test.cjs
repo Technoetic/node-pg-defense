@@ -23,6 +23,7 @@ const SSL_NO_VERIFY = /^Connection URI ssl=no-verify /;
 const ENV_OFF = /^PGSSLMODE set to disable or allow in code/;
 const ENV_NO_VERIFY = /^PGSSLMODE=no-verify set in code/;
 const ENV_CASE = /^node-postgres matches PGSSLMODE values case-sensitively/;
+const ENV_UNKNOWN = /^PGSSLMODE set in code to a value other than disable, allow, prefer, require, verify-ca, verify-full or no-verify/;
 const SSL_FALSE = /^ssl: false explicitly disables TLS/;
 const RAW_DYNAMIC = /^Raw SQL text is built from template expressions or string concatenation without a bindings argument/;
 const RAW_WITH_BINDINGS = /^Raw SQL text is assembled from template expressions or string concatenation next to a bindings argument/;
@@ -411,11 +412,9 @@ test('J2: pg-promise query methods with dynamic text are flagged with or without
   ]) {
     assert.deepEqual(hits(text, '06'), [], text);
   }
-  // The method names are receiver-agnostic, as in the spec, so a jQuery .one call with a template
-  // event name is flagged too. This is a known false-positive class that stays a review item.
-  const jquery = hits('$el.one(`click.${ns}`, handler);', '06');
-  assert.equal(jquery.length, 1);
-  assert.match(jquery[0][1], PGP_WITH_VALUES);
+  // The method names stay receiver-agnostic, but the static text must look like SQL, so a jQuery
+  // .one call with a template event name is no longer flagged (SEM-08, FP-1, CLAIMS-3).
+  assert.deepEqual(hits('$el.one(`click.${ns}`, handler);', '06'), []);
 });
 
 test('J2: control 06 marks the Knex raw family, control 10 marks addOrderBy, and the 06 action explains Sequelize bind', () => {
@@ -609,14 +608,23 @@ test('v0.6.0 JS rules stay linear on adversarial inputs of at least 64 KiB', () 
     );
   }
 
-  // AST rules: a long concatenation walked down to its first operand, many raw and pg-promise
-  // calls, env assignments and ssl properties. Long operands keep the chain within acorn's depth.
-  const chain = 'db.raw(x' + (" + '" + 'a'.repeat(95) + "'").repeat(Math.ceil(size / 100)) + ');';
+  // AST rules: a long concatenation walked to its last operand, many raw and pg-promise calls, env
+  // assignments and ssl properties. Long operands keep the chain within acorn's depth. The SQL
+  // keyword comes first and the only dynamic operand last, so the whole chain is walked.
+  const chain = "db.raw('select a'" + (" + '" + 'a'.repeat(95) + "'").repeat(Math.ceil(size / 100)) + ' + x);';
   const chainResult = inspectJsSecurity(chain, 'src/big.js');
   assert.equal(chainResult.parsed, true);
   assert.ok(chainResult.findings.some((f) => f.control === '06' && RAW_DYNAMIC.test(f.message)));
+  // The earlier chain has no SQL keyword in its static text, so it is no longer a finding; the
+  // keyword check stops after 4096 characters of static text.
+  const plainChain = 'db.raw(x' + (" + '" + 'a'.repeat(95) + "'").repeat(Math.ceil(size / 100)) + ');';
+  assert.deepEqual(
+    inspectJsSecurity(plainChain, 'src/big.js').findings.filter((f) => f.control === '06'),
+    [],
+  );
   for (const text of [
     chain,
+    plainChain,
     fill('db.raw(`select ${a}`);\n'),
     fill("pdb.none('x' + n);\n"),
     fill('pdb.one(`select ${a}`, [a]);\n'),
@@ -626,6 +634,423 @@ test('v0.6.0 JS rules stay linear on adversarial inputs of at least 64 KiB', () 
   ]) {
     timeIt('ast ' + text.slice(0, 16), text, (input) => inspectJsSecurity(input, 'src/big.js'));
   }
+});
+
+// A project directory for the check command; removed after the test.
+function writeProject(t, files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-v060-js-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [rel, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), content, 'utf8');
+  }
+  return dir;
+}
+
+function checkJson(dir) {
+  const r = spawnSync(process.execPath, [cli, 'check', '--project', dir, '--json'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout);
+}
+
+test('SEM-03: Sequelize v6 hands node-postgres only dialectOptions.ssl, so that key is flagged and a top-level ssl is not', () => {
+  // The options object is the only argument, the second after a URI or the fourth after
+  // database, username and password. The finding sits on the ssl property line.
+  for (const [text, line] of [
+    ["const s = new Sequelize({ dialect: 'postgres', host: 'db.example.invalid', dialectOptions: { ssl: false } });", 1],
+    ["const s = new Sequelize({\n  dialect: 'postgres',\n  ssl: true,\n  dialectOptions: {\n    ssl: false,\n  },\n});", 5],
+    [
+      "const s = new Sequelize('app', 'app', process.env.PGPASSWORD, { dialect: 'postgres', dialectOptions: { ssl: false } });",
+      1,
+    ],
+    ['const s = new Sequelize(process.env.DATABASE_URL, { dialectOptions: { ssl: false } });', 1],
+    ["const s = new Sequelize('postgres://db.example.invalid/app', { dialectOptions: { ssl: false } });", 1],
+    ["const s = new db.Sequelize({ dialect: 'postgres', dialectOptions: { ssl: false } });", 1],
+    [
+      "const { Sequelize } = require('sequelize');\nconst s = new Sequelize({ dialect: 'postgres', dialectOptions: { 'ssl': false } });",
+      2,
+    ],
+  ]) {
+    const found = hits(text, '36');
+    assert.equal(found.length, 1, text);
+    assert.equal(found[0][0], line, text);
+    assert.match(found[0][1], SSL_FALSE, text);
+  }
+  for (const text of [
+    // Sequelize v6 never passes a top-level ssl option to node-postgres.
+    "const s = new Sequelize({ dialect: 'postgres', host: 'db.example.invalid', ssl: false });",
+    "const s = new Sequelize('app', 'app', process.env.PGPASSWORD, { dialect: 'postgres', ssl: false });",
+    'const s = new Sequelize(process.env.DATABASE_URL, { ssl: false });',
+    "import { Sequelize } from 'sequelize';\nconst s = new Sequelize({ dialect: 'postgres', ssl: false });",
+    // A URI argument that sets TLS is merged over dialectOptions, as in node-postgres.
+    "const s = new Sequelize('postgres://db.example.invalid/app?sslmode=verify-full', { dialectOptions: { ssl: false } });",
+    'const s = new Sequelize(`${base}?sslnegotiation=direct`, { dialectOptions: { ssl: false } });',
+    // With three arguments the third is the password, so there is no options object.
+    "const s = new Sequelize('app', 'app', { dialectOptions: { ssl: false } });",
+    // Only a literal false directly on dialectOptions counts.
+    "const s = new Sequelize({ dialect: 'postgres', dialectOptions: { ssl: true } });",
+    "const s = new Sequelize({ dialect: 'postgres', dialectOptions: { ssl: { require: true } } });",
+    "const s = new Sequelize({ dialect: 'postgres', dialectOptions: { options: { ssl: false } } });",
+    'const s = new Sequelize({ dialectOptions: { ssl: isProd } });',
+    'const s = new Sequelize(...args);',
+    'const cfg = { dialectOptions: { ssl: false } };',
+    // node-postgres pools have no dialectOptions key.
+    'const pool = new Pool({ dialectOptions: { ssl: false } });',
+  ]) {
+    assert.deepEqual(hits(text, '36'), [], text);
+  }
+  // The other checks on the options object stay.
+  assert.ok(hits("const s = new Sequelize({ dialect: 'postgres', password: 'fake-literal-value' });", '35').length);
+  assert.ok(
+    has("const s = new Sequelize({ dialectOptions: { ssl: { rejectUnauthorized: false } } });", '36', /^TLS certificate verification is disabled/, 1),
+  );
+
+  // The TypeScript fallback applies the same rule on one line.
+  const ts = [
+    "import { Sequelize } from 'sequelize';",
+    'const port: number = 5432;',
+    "const a: Sequelize = new Sequelize({ dialect: 'postgres', ssl: false });",
+    "const b: Sequelize = new Sequelize({ dialect: 'postgres', dialectOptions: { ssl: false } });",
+    "const c: Sequelize = new Sequelize('postgres://db.example.invalid/app?sslmode=verify-full', { dialectOptions: { ssl: false } });",
+    "const d: Sequelize = new Sequelize({ dialectOptions: { options: { ssl: false } } });",
+    "const e: Pool = new Pool({ host: 'db.example.invalid', ssl: false });",
+  ].join('\n');
+  const result = inspectJsSecurity(ts, 'src/db.ts');
+  assert.equal(result.parsed, false);
+  assert.deepEqual(
+    result.findings.filter((f) => f.control === '36').map((f) => [f.line, SSL_FALSE.test(f.message)]),
+    [
+      [4, true],
+      [7, true],
+    ],
+  );
+});
+
+test('SEM-03: a module that imports Sequelize v7 (@sequelize/core) keeps the top-level ssl: false check', () => {
+  // Sequelize v7 passes its top-level ssl option to node-postgres and rejects dialectOptions.
+  for (const [header, ctor] of [
+    ["import { Sequelize } from '@sequelize/core';", 'Sequelize'],
+    ["import * as core from '@sequelize/core';", 'core.Sequelize'],
+    ["const { Sequelize } = require('@sequelize/core');", 'Sequelize'],
+    ["const Sequelize = require('@sequelize/core').Sequelize;", 'Sequelize'],
+    ["const { Sequelize } = await import('@sequelize/core');", 'Sequelize'],
+  ]) {
+    const text = header + '\nconst s = new ' + ctor + "({ dialect: PostgresDialect, host: 'db.example.invalid', ssl: false });";
+    const found = hits(text, '36');
+    assert.deepEqual(
+      found.map(([l, m]) => [l, SSL_FALSE.test(m)]),
+      [[2, true]],
+      header,
+    );
+  }
+  // A URI option that sets TLS still wins, and other modules or comments do not switch the check.
+  for (const text of [
+    "import { Sequelize } from '@sequelize/core';\nconst s = new Sequelize({ url: 'postgres://db.example.invalid/app?sslmode=verify-full', ssl: false });",
+    "import { Sequelize } from 'sequelize';\nconst s = new Sequelize({ dialect: 'postgres', ssl: false });",
+    "// Moving to '@sequelize/core' later.\nconst s = new Sequelize({ dialect: 'postgres', ssl: false });",
+    "const core = require('./core');\nconst s = new Sequelize({ dialect: 'postgres', ssl: false });",
+  ]) {
+    assert.deepEqual(hits(text, '36'), [], text);
+  }
+
+  // The TypeScript fallback looks for the same import.
+  const ts = [
+    "import { Sequelize } from '@sequelize/core';",
+    'const port: number = 5432;',
+    "const a: Sequelize = new Sequelize({ dialect: PostgresDialect, ssl: false });",
+  ].join('\n');
+  const result = inspectJsSecurity(ts, 'src/db.ts');
+  assert.equal(result.parsed, false);
+  assert.deepEqual(
+    result.findings.filter((f) => f.control === '36').map((f) => [f.line, SSL_FALSE.test(f.message)]),
+    [[3, true]],
+  );
+});
+
+test('SEM-05: PGSSLMODE values node-postgres does not recognize are flagged, because it falls back to ssl=false', () => {
+  for (const value of ['verify_full', 'required', 'true', 'on', '1', 'enable', 'verify-ful', '', ' verify-full', 'verify-full ']) {
+    for (const op of ['=', '||=', '??=']) {
+      const text = 'process.env.PGSSLMODE ' + op + ' ' + JSON.stringify(value) + ';';
+      const found = hits(text, '36');
+      assert.equal(found.length, 1, text);
+      assert.match(found[0][1], ENV_UNKNOWN, text);
+    }
+  }
+  assert.ok(has("const x = 1;\nprocess.env['PGSSLMODE'] = 'verify_full';", '36', ENV_UNKNOWN, 2));
+  assert.ok(has('process.env.PGSSLMODE = `required`;', '36', ENV_UNKNOWN, 1));
+
+  // The non-lowercase rule stays, so a value with capitals gets the case message only.
+  for (const value of ['REQUIRE', 'Verify-Full', 'Verify_Full', 'TRUE']) {
+    const found = hits('process.env.PGSSLMODE = ' + JSON.stringify(value) + ';', '36');
+    assert.equal(found.length, 1, value);
+    assert.match(found[0][1], ENV_CASE, value);
+  }
+  // Recognized modes keep their messages or stay quiet; non-literal values and reads stay quiet.
+  assert.ok(has("process.env.PGSSLMODE = 'disable';", '36', ENV_OFF, 1));
+  assert.ok(has("process.env.PGSSLMODE = 'allow';", '36', ENV_OFF, 1));
+  assert.ok(has("process.env.PGSSLMODE = 'no-verify';", '36', ENV_NO_VERIFY, 1));
+  for (const text of [
+    "process.env.PGSSLMODE = 'prefer';",
+    "process.env.PGSSLMODE = 'require';",
+    "process.env.PGSSLMODE = 'verify-ca';",
+    "process.env.PGSSLMODE = 'verify-full';",
+    'process.env.PGSSLMODE = mode;',
+    "process.env.PGSSLMODE = 'verify' + suffix;",
+    "if (process.env.PGSSLMODE === 'verify_full') start();",
+    "process.env.PGSSLMODE_FALLBACK = 'verify_full';",
+    "env.PGSSLMODE = 'verify_full';",
+  ]) {
+    assert.deepEqual(hits(text, '36'), [], text);
+  }
+  // The message is fixed text: the value never appears in it.
+  const canary = 'canary_v060_sslmode';
+  const found = scan("process.env.PGSSLMODE = '" + canary + "';");
+  assert.equal(found.length, 1);
+  assert.ok(!JSON.stringify(found).includes(canary));
+
+  // The TypeScript fallback applies the same rule.
+  const ts = [
+    'const port: number = 5432;',
+    "process.env.PGSSLMODE = 'verify_full';",
+    "process.env['PGSSLMODE'] ??= 'required';",
+    "process.env.PGSSLMODE = 'verify-full';",
+    "process.env.PGSSLMODE = 'Required';",
+  ].join('\n');
+  const result = inspectJsSecurity(ts, 'src/env.ts');
+  assert.equal(result.parsed, false);
+  assert.deepEqual(
+    result.findings.filter((f) => f.control === '36').map((f) => [f.line, ENV_UNKNOWN.test(f.message), ENV_CASE.test(f.message)]),
+    [
+      [2, true, false],
+      [3, true, false],
+      [5, false, true],
+    ],
+  );
+});
+
+test('SEM-08, FP-1, CLAIMS-3: generic raw and pg-promise method names need SQL-looking static text', () => {
+  // The reviewers' non-database calls.
+  for (const text of [
+    "$(document).one('click.menu-' + id, onClose);",
+    "emitter.many('job.' + jobId, 1, onDone);",
+    "micromatch.any(dir + '/' + file, patterns);",
+    "client.raw('PRIVMSG #' + channel + ' :' + text);",
+    '$(window).one(`resize.${id}`, onResize);',
+    'emitter.many(`job:${jobId}`, 2, onJob);',
+    "$(document).one('click.' + menuId, closeMenu);",
+    "this.$el.one('focus.' + this.id, handler);",
+    '$el.one(`transitionend.${ns}`, done);',
+    'emitter.one(`ready:${id}`, cb);',
+    "list.any('item-' + id);",
+    'router.result(`/users/${id}`);',
+    "picker.many('opt-' + n, 2);",
+    "bus.multi('evt.' + n);",
+    "res.raw('<p>' + html + '</p>');",
+    'tmiClient.raw(`PRIVMSG #${channel} :${text}`);',
+  ]) {
+    assert.deepEqual(hits(text, '06', 'public/js/ui.js'), [], text);
+  }
+  // Statement and clause keywords in any case mark SQL text, in literals and template parts.
+  for (const [text, re] of [
+    ["db.any('SELECT * FROM ' + table);", PGP_DYNAMIC],
+    ["db.none('DELETE FROM t WHERE id = ' + id);", PGP_DYNAMIC],
+    ['db.one(`WITH x AS (${sub}) SELECT 1`);', PGP_DYNAMIC],
+    ["db.none('INSERT INTO t (a) VALUES (' + a + ')');", PGP_DYNAMIC],
+    ["db.none('UPDATE t SET a = ' + a);", PGP_DYNAMIC],
+    ["db.none('truncate ' + t);", PGP_DYNAMIC],
+    ["db.none('GRANT SELECT ON ' + t + ' TO app');", PGP_DYNAMIC],
+    ["db.none('call ' + proc + '()');", PGP_DYNAMIC],
+    ['db.any(`${cols} ORDER\n  BY ${col}`);', PGP_DYNAMIC],
+    ["db.any(col + ' group by ' + col);", PGP_DYNAMIC],
+    ["db.any(q + ' LIMIT ' + n, []);", PGP_WITH_VALUES],
+    ["db.one(q + ' RETURNING ' + col, [id]);", PGP_WITH_VALUES],
+    ["trx.raw('MERGE INTO t USING ' + src);", RAW_DYNAMIC],
+    ["conn.raw('EXPLAIN ' + q);", RAW_DYNAMIC],
+    ["db.raw('copy t to stdout ' + opts, []);", RAW_WITH_BINDINGS],
+    ["db.raw(a + ' JOIN ' + b);", RAW_DYNAMIC],
+  ]) {
+    const found = hits(text, '06');
+    assert.equal(found.length, 1, text);
+    assert.match(found[0][1], re, text);
+  }
+  // Keywords count only at word boundaries.
+  for (const text of [
+    "db.any('selected.' + id);",
+    "db.any('settings-' + id);",
+    "db.any('offset-' + id);",
+    "db.any('dataset.' + id);",
+    "db.raw('withdraw:' + id);",
+    "db.one('reorder.by-' + id);",
+  ]) {
+    assert.deepEqual(hits(text, '06'), [], text);
+  }
+  // Knex *Raw names keep the plain check, and named SQL receivers keep the generic boundary message.
+  assert.match(hits('q.groupByRaw(`${col}`);', '06')[0][1], RAW_DYNAMIC);
+  assert.match(hits("knex.raw('x' + y);", '06')[0][1], RAW_GENERIC);
+  // At most 4096 characters of static text are read, left to right across the operands.
+  const pad = 'x'.repeat(4096);
+  assert.deepEqual(hits("db.any('" + pad + " select ' + n);", '06'), []);
+  assert.deepEqual(hits("db.any('" + pad + "' + n + ' select');", '06'), []);
+  assert.equal(hits("db.any('" + 'x'.repeat(4000) + " select ' + n);", '06').length, 1);
+  assert.equal(hits("db.any('" + 'x'.repeat(2000) + "' + n + ' select');", '06').length, 1);
+});
+
+test('CLAIMS-3, FP-1: the check command reports no control 06 item for front-end event code next to real queries', (t) => {
+  const ui = [
+    "$(document).one('click.menu-' + id, onClose);",
+    "emitter.many('job.' + jobId, 1, onDone);",
+    "micromatch.any(dir + '/' + file, patterns);",
+    "client.raw('PRIVMSG #' + channel + ' :' + text);",
+    "$(document).one('click.' + menuId, closeMenu);",
+    '$(window).one(`resize.${id}`, onResize);',
+  ].join('\n');
+  const queries = [
+    'function q(pdb, table, n) {',
+    "  return pdb.none('delete from ' + table + ' where id = $1', [n]);",
+    '}',
+    'function r(pdb, col) {',
+    '  return pdb.any(`select ${col} from t`);',
+    '}',
+    'module.exports = { q, r };',
+  ].join('\n');
+  const dir = writeProject(t, {
+    'package.json': JSON.stringify({ name: 'v060-js-claims3', dependencies: { pg: '^8.13.0' } }),
+    'public/js/ui.js': ui,
+    'src/queries.js': queries,
+  });
+  const report = checkJson(dir);
+  assert.deepEqual(
+    report.findings.filter((f) => f.file === 'public/js/ui.js'),
+    [],
+  );
+  const c06 = report.controls.find((c) => c.id === '06');
+  assert.ok(c06.evidence.every((e) => e.file !== 'public/js/ui.js'));
+  for (const line of [2, 5]) {
+    assert.ok(report.findings.some((f) => f.file === 'src/queries.js' && f.line === line && f.control === '06'), line);
+    assert.ok(c06.evidence.some((e) => e.file === 'src/queries.js' && e.line === line && e.detail === DETAIL_RAW), line);
+  }
+});
+
+test('FP-2: pg-promise formatting helper output spliced into a query without a values argument is not reported', () => {
+  for (const text of [
+    "db.none(pgp.helpers.update(rows, cs) + ' WHERE v.id = t.id');",
+    "db.many(pgp.helpers.insert(rows, cs) + ' RETURNING id');",
+    "db.none(pgp.helpers.update(row, ['val'], 'items') + pgp.as.format(' WHERE id = $1', [row.id]));",
+    // Destructured helpers and as bindings, templates, and the pgp roots this.pgp and db.$config.pgp.
+    "const { helpers, as } = pgp;\ndb.none(helpers.update(row, cs) + ' WHERE id = ' + as.number(row.id));",
+    "t.none(helpers.insert(rows, cs) + ' ON CONFLICT DO NOTHING');",
+    'db.none(`${pgp.helpers.update(rows, cs)} WHERE v.id = t.id`);',
+    "db.any('SELECT * FROM (VALUES ' + this.pgp.helpers.values(rows, cs) + ') AS v(a, b)');",
+    "db.none(db.$config.pgp.as.format('DELETE FROM t WHERE id = $1', [id]) + ' RETURNING id');",
+    "db.any(pgp.as.format('SELECT * FROM t WHERE id = ${id}', row) + ' LIMIT 10');",
+    "db.none(pgp.helpers.update(row, cs) + ' WHERE name = ' + pgp.as.text(name));",
+    "db.none(pgp.helpers.update(row, cs) + ' WHERE name = ' + pgp.as.text(name, false));",
+    "db.none(pgp.helpers.update(row, cs) + ' WHERE ' + pgp.as.name(col) + ' IN (' + pgp.as.csv(ids) + ')');",
+    // pg-promise sends the text unchanged when values is undefined.
+    "db.result(pgp.helpers.update(rows, cs) + ' WHERE v.id = t.id', undefined, (r) => r.rowCount);",
+  ]) {
+    assert.deepEqual(hits(text, '06'), [], text);
+  }
+  // An explicit undefined second argument gets the without-values message.
+  assert.match(hits("db.result('DELETE FROM t WHERE id = ' + id, undefined, (r) => r.rowCount);", '06')[0][1], PGP_DYNAMIC);
+  // Still reported: another dynamic operand; helper output next to a values argument, because
+  // pg-promise formats the spliced text again; open values (as.value), raw flags, helpers.concat,
+  // other roots, as.format with a dynamic or raw-filter template, and optional-chain calls.
+  for (const [text, re] of [
+    ["db.none(pgp.helpers.update(rows, cs) + ' WHERE id = ' + id);", PGP_DYNAMIC],
+    ["db.none(pgp.helpers.update(row, cs) + ' WHERE id = $1', [id]);", PGP_WITH_VALUES],
+    ["db.none(pgp.helpers.update(row, cs) + ' WHERE id = ' + pgp.as.value(id));", PGP_DYNAMIC],
+    ["db.none('SELECT * FROM t WHERE name = ' + pgp.as.text(name, true));", PGP_DYNAMIC],
+    ["db.none('SELECT 1; ' + pgp.helpers.concat(queries));", PGP_DYNAMIC],
+    ["db.none(other.helpers.update(rows, cs) + ' WHERE v.id = t.id');", PGP_DYNAMIC],
+    ["db.none('UPDATE t SET a = 1' + pgp.as.format(' WHERE id = ' + id));", PGP_DYNAMIC],
+    ["db.none('UPDATE t SET a = 1' + pgp.as.format(' WHERE id = $1:raw', [id]));", PGP_DYNAMIC],
+    ["db.none('UPDATE t SET a = 1' + pgp.as.format(' WHERE id = ${id^}', row));", PGP_DYNAMIC],
+    ["db.none('UPDATE t SET a = 1' + pgp.as.format(where, [id]));", PGP_DYNAMIC],
+    ["db.none(pgp?.helpers.update(rows, cs) + ' WHERE v.id = t.id');", PGP_DYNAMIC],
+  ]) {
+    const found = hits(text, '06');
+    assert.equal(found.length, 1, text);
+    assert.match(found[0][1], re, text);
+  }
+  // Only the call's own literal operands and template parts are static text. When every SQL word
+  // sits inside another call, the text does not look like SQL here and is not reported.
+  assert.deepEqual(hits("db.none(pgp.helpers.update(row, cs) + pgp.as.format(' WHERE id = ' + id));", '06'), []);
+  // The Knex raw rule does not take the pg-promise exemption.
+  assert.match(hits("trx.raw(pgp.helpers.insert(rows, cs) + ' RETURNING id');", '06')[0][1], RAW_DYNAMIC);
+});
+
+// Elapsed time of one call; linear scans of these inputs take milliseconds.
+function timeLinear(label, input, fn) {
+  assert.ok(input.length >= 256 * 1024, label);
+  const started = process.hrtime.bigint();
+  const out = fn(input);
+  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(elapsedMs < 2000, label + ' took ' + Math.round(elapsedMs) + ' ms');
+  return out;
+}
+
+test('v0.6.0 audit fixes in js-scan stay linear on adversarial inputs of at least 256 KiB', () => {
+  const size = 256 * 1024 + 512;
+  const fill = (unit) => unit.repeat(Math.ceil(size / unit.length));
+  const findings06 = (text, file = 'src/big.js') =>
+    inspectJsSecurity(text, file).findings.filter((f) => f.control === '06');
+  const lines36 = (text, file = 'src/big.js') =>
+    inspectJsSecurity(text, file).findings.filter((f) => f.control === '36').map((f) => f.line);
+
+  // SQL keyword check: huge static text, many calls each over the read limit, whitespace runs
+  // after ORDER, and template quasis. None of these hold a keyword in the first 4096 characters.
+  for (const text of [
+    "db.any('" + 'x'.repeat(size) + "' + n);",
+    'db.any(`' + 'x'.repeat(size) + '${n}`);',
+    fill("db.any('" + 'x'.repeat(5000) + "' + n);\n"),
+    "db.any('order" + ' '.repeat(size) + "by ' + n);",
+    "db.raw(n + '" + fill('orde ') + "');",
+    'db.one(`' + fill('${n}xx') + '`);',
+    fill("$(document).one('click.menu-' + id, onClose);\n"),
+  ]) {
+    assert.deepEqual(timeLinear('keyword ' + text.slice(0, 16), text, findings06), [], text.slice(0, 16));
+  }
+  // A keyword after a long run of operands that are all read: every call is still found.
+  const many = fill("db.any('select * from t where a = ' + a);\n");
+  assert.equal(timeLinear('keyword many', many, findings06).length, many.split('\n').length - 1);
+
+  // pg-promise helper operands: long chains and templates of formatting calls, and as.format
+  // templates that are each read once.
+  const helperChain =
+    'db.none(' + ('pgp.helpers.update(rowsWithLongNameForDepth' + 'x'.repeat(50) + ', cs) + ').repeat(2700) + "' WHERE v.id = t.id');";
+  const formatChain = 'db.none(' + ("pgp.as.format('" + 'a'.repeat(1000) + "', [x]) + ").repeat(260) + "' WHERE id = 1');";
+  const helperTemplate = 'db.none(`' + fill('${pgp.helpers.update(r, cs)}') + ' WHERE id = 1`);';
+  for (const text of [helperChain, formatChain, helperTemplate]) {
+    assert.deepEqual(timeLinear('helpers ' + text.slice(0, 24), text, findings06), [], text.slice(0, 24));
+  }
+  const dynamicLast = helperChain.replace("' WHERE v.id = t.id'", "' WHERE id = ' + id");
+  assert.equal(timeLinear('helpers dynamic last', dynamicLast, findings06).length, 1);
+
+  // Sequelize: many constructors, one object with many dialectOptions keys, many top-level
+  // statements before a v7 import, and the TypeScript same-line patterns.
+  const seqLines = fill("new Sequelize({ dialect: 'postgres', ssl: false, dialectOptions: { ssl: false } });\n");
+  assert.equal(timeLinear('sequelize many', seqLines, lines36).length, seqLines.split('\n').length - 1);
+  assert.deepEqual(timeLinear('sequelize keys', 'new Sequelize({' + fill(' dialectOptions: { ssl: false },') + ' });', lines36), [1]);
+  const v7 = fill("import { a } from 'x';\n") + "import { Sequelize } from '@sequelize/core';\nnew Sequelize({ ssl: false });";
+  assert.equal(timeLinear('sequelize v7', v7, lines36).length, 1);
+  for (const line of [
+    'new Sequelize(' + fill('dialectOptions: {'),
+    fill('new Sequelize(dialectOptions:{'),
+    'new Sequelize({ dialectOptions: {' + 'x'.repeat(size),
+    fill('new Sequelize({ dialectOptions: { ssl '),
+    'new Sequelize(' + fill('ssl: '),
+    'from' + ' '.repeat(size),
+    fill("require('@sequelize/"),
+    fill('import ( '),
+  ]) {
+    timeLinear('ts ' + line.slice(0, 16), line, (input) => inspectJsSecurity('const n: number = 1;\n' + input, 'src/big.ts'));
+  }
+
+  // PGSSLMODE: many unknown values and one huge value.
+  const envLines = fill("process.env.PGSSLMODE = 'verify_full';\n");
+  assert.equal(timeLinear('env many', envLines, lines36).length, envLines.split('\n').length - 1);
+  assert.deepEqual(timeLinear('env huge', "process.env.PGSSLMODE = '" + 'a'.repeat(size) + "';", lines36), [1]);
 });
 
 test('PLACEHOLDER_SECRET_RE stays exported with its v0.5.0 pattern', () => {
