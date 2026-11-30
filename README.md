@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.5.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.5.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.6.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.6.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -25,7 +25,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.5.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.6.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
@@ -99,7 +99,7 @@ pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 
 </details>
 
-8번 분류 ‘서버 기능과 권한 상승 경로’(31–34번)와 9번 분류 ‘전송 암호화·인증·자격증명과 백업 경계’(35–38번)는 서버 파일·프로그램 실행 SQL, 서버 밖에 닿는 확장·절차 언어, 고위험 역할 속성, ALTER SYSTEM, 하드코딩 DB 자격증명(값 비노출), TLS 검증 우회(`rejectUnauthorized: false`·`sslmode=require` 약화), `pg_hba.conf`/`postgresql.conf`/`pgbouncer.ini` 인증 설정, 논리 복제 슬롯과 비신뢰 `psql` 덤프 메타명령의 줄을 검토 위치로 알려 줍니다. 또한 잠금 파일·컨테이너 설정의 2025–2026 주요 PostgreSQL·PgBouncer·ORM CVE 오프라인 패치 하한도 함께 대조합니다.
+8번 분류 ‘서버 기능과 권한 상승 경로’(31–34번)와 9번 분류 ‘전송 암호화·인증·자격증명과 백업 경계’(35–38번)는 서버 파일·프로그램 실행 SQL, 서버 밖에 닿는 확장·절차 언어, 고위험 역할 속성, ALTER SYSTEM, 하드코딩 DB 자격증명(값 비노출, 커밋된 `.pgpass`·`pg_service.conf`/`.pg_service.conf`와 `package.json` 스크립트의 `PGPASSWORD` 포함), TLS 검증 우회(`rejectUnauthorized: false`·`sslmode=require` 약화), `pg_hba.conf`/`postgresql.conf`/`postgresql.auto.conf`/`pgbouncer.ini` 인증·TLS 설정, 논리 복제 슬롯과 비신뢰 `psql` 덤프 메타명령의 줄을 검토 위치로 알려 줍니다. 또한 잠금 파일·컨테이너 설정의 2023–2026 주요 PostgreSQL·PgBouncer·ORM CVE 오프라인 패치 하한도 함께 대조합니다.
 
 | 처리 방식 | 적용할 수 있는 범위 |
 | --- | --- |
@@ -182,7 +182,7 @@ node scripts/check-doc-parity.cjs --json
 node scripts/verify-postgres.cjs --help
 ```
 
-두 번째 명령은 문서↔코드 양방향 CLI 플래그·오류 코드·38개 통제 목록·`SECURITY.md` 일치를 검증합니다([적대적 보안 감사 규약](docs/security-audit-protocol.md)). 세 번째 명령은 일회용 PostgreSQL에서 변환 결과를 대조하는 방법을 안내합니다(`--disposable <postgres-url>`과 `--pg-module <pg-path>`로 대상 DB와 드라이버 경로를 명시). 테스트 DB와 드라이버를 명시하면 세션 임시 테이블에서 일반 이름·따옴표·빈 문자열·역슬래시·유니코드·문자열 강제 변환·SQL 인젝션 페이로드와 다중 `AND` 조건을 기준 쿼리와 비교합니다. [GitHub Actions 검증 기록](https://github.com/Technoetic/node-pg-defense/actions/workflows/verify.yml) · [보안 정책](SECURITY.md) · [공개 참고 출처](docs/references.md)
+두 번째 명령은 문서↔코드 양방향 CLI 플래그·오류 코드·38개 통제 목록·`SECURITY.md` 일치를 검증합니다([적대적 보안 감사 규약](docs/security-audit-protocol.md)). 세 번째 명령은 일회용 PostgreSQL에서 변환 결과를 대조하는 방법을 안내합니다(`--disposable <postgres-url>`과 `--pg-module <pg-path>`로 대상 DB와 드라이버 경로를 명시). 테스트 DB와 드라이버를 명시하면 변환된 쿼리를 세션 임시 테이블에서 실행합니다. 일반 이름·따옴표·빈 문자열·역슬래시·공백·유니코드·문자열 강제 변환(`null`·`undefined`)·없는 이름과 다중 `AND` 조건(값 하나에 인젝션 페이로드를 넣은 경우 포함)은 결과 행을 매개변수 기준 쿼리와 기대한 행 ID에 비교하고, SQL 인젝션 페이로드 3개는 기준 쿼리 없이 결과가 0행인지와 실행 뒤 시드 행 8개가 모두 남아 있는지만 확인합니다. [GitHub Actions 검증 기록](https://github.com/Technoetic/node-pg-defense/actions/workflows/verify.yml) · [보안 정책](SECURITY.md) · [공개 참고 출처](docs/references.md)
 
 <details>
 <summary><strong>저장소 구조</strong></summary>

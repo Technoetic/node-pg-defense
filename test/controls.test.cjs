@@ -155,15 +155,9 @@ test('every documented table row corresponds to exactly one of the 38 runtime co
   const cells = [...docs.matchAll(/^\| (\d{2}) \| .*? \| .*? \| (.*?) \| (.*?) \|$/gm)].map(
     (m) => [m[1], m[2], m[3]],
   );
-  const codeCells = assessControls([]).map(({ id, action, verification }) => [id, action, verification]);
-  // v0.6.0 changed the control 06 action text in code first; docs/controls.md is synced in a later
-  // step. Until then only the exact v0.5.0 row 06 action is accepted. Remove after the docs sync.
-  const v050Action06 =
-    'Raw SQL 호출마다 라이브러리와 인자의 역할을 확인한다. 필요한 호출은 검토한 모듈에 모으고 허용 경로의 소유자를 정한다.';
-  const action06 = codeCells.find((c) => c[0] === '06')[1];
   assert.deepEqual(
-    cells.map((c) => (c[0] === '06' && c[1] === v050Action06 ? [c[0], action06, c[2]] : c)),
-    codeCells,
+    cells,
+    assessControls([]).map(({ id, action, verification }) => [id, action, verification]),
   );
 });
 
