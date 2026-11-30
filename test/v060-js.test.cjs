@@ -27,7 +27,10 @@ const SSL_FALSE = /^ssl: false explicitly disables TLS/;
 const RAW_DYNAMIC = /^Raw SQL text is built from template expressions or string concatenation without a bindings argument/;
 const RAW_WITH_BINDINGS = /^Raw SQL text is assembled from template expressions or string concatenation next to a bindings argument/;
 const RAW_GENERIC = /^Raw or unsafe SQL boundary call detected/;
-const PGP_DYNAMIC = /^pg-promise query text is built from template expressions/;
+const PGP_DYNAMIC =
+  /^pg-promise query text is built from template expressions or string concatenation without a values argument/;
+const PGP_WITH_VALUES =
+  /^pg-promise query text is built from template expressions or string concatenation next to a values argument/;
 
 function scan(text, file = 'src/db.js') {
   return inspectJsSecurity(text, file).findings;
@@ -51,6 +54,13 @@ function uri(query) {
 
 function evidenceLines(id, file, text) {
   return assessControls([{ path: file, text }])
+    .find((c) => c.id === id)
+    .evidence.map((e) => e.line);
+}
+
+// Evidence lines when the analyzer findings also go into assessControls, as in the check command.
+function evidenceWithFindings(id, file, text) {
+  return assessControls([{ path: file, text }], { findings: scan(text, file) })
     .find((c) => c.id === id)
     .evidence.map((e) => e.line);
 }
@@ -156,17 +166,62 @@ test('J1: a literal ssl: false in pool constructors or knex connection objects i
   }
 });
 
+test('J1: a connection string with sslnegotiation=direct turns TLS on, so ssl: false next to it is not reported', () => {
+  // pg-connection-string sets ssl=true for sslnegotiation=direct when the URI sets no other TLS
+  // key, and node-postgres merges the parsed URI over the options object.
+  for (const text of [
+    "const c = new Client({ connectionString: 'postgres://db.example.invalid/app?sslnegotiation=direct', ssl: false });",
+    "const c = new Client({ connectionString: 'postgres://db.example.invalid/app?sslnegotiation=%64irect', ssl: false });",
+    "const c = new Client({ connectionString: 'postgres://db.example.invalid/app?sslnegotiation=postgres&sslnegotiation=direct', ssl: false });",
+    "const pool = new Pool({\n  ssl: false,\n  connectionString: 'postgres://db.example.invalid/app?sslnegotiation=direct',\n});",
+    'const pool = new Pool({ connectionString: `${process.env.DATABASE_URL}?sslnegotiation=direct`, ssl: false });',
+    "const db = knex({ client: 'pg', connection: { connectionString: 'postgres://db.example.invalid/app?sslnegotiation=direct', ssl: false } });",
+  ]) {
+    assert.deepEqual(hits(text, '36'), [], text);
+  }
+  // The last sslnegotiation value wins, and only direct turns TLS on.
+  for (const q of ['sslnegotiation=postgres', 'sslnegotiation=direct&sslnegotiation=postgres']) {
+    const text = "const c = new Client({ connectionString: 'postgres://db.example.invalid/app?" + q + "', ssl: false });";
+    const found = hits(text, '36');
+    assert.equal(found.length, 1, q);
+    assert.match(found[0][1], SSL_FALSE, q);
+  }
+  // The key-case rule follows the same last value.
+  assert.ok(has(uri('SSLMODE=require&sslnegotiation=direct&sslnegotiation=postgres'), '36', KEY_CASE, 1));
+  assert.deepEqual(hits(uri('SSLMODE=require&sslnegotiation=postgres&sslnegotiation=direct'), '36'), []);
+
+  // The TypeScript fallback uses the same summary for its same-line ssl: false check.
+  const ts = [
+    'const port: number = 5432;',
+    "const a: Pool = new Pool({ connectionString: 'postgres://db.example.invalid/app?sslnegotiation=direct', ssl: false });",
+    "const b: Pool = new Pool({ connectionString: 'postgres://db.example.invalid/app?sslnegotiation=postgres', ssl: false });",
+  ].join('\n');
+  const result = inspectJsSecurity(ts, 'src/db.ts');
+  assert.equal(result.parsed, false);
+  assert.deepEqual(
+    result.findings.filter((f) => f.control === '36').map((f) => [f.line, SSL_FALSE.test(f.message)]),
+    [[3, true]],
+  );
+});
+
 test('R1: a non-lowercase sslmode URI key gets the ignored-key message instead of the weak or downgrade message', () => {
   for (const q of ['SSLMODE=verify-full', 'sslMode=verify-full', 'SSLMODE=require', 'SSLMODE=disable', '%53SLMODE=require', 'SslMode=prefer']) {
     const found = hits(uri(q), '36');
     assert.equal(found.length, 1, q);
     assert.match(found[0][1], KEY_CASE, q);
   }
-  // A query fragment no longer gets the pg v9 downgrade wording for ?SSLMODE=require.
-  const fragment = hits("const u = base + '?SSLMODE=require';", '36');
-  assert.equal(fragment.length, 1);
-  assert.match(fragment[0][1], KEY_CASE);
-  assert.ok(!fragment.some(([, m]) => DOWNGRADE.test(m)));
+  // The postgres scheme and the key sit in the same token, also in templates and postgresql URIs.
+  for (const text of [
+    'const u = `postgres://${host}/app?SSLMODE=require`;',
+    "const u = 'postgresql://db.example.invalid/app?sslMode=verify-full';",
+  ]) {
+    const found = hits(text, '36');
+    assert.equal(found.length, 1, text);
+    assert.match(found[0][1], KEY_CASE, text);
+  }
+  // A fragment without a postgres scheme may extend another driver's URL, so it stays quiet, the
+  // same scope as the ssl=0 rule. It no longer gets the pg v9 downgrade wording either.
+  assert.deepEqual(hits("const u = base + '?SSLMODE=require';", '36'), []);
 
   // A correct lowercase key never matches; other TLS keys in the same URI decide TLS instead.
   for (const q of [
@@ -186,6 +241,35 @@ test('R1: a non-lowercase sslmode URI key gets the ignored-key message instead o
   // PGSSLMODE values are compared case-sensitively too.
   assert.ok(has("process.env.PGSSLMODE = 'REQUIRE';", '36', ENV_CASE, 1));
   assert.ok(has("process.env.PGSSLMODE = 'Verify-Full';", '36', ENV_CASE, 1));
+});
+
+test('R1: other drivers\' URLs with a camelCase sslMode key stay quiet in the analyzer and in control 36 evidence', () => {
+  for (const text of [
+    "const flyway = 'jdbc:mysql://db.example.invalid:3306/app?sslMode=VERIFY_IDENTITY';",
+    "const u = 'jdbc:mariadb://db.example.invalid:3306/app?sslMode=verify-full';",
+    "const u = 'mysql://db.example.invalid:3306/app?sslMode=REQUIRED';",
+    "const u = 'mysqlx://db.example.invalid:33060/app?ssl-mode=REQUIRED';",
+    // A postgres URI elsewhere in the same string does not pull the MySQL token in.
+    "const urls = 'postgres://db.example.invalid/app?sslmode=verify-full mysql://db.example.invalid:3306/app?sslMode=REQUIRED';",
+  ]) {
+    assert.deepEqual(hits(text, '36'), [], text);
+    assert.deepEqual(evidenceWithFindings('36', 'src/db.js', text), [], text);
+  }
+
+  // The TypeScript fallback applies the same scope line by line.
+  const ts = [
+    'const port: number = 5432;',
+    "const a: string = 'jdbc:mysql://db.example.invalid:3306/app?sslMode=VERIFY_IDENTITY';",
+    "const b: string = 'jdbc:mariadb://db.example.invalid:3306/app?sslMode=verify-full';",
+    "const c: string = 'mysql://db.example.invalid:3306/app?sslMode=REQUIRED';",
+    "const d: string = 'postgres://db.example.invalid/app?SSLMODE=verify-full';",
+  ].join('\n');
+  const result = inspectJsSecurity(ts, 'src/db.ts');
+  assert.equal(result.parsed, false);
+  assert.deepEqual(
+    result.findings.filter((f) => f.control === '36').map((f) => [f.line, KEY_CASE.test(f.message)]),
+    [[5, true]],
+  );
 });
 
 test('TypeScript fallback applies the PGSSLMODE, ssl: false and URI rules line by line', () => {
@@ -275,7 +359,7 @@ test('J2: bindings make dynamic raw SQL a review marker; static text, String.raw
   assert.match(gated[0][1], RAW_GENERIC);
 });
 
-test('J2: pg-promise query methods with dynamic text and no values argument are flagged; formatting with values is not', () => {
+test('J2: pg-promise query methods with dynamic text are flagged with or without a values argument; placeholder strings are not', () => {
   for (const m of ['any', 'one', 'none', 'many', 'oneOrNone', 'manyOrNone', 'multi', 'result']) {
     for (const text of [
       'pdb.' + m + "(`select * from users where name = '${n}'`);",
@@ -285,13 +369,39 @@ test('J2: pg-promise query methods with dynamic text and no values argument are 
       assert.equal(found.length, 1, text);
       assert.match(found[0][1], PGP_DYNAMIC, text);
     }
+    // JavaScript splices the text before pg-promise formats it, so a values argument does not help.
+    for (const text of [
+      'pdb.' + m + '(`select * from ${table} where id = $1`, [id]);',
+      'pdb.' + m + "('select * from ' + table + ' where id = $1', [id]);",
+    ]) {
+      const found = hits(text, '06');
+      assert.equal(found.length, 1, text);
+      assert.match(found[0][1], PGP_WITH_VALUES, text);
+    }
+  }
+  for (const [text, line] of [
+    ['pdb.one(`select * from ${table} where id = $1`, [id]);', 1],
+    ["pdb.any('select * from ' + table + ' where id = $1', [id]);", 1],
+    ['pdb.manyOrNone(`select ${cols} from users where org = ${org}`, {});', 1],
+    ['pdb.result(`delete from ${t} where id = $1`, [id], (r) => r.rowCount);', 1],
+    ["return db\n  .oneOrNone('select * from ' + table + ' where id = ${id}', { id });", 2],
+  ]) {
+    const found = hits(text, '06');
+    assert.equal(found.length, 1, text);
+    assert.equal(found[0][0], line, text);
+    assert.match(found[0][1], PGP_WITH_VALUES, text);
   }
   for (const text of [
     "pdb.none('delete from users where name = $1', [n]);",
     "pdb.one('select * from users where id = ${id}', { id });",
-    'pdb.one(`select * from ${table} where id = $1`, [id]);',
+    'pdb.one(`select * from users where id = $1`, [id]);',
+    "pdb.any('select * from ' + 'users' + ' where id = $1', [id]);",
+    "pdb.any('select * from users where id in ($1:csv)', [ids]);",
+    'pdb.any(sqlText, [id]);',
     "pdb.any('select 1');",
-    '$el.one(`click.${ns}`, handler);',
+    'const first = await Promise.any([a, b]);',
+    'expect(fn).toHaveBeenCalledWith(expect.any(String));',
+    'const v = _.result(obj, `a.${k}`);',
     // TypeORM where/having and select builders are not part of this release.
     "qb.orWhere('u.name = ' + n);",
     'qb.where(`u.id = ${id}`);',
@@ -301,6 +411,11 @@ test('J2: pg-promise query methods with dynamic text and no values argument are 
   ]) {
     assert.deepEqual(hits(text, '06'), [], text);
   }
+  // The method names are receiver-agnostic, as in the spec, so a jQuery .one call with a template
+  // event name is flagged too. This is a known false-positive class that stays a review item.
+  const jquery = hits('$el.one(`click.${ns}`, handler);', '06');
+  assert.equal(jquery.length, 1);
+  assert.match(jquery[0][1], PGP_WITH_VALUES);
 });
 
 test('J2: control 06 marks the Knex raw family, control 10 marks addOrderBy, and the 06 action explains Sequelize bind', () => {
@@ -375,11 +490,14 @@ test('v0.6.0 JS findings stay content-free from the analyzer through the check c
     '  db.whereRaw(`' + column + " = '${n}'`);",
     "  return pdb.none('delete from t where " + column + " = ' + n);",
     '}',
-    'module.exports = { q };',
+    'function r(pdb, table, n) {',
+    "  return pdb.any('select * from ' + table + ' where " + column + " = $1', [n]);",
+    '}',
+    'module.exports = { q, r };',
   ].join('\n');
 
   const direct = [...scan(db, 'src/db.js'), ...scan(queries, 'src/queries.js')];
-  assert.ok(direct.length >= 7);
+  assert.ok(direct.length >= 8);
   for (const f of direct) {
     assert.deepEqual(Object.keys(f).sort(), ['control', 'detail', 'file', 'line', 'message']);
     assert.ok([DETAIL_TLS, DETAIL_RAW, '하드코딩된 DB 연결 문자열 또는 자격증명 리터럴 표식'].includes(f.detail));
@@ -412,6 +530,7 @@ test('v0.6.0 JS findings stay content-free from the analyzer through the check c
   assert.ok(at('src/db.js', 6, '36', SSL_FALSE));
   assert.ok(at('src/queries.js', 2, '06', RAW_DYNAMIC));
   assert.ok(at('src/queries.js', 3, '06', PGP_DYNAMIC));
+  assert.ok(at('src/queries.js', 6, '06', PGP_WITH_VALUES));
   const c36 = report.controls.find((c) => c.id === '36');
   assert.ok(c36.evidence.length > 0 && c36.evidence.every((e) => e.detail === DETAIL_TLS));
   const c06 = report.controls.find((c) => c.id === '06');
@@ -460,6 +579,8 @@ test('v0.6.0 JS rules stay linear on adversarial inputs of at least 64 KiB', () 
     fill('new Pool('),
     'new Pool(' + fill('ssl: '),
     "const u: string = 'postgres://h/db?" + fill('&ssl=0') + "';",
+    "const u: string = 'mysql://h/db?" + fill('&sslMode=x') + "';",
+    "new Pool({ connectionString: 'postgres://h/db?" + fill('sslnegotiation=direct&') + "', ssl: false });",
   ]) {
     timeIt('ts ' + line.slice(0, 16), line, (input) =>
       inspectJsSecurity('const n: number = 1;\n' + input, 'src/big.ts'),
@@ -477,6 +598,11 @@ test('v0.6.0 JS rules stay linear on adversarial inputs of at least 64 KiB', () 
     fill('postgres://'),
     fill(' ?sslmode=x'),
     fill('postgres://h/db?ssl=0 '),
+    'postgres://h/db?' + fill('SSLMODE=x&'),
+    'postgres://h/db?' + fill('sslnegotiation=direct&'),
+    'mysql://h/db?sslmode=x&' + fill('sslMode=x&'),
+    fill(' mysql://h/db?sslMode=REQUIRED'),
+    fill(' postgres://h/db?SSLMODE=x&sslnegotiation=direct'),
   ]) {
     timeIt('uri ' + body.slice(0, 16), body, (input) =>
       inspectJsSecurity("const u = '" + input + "';", 'src/u.js'),
@@ -493,6 +619,8 @@ test('v0.6.0 JS rules stay linear on adversarial inputs of at least 64 KiB', () 
     chain,
     fill('db.raw(`select ${a}`);\n'),
     fill("pdb.none('x' + n);\n"),
+    fill('pdb.one(`select ${a}`, [a]);\n'),
+    fill("new Pool({ connectionString: 'postgres://h/db?sslnegotiation=direct', ssl: false });\n"),
     fill("process.env.PGSSLMODE = 'disable';\n"),
     'new Pool({' + fill(' ssl: false,') + ' });',
   ]) {
