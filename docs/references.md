@@ -1,6 +1,6 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense (`v0.4.0`, 9개 분류·38개 통제)의 설계·검토 기준·복구 내구성·검증 절차가 참고한 공개 1차 문서, 오픈소스 프로젝트, 규격, 보안 공지 및 학술 논문이다. 이 목록은 참조 근거를 기록하며, 각 프로젝트의 코드 복사·런타임 의존성·벤치마크 재현을 뜻하지 않는다(내장 Acorn 파서의 출처와 라이선스는 [vendor/README.md](../vendor/README.md)에 별도로 기록한다).
+Node PG Defense (`v0.5.0`, 9개 분류·38개 통제)의 설계·검토 기준·복구 내구성·검증 절차가 참고한 공개 1차 문서, 오픈소스 프로젝트, 규격, 보안 공지 및 학술 논문이다. 이 목록은 참조 근거를 기록하며, 각 프로젝트의 코드 복사·런타임 의존성·벤치마크 재현을 뜻하지 않는다(내장 Acorn 파서의 출처와 라이선스는 [vendor/README.md](../vendor/README.md)에 별도로 기록한다).
 
 ## 논문 (Papers)
 
@@ -43,6 +43,7 @@ Node PG Defense (`v0.4.0`, 9개 분류·38개 통제)의 설계·검토 기준·
 | 25–26 | [SQLancer (`sqlancer/sqlancer`)](https://github.com/sqlancer/sqlancer) | 변환 전후 쿼리 결과 집합과 주입 차단 동치 대조 오라클 개념 참고(코드 복사·의존성 없음) |
 | 검증·이식성 | [openai/math (`openai/math`)](https://github.com/openai/math) | 정확한 배포 트리 소속 검증, 벤더 파일 해시 대조 및 타 CWD 이식성 실행 시험 패턴(`test/integrity.test.cjs`) |
 | 보고서·범위 | [Sourcegraph public snapshot (`sourcegraph/sourcegraph-public-snapshot`)](https://github.com/sourcegraph/sourcegraph-public-snapshot) · [Zoekt (`sourcegraph/zoekt`)](https://github.com/sourcegraph/zoekt) | “검사 후 미발견”과 “건너뜀”을 구분하는 `skipped` 사유 코드(`reasonCode`, `skippedByReason`) 구조 참고 |
+| 복구·감사·CI | [Shirudo (`shirudo-dev/shirudo`, BSD-2-Clause, commit `dbdb125e`)](https://github.com/shirudo-dev/shirudo) | 크래시 안전 append-only 로그 꼬리 복구(`util/io.c` `append_line`/`last_line_end` → `lib/workspace.cjs`), 5요소 적대적 보안 감사 규약(`.agents/skills/security-audit/` → `docs/security-audit-protocol.md`, `SKILL.md`), 기계적 양방향 문서↔코드 일치 게이트(`.github/scripts/check-docs.sh` → `scripts/check-doc-parity.cjs`) 개념 참고(eBPF/커널·Java SQLi 정규식은 비채택, 코드 복사·의존성 없음) |
 | CI 위생 | [rhysd/actionlint (`rhysd/actionlint`)](https://github.com/rhysd/actionlint) | CI 전용(SHA-256 검증 `v1.7.12` 바이너리) GitHub Actions 워크플로 구문·표현식 정적 검사 |
 | CI 보안 | [zizmorcore/zizmor (`zizmorcore/zizmor`)](https://github.com/zizmorcore/zizmor) | CI 전용(고정 `1.32.0`) GitHub Actions 워크플로 정적 보안 감사(`zizmor --offline`) |
 

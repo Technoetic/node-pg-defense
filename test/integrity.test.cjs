@@ -11,6 +11,7 @@ const { scanInvisibleUnicode } = require('../lib/unicode.cjs');
 const { assessControls } = require('../lib/controls.cjs');
 const { analyzeSource } = require('../lib/refactor.cjs');
 const { parseOptions, sample, applyEdits } = require('../scripts/verify-postgres.cjs');
+const { runParityChecks } = require('../scripts/check-doc-parity.cjs');
 
 const root = path.resolve(__dirname, '..');
 
@@ -211,4 +212,14 @@ test('none of the 38 controls echo source literals into report JSON (zero-leakag
     assert.ok(item.evidence.length >= 1, 'expected evidence for control ' + id);
     assert.ok(!JSON.stringify(report).includes(marker), 'canary leaked on control ' + id);
   }
+});
+
+test('bidirectional doc-vs-code CLI, errorCode, control catalogue, SECURITY.md, and badge parity passes', () => {
+  const parity = runParityChecks(root);
+  assert.equal(parity.status, 'pass', JSON.stringify(parity, null, 2));
+  assert.equal(parity.cliFlagParity.ok, true);
+  assert.equal(parity.errorCodeParity.ok, true);
+  assert.equal(parity.controlCatalogueParity.ok, true);
+  assert.equal(parity.securityClaimsParity.ok, true);
+  assert.equal(parity.badgeParity.ok, true);
 });

@@ -63,6 +63,15 @@ const NEXT_LEGAL_STEPS = Object.freeze(
     UNSAFE_PATH: [
       'Ensure all target paths stay inside the package root without symlinks or special filenames.',
     ],
+    DUPLICATE_TARGET: [
+      'Ensure each target file path appears at most once in a single apply change set.',
+    ],
+    OVERSIZED_EDIT: [
+      'Keep refactored source files within the 4 MiB recoverable size limit or edit the file manually.',
+    ],
+    INVALID_APPEND_LINE: [
+      'Ensure append-only event log lines are non-empty UTF-8 without embedded newlines, CR, or NUL bytes.',
+    ],
   }),
 );
 
@@ -291,4 +300,4 @@ function main(argv) {
   }
 }
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { runDefense, parseOptions, format, nextLegalStepsFor };
+module.exports = { runDefense, parseOptions, format, nextLegalStepsFor, NEXT_LEGAL_STEPS };

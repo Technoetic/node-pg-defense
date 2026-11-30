@@ -28,6 +28,8 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: node --test
+      - name: Bidirectional doc-vs-code parity gate
+        run: node scripts/check-doc-parity.cjs --json
   postgres:
     permissions:
       contents: read
