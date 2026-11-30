@@ -102,9 +102,38 @@ test('S3: ssl_ciphers is parsed as OpenSSL tokens, so exclusions and the Postgre
     [quoted('TLS_RSA_WITH_3DES_EDE_CBC_SHA'), []],
     [quoted('ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM'), []],
     [quoted('ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384'), []],
-    [quoted('HIGH:aDH:aECDSA:@SECLEVEL=2'), []],
+    [quoted('HIGH:aECDSA:aRSA:@SECLEVEL=2'), []],
     ["# ssl_ciphers = 'RC4'", []],
     [quoted('RC4') + "\n" + quoted('HIGH:!aNULL'), []],
+  ]);
+});
+
+test('S3: ssl_ciphers also splits on ";" and compares names case-insensitively, as OpenSSL 4.0 does', () => {
+  const quoted = (value) => "ssl_ciphers = '" + value + "'";
+  assertCases('postgresql.conf', [
+    // OpenSSL separates cipher strings with ';' as well as ':', ',' and spaces.
+    [quoted('HIGH;LOW'), [['36', 1]]],
+    [quoted('HIGH; RC4-SHA'), [['36', 1]]],
+    [quoted('HIGH;!MD5'), []],
+    [quoted('HIGH;MEDIUM;+3DES;!aNULL'), []],
+    [quoted('HIGH;-RC4;!eNULL'), []],
+    // OpenSSL 4.0 and later match names case-insensitively, so lowercase weak names count there,
+    // and the retired aliases aDH and aECDH resolve to the anonymous ADH and AECDH.
+    [quoted('high:rc4'), [['36', 1]]],
+    [quoted('HIGH:low'), [['36', 1]]],
+    [quoted('HIGH:Exp'), [['36', 1]]],
+    [quoted('HIGH:anull'), [['36', 1]]],
+    [quoted('HIGH:aDH'), [['36', 1]]],
+    [quoted('HIGH:aECDH'), [['36', 1]]],
+    [quoted('HIGH:kRSA+rc4'), [['36', 1]]],
+    [quoted('HIGH:adh-aes256-sha'), [['36', 1]]],
+    [quoted('HIGH:des-cbc-sha'), [['36', 1]]],
+    [quoted('HIGH:tls_dh_anon_with_aes_128_cbc_sha'), [['36', 1]]],
+    // Lowercase exclusions and strong lowercase names stay unflagged.
+    [quoted('high:!anull:!md5'), []],
+    [quoted('HIGH:!aDH:!aECDH:-adh'), []],
+    [quoted('ecdhe-ecdsa-aes128-gcm-sha256:ecdhe-rsa-aes256-gcm-sha384'), []],
+    [quoted('des-cbc3-sha:3des:tls_rsa_with_3des_ede_cbc_sha'), []],
   ]);
 });
 
@@ -294,6 +323,41 @@ test('S5: package.json scripts that set PGPASSWORD to a literal are control 35 a
   assert.deepEqual(pairs('{"scripts": {"m": "PGPASSWORD=' + FAKE + ' psql"}}', 'other.json'), []);
 });
 
+test('S5: docker-style --env=PGPASSWORD=<literal> and -e=PGPASSWORD=<literal> scripts are control 35; expansions and placeholders are not', () => {
+  const manifest = {
+    name: 'docker-scripts-fixture',
+    scripts: {
+      envEq: 'docker run --rm --env=PGPASSWORD=' + FAKE + ' postgres:17 psql -h db',
+      shortEq: 'docker run --rm -e=PGPASSWORD=' + FAKE + ' postgres:17 psql -h db',
+      envEqQuoted: 'docker run --env=PGPASSWORD="' + FAKE + '" postgres:17 psql',
+      envEqSingle: "podman run --env=PGPASSWORD='" + FAKE + "' postgres:17 psql",
+      envEqLater: 'docker run --env=PGHOST=db --env=PGPASSWORD=' + FAKE + ' postgres:17 psql',
+      envEqVar: 'docker run --env=PGPASSWORD=$PGPASS postgres:17 psql',
+      envEqBraces: 'docker run --env=PGPASSWORD=${PGPASS} postgres:17 psql',
+      shortEqVar: 'docker run -e=PGPASSWORD=${PGPASS} postgres:17 psql',
+      envEqPlaceholder: 'docker run --env=PGPASSWORD=<password> postgres:17 psql',
+      envEqMasked: 'docker run --env=PGPASSWORD=*** postgres:17 psql',
+      envEqCommand: 'docker run --env=PGPASSWORD=$(cat /run/secrets/pg) postgres:17 psql',
+      envEqEmpty: 'docker run --env=PGPASSWORD= postgres:17 psql',
+      passThrough: 'docker run --env=PGPASSWORD --env PGPASSWORD postgres:17 psql',
+      prefixed: 'docker run --env=MY_PGPASSWORD=' + FAKE + ' node seed.js',
+      envFile: 'docker run --env-file=.env postgres:17 psql',
+    },
+  };
+  const text = JSON.stringify(manifest, null, 2);
+  const lineOf = (key) => text.split('\n').findIndex((l) => l.includes('"' + key + '":')) + 1;
+  const findings = inspectConfigSecurity(text, 'package.json');
+  assert.deepEqual(
+    findings.map((f) => [f.control, f.line]),
+    ['envEq', 'shortEq', 'envEqQuoted', 'envEqSingle', 'envEqLater'].map((key) => ['35', lineOf(key)]),
+  );
+  assert.ok(!JSON.stringify(findings).includes(FAKE));
+  assert.deepEqual(
+    pairs(JSON.stringify({ scripts: { m: 'docker run --env=PGPASSWORD=' + FAKE + ' postgres:17 psql' } }), 'package.json'),
+    [['35', 1]],
+  );
+});
+
 test('J1: container PGSSLMODE disable, allow, prefer and no-verify are control 36 in compose and Dockerfile', () => {
   const compose = [
     'services:',
@@ -309,6 +373,7 @@ test('J1: container PGSSLMODE disable, allow, prefer and no-verify are control 3
     '      PGSSLMODE: require',
     '      PGSSLMODE: verify-ca',
     '      PGSSLMODE: ${PGSSLMODE}',
+    // Compose substitutes the default when the variable is unset.
     '      PGSSLMODE: "${PGSSLMODE:-disable}"',
     '      # PGSSLMODE: disable',
     '      pgsslmode: disable',
@@ -325,6 +390,7 @@ test('J1: container PGSSLMODE disable, allow, prefer and no-verify are control 3
       ['36', 7],
       ['36', 8],
       ['36', 9],
+      ['36', 14],
     ]);
   }
   const dockerfile = [
@@ -333,6 +399,7 @@ test('J1: container PGSSLMODE disable, allow, prefer and no-verify are control 3
     'ENV PGSSLMODE prefer',
     'ENV PGHOST=db PGSSLMODE=no-verify',
     'env PGSSLMODE="allow"',
+    // Legacy "ENV name value" form (first word has no '='): the value is the literal "= allow".
     'ENV PGSSLMODE = allow',
     'ENV PGSSLMODEX=1 PGSSLMODE=allow',
     'ENV PGHOST=db \\',
@@ -350,7 +417,6 @@ test('J1: container PGSSLMODE disable, allow, prefer and no-verify are control 3
       ['36', 3],
       ['36', 4],
       ['36', 5],
-      ['36', 6],
       ['36', 7],
       ['36', 9],
     ]);
@@ -363,6 +429,100 @@ test('J1: container PGSSLMODE disable, allow, prefer and no-verify are control 3
   assert.deepEqual(pairs('    PGSSLMODE: dis' + zwsp + 'able', 'docker-compose.yml'), [['36', 1]]);
   // Only container files: the same text elsewhere is not a container environment.
   assert.deepEqual(pairs('PGSSLMODE: disable', 'config.yml'), []);
+});
+
+test('J1: ${PGSSLMODE:-mode} and ${PGSSLMODE-mode} defaults are judged as the mode used when the variable is unset', () => {
+  const compose = [
+    'services:',
+    '  app:',
+    '    environment:',
+    '      PGSSLMODE: "${PGSSLMODE:-disable}"',
+    '      PGSSLMODE: ${PGSSLMODE-prefer}',
+    "      PGSSLMODE: '${PGSSLMODE:-no-verify}'",
+    '      - PGSSLMODE=${PGSSLMODE:-allow}',
+    '      - "PGSSLMODE=${PGSSLMODE-disable}"',
+    '      PGSSLMODE: ${PGSSLMODE:-${FALLBACK_SSLMODE:-disable}}',
+    '      PGSSLMODE: ${pgsslmode:-disable}   # unset in CI',
+    // Negatives: strong defaults, no default, unknown expansions, escapes and placeholders.
+    '      PGSSLMODE: ${PGSSLMODE:-verify-full}',
+    '      PGSSLMODE: ${PGSSLMODE-require}',
+    '      PGSSLMODE: ${PGSSLMODE:-}',
+    '      PGSSLMODE: ${PGSSLMODE:?required}',
+    '      PGSSLMODE: ${PGSSLMODE:-$FALLBACK_SSLMODE}',
+    '      PGSSLMODE: ${PGSSLMODE:-${FALLBACK_SSLMODE}}',
+    '      PGSSLMODE: $${PGSSLMODE:-disable}',
+    '      PGSSLMODE: ${PGSSLMODE:-<mode>}',
+    '      PGSSLMODE: ${PGSSLMODE:-disable}-suffix',
+    '      MY_PGSSLMODE: ${MY_PGSSLMODE:-disable}',
+  ].join('\n');
+  const findings = inspectConfigSecurity(compose, 'docker-compose.yml');
+  assert.deepEqual(
+    findings.map((f) => [f.control, f.line]),
+    [4, 5, 6, 7, 8, 9, 10].map((line) => ['36', line]),
+  );
+  // The default gets the same fixed weak-mode message as a literal value.
+  const weak = inspectConfigSecurity('      PGSSLMODE: disable', 'docker-compose.yml')[0];
+  for (const f of findings) {
+    assert.equal(f.message, weak.message);
+    assert.equal(f.detail, weak.detail);
+  }
+  // A non-lowercase default gets the node-postgres case message, as a literal does.
+  const [upper] = inspectConfigSecurity('      PGSSLMODE: ${PGSSLMODE:-REQUIRE}', 'docker-compose.yml');
+  assert.match(upper.message, /lowercase/);
+
+  const dockerfile = [
+    'FROM node:22-alpine',
+    'ARG PGSSLMODE',
+    'ENV PGSSLMODE=${PGSSLMODE:-disable}',
+    'ENV PGSSLMODE="${PGSSLMODE-no-verify}"',
+    'ENV PGSSLMODE ${PGSSLMODE:-prefer}',
+    'ENV PGSSLMODE=${PGSSLMODE:-verify-full}',
+    'ENV PGSSLMODE=${PGSSLMODE}',
+    // Single quotes and an escaped '$' keep the text literal, so no default applies.
+    "ENV PGSSLMODE='${PGSSLMODE:-disable}'",
+    'ENV PGSSLMODE=\\${PGSSLMODE:-disable}',
+  ].join('\n');
+  assert.deepEqual(pairs(dockerfile, 'Dockerfile'), [
+    ['36', 3],
+    ['36', 4],
+    ['36', 5],
+  ]);
+});
+
+test('J1: Dockerfile ENV is read as name=value pairs only when the first word has "=", otherwise as the legacy "ENV name value" form', () => {
+  const dockerfile = [
+    'FROM node:22-alpine',
+    // Legacy form: the value is the rest of the line, so these set no valid mode.
+    'ENV PGSSLMODE = allow',
+    'ENV PGSSLMODE =disable',
+    'ENV PGSSLMODE allow # Dockerfile has no inline comments',
+    'ENV PGSSLMODE verify-full extra',
+    // Pair form: an empty value, a word without '=', a pair inside another value, escaped quotes.
+    'ENV PGSSLMODE= disable',
+    'ENV A=1 PGSSLMODE',
+    'ENV OPTS="-c PGSSLMODE=disable" PGHOST=db',
+    'ENV PGSSLMODE=\\"disable\\"',
+    // A continued legacy value goes on past this line, so it is unknown here.
+    'ENV PGSSLMODE prefer \\',
+    '    PGHOST db',
+    // Positives: quoted and blank-padded legacy values, quoted pairs and keys, escapes.
+    'ENV PGSSLMODE "prefer"',
+    "ENV PGSSLMODE 'no-verify'",
+    'ENV PGSSLMODE   allow   ',
+    'ENV PGSSLMODE\tdisable',
+    'ENV PGHOST="db host" PGSSLMODE="prefer"',
+    'ENV "PGSSLMODE"=disable',
+    'ENV PGSSLMODE=dis\\able',
+    'ENV PGHOST=db PGSSLMODE=allow \\',
+    '    PGPORT=5432',
+  ].join('\n');
+  const findings = inspectConfigSecurity(dockerfile, 'Dockerfile');
+  assert.deepEqual(
+    findings.map((f) => [f.control, f.line]),
+    [12, 13, 14, 15, 16, 17, 18, 19].map((line) => ['36', line]),
+  );
+  const weak = inspectConfigSecurity('ENV PGSSLMODE=disable', 'Dockerfile')[0].message;
+  assert.ok(findings.every((f) => f.message === weak));
 });
 
 test('R1: a non-lowercase PGSSLMODE gets a fixed node-postgres message, not the weak-mode one', () => {
@@ -562,6 +722,8 @@ test('new CONF parsers and regexes stay linear on adversarial 64 KiB inputs', ()
     ['postgresql.conf', "ssl_ciphers = '" + fill('EX') + "'"],
     ['postgresql.conf', "ssl_ciphers = '" + fill('ADH') + "'"],
     ['postgresql.conf', "ssl_ciphers = '" + fill('!aNULL:') + "'"],
+    ['postgresql.conf', "ssl_ciphers = '" + fill(';') + "'"],
+    ['postgresql.conf', "ssl_ciphers = '" + fill('adh;') + "'"],
     // PG_SERVICE_PASSWORD_RE and .pgpass
     ['pg_service.conf', 'password' + fill(' ') + 'x'],
     ['pg_service.conf', 'password' + fill(' \t') + '=' + fill('$')],
@@ -575,6 +737,9 @@ test('new CONF parsers and regexes stay linear on adversarial 64 KiB inputs', ()
     ['package.json', pkg('PGPASSWORD=\\"$' + fill(' PGPASSWORD=\\"$'))],
     ['package.json', pkg(fill('\\"') + ' PGPASSWORD=$x')],
     ['package.json', JSON.stringify({ scripts: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => ['s' + i, 'PGPASSWORD=$X'])) })],
+    ['package.json', pkg(fill(' --env=PGPASSWORD=$x'))],
+    ['package.json', pkg(fill('--env=') + 'PGPASSWORD=$x')],
+    ['package.json', pkg(fill(' -e=PGPASSWORD=$x'))],
     // DOCKER_ENV_PREFIX_RE, DOCKER_ENV_PAIR_RE and the PGSSLMODE line parser
     ['Dockerfile', 'ENV' + fill(' ') + 'x'],
     ['Dockerfile', 'ENV ' + fill(' PGSSLMODE=$x')],
@@ -587,6 +752,20 @@ test('new CONF parsers and regexes stay linear on adversarial 64 KiB inputs', ()
     ['docker-compose.yml', 'PGSSLMODE' + fill(' ') + 'x'],
     ['docker-compose.yml', '"PGSSLMODE=' + fill('a')],
     ['docker-compose.yml', fill('      PGSSLMODE: REQUIRE\n')],
+    // BuildKit-style ENV word splitting, legacy values and continuations
+    ['Dockerfile', 'ENV A=1 ' + fill('B ')],
+    ['Dockerfile', 'ENV ' + fill('"\\')],
+    ['Dockerfile', 'ENV PGSSLMODE ' + fill('\\')],
+    ['Dockerfile', 'ENV PGSSLMODE ' + fill("'$")],
+    ['Dockerfile', 'ENV PGSSLMODE ' + fill('= ')],
+    ['Dockerfile', 'ENV PGSSLMODE=' + fill('\\"')],
+    ['Dockerfile', fill('ENV PGSSLMODE prefer \\\n')],
+    // DEFAULT_EXPANSION_RE and nested defaults
+    ['Dockerfile', 'ENV PGSSLMODE=' + fill('${A:-') + fill('}')],
+    ['docker-compose.yml', 'PGSSLMODE: ' + fill('${A:-') + fill('}')],
+    ['docker-compose.yml', 'PGSSLMODE: ${' + fill('A') + ':-disable}'],
+    ['docker-compose.yml', 'PGSSLMODE: "${PGSSLMODE:-' + fill('a') + '}"'],
+    ['docker-compose.yml', fill('      PGSSLMODE: ${PGSSLMODE:-disable}\n')],
   ];
   for (const [file, text] of inputs) {
     assert.ok(text.length >= size, file);
