@@ -1,7 +1,9 @@
 'use strict';
 
 // v0.6.0 package SQL: RLS policy disjuncts (S1), GRANT review signals (S2), SQL credential
-// literals (S5-SQL) and DO blocks as procedural code (S4-DO) in lib/sql-scan.cjs and lib/controls.cjs.
+// literals (S5-SQL) and DO blocks as procedural code (S4-DO) in lib/sql-scan.cjs and lib/controls.cjs,
+// plus the review fixes: a linear code-segment scan, the dblink connection-string position,
+// CASE ... END inside policy expressions and template placeholders as role passwords.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -334,6 +336,164 @@ test('S5-SQL negatives: NULL, psql variables, empty strings, placeholders and co
   assert.deepEqual(kinds(sqlFindings(psql), '35'), []);
 });
 
+const isDblinkMessage = (m) => /^Literal password in a dblink connection string/.test(m);
+
+test('S5-SQL dblink: only the connection-string argument position is a libpq connection string', () => {
+  const positives = [
+    // dblink_connect(connstr) and dblink_connect(connname, connstr), also the _u variant.
+    [`SELECT dblink_connect('host=h dbname=app password=${FAKE_PW}');`, 1],
+    [`SELECT dblink_connect('c1', 'host=h password = ${FAKE_PW}');`, 1],
+    [`SELECT public.dblink_connect_u('c1', 'host=h password=${FAKE_PW}');`, 1],
+    [`SELECT DBLINK_CONNECT('c1', E'host=h password=${FAKE_PW}');`, 1],
+    // dblink and dblink_exec with (connstr, sql[, fail_on_error]).
+    [`SELECT * FROM dblink('host=h password=${FAKE_PW}', 'SELECT 1', false) AS t(x int);`, 1],
+    [`SELECT dblink_exec('dbname=app password=${FAKE_PW}', 'UPDATE t SET a = 1', true);`, 1],
+    [`SELECT dblink_exec('dbname=app password=${FAKE_PW}', $q$SELECT 1$q$);`, 1],
+    [`SELECT *\n  FROM dblink(\n    'host=h password=${FAKE_PW}',\n    'SELECT 1') AS t(x int);`, 3],
+    // The connection string is checked even when the SQL argument is built from parts.
+    [`SELECT dblink_exec('host=h password=${FAKE_PW}', 'DELETE FROM t WHERE id = ' || p_id);`, 1],
+  ];
+  for (const [sql, line] of positives) {
+    const findings = sqlFindings(sql);
+    const f35 = kinds(findings, '35');
+    assert.equal(f35.length, 1, sql);
+    assert.equal(f35[0][0], line, sql);
+    assert.ok(isDblinkMessage(f35[0][1]), sql + ' -> ' + f35[0][1]);
+    assert.equal(f35[0][2], CREDENTIAL_DETAIL, sql);
+    assert.ok(!JSON.stringify(findings).includes(FAKE_PW), 'value echoed for ' + sql);
+  }
+
+  const negatives = [
+    // The review's four benign statements: a SQL argument is not a connection string, and the
+    // one-argument dblink(sql) and dblink_exec(sql) forms have no connection string at all.
+    "SELECT dblink_exec('archive', 'UPDATE users SET password = NULL WHERE deleted_at < now()');",
+    "SELECT * FROM dblink('SELECT count(*) FROM users WHERE password = crypt(''x'', password)') AS t(n bigint);",
+    "SELECT dblink_exec('UPDATE accounts SET password = DEFAULT');",
+    "PERFORM dblink_exec('remote', 'UPDATE app_users SET password = crypt(' || quote_literal(p_pw) || ', gen_salt(''bf'')) WHERE id = ' || p_id);",
+    // The same statements inside a DO block.
+    [
+      'DO $$',
+      'BEGIN',
+      "  PERFORM dblink_exec('remote', 'UPDATE app_users SET password = crypt(' || quote_literal(p_pw) || ', gen_salt(''bf'')) WHERE id = ' || p_id);",
+      "  PERFORM dblink_exec('UPDATE accounts SET password = DEFAULT');",
+      'END $$;',
+    ].join('\n'),
+    // A named connection plus SQL that sets a password column.
+    "SELECT * FROM dblink('legacy', 'SELECT id FROM users WHERE password = ''x1''') AS t(id int);",
+    // dblink(sql, fail_on_error) and dblink_exec(sql, fail_on_error): the first argument is SQL.
+    "SELECT * FROM dblink('SELECT id FROM users WHERE password = secret1', false) AS t(id int);",
+    "SELECT dblink_exec('UPDATE users SET password = DEFAULT WHERE id = 1', TRUE);",
+    // A foreign server name in the connection-string position, and argument counts that no
+    // dblink_connect signature has.
+    "SELECT dblink_connect('c1', 'remote_server');",
+    "SELECT dblink_connect('c1', 'host=h', 'password=x1');",
+    'SELECT dblink_connect();',
+    // An argument that is an expression, not one string literal, is not checked.
+    "SELECT dblink_connect('c1', concat('host=h password=', pw));",
+    "SELECT dblink_connect('c1', ('host=h password=' || pw));",
+    // An unbalanced call.
+    "SELECT dblink_connect('c1', 'host=h password=x1'",
+  ];
+  for (const sql of negatives) {
+    assert.deepEqual(kinds(sqlFindings(sql), '35'), [], sql);
+  }
+});
+
+test('S1: an OR inside CASE ... END is not a top-level policy disjunct', () => {
+  // Inside CASE ... END each statement has an OR operand that is a literal tautology or an
+  // inverted auth check, which a split at every same-depth OR would take as a disjunct.
+  const negatives = [
+    // The review's two statements.
+    'CREATE POLICY p ON t USING (CASE WHEN a OR true OR b THEN owner = auth.uid() ELSE false END);',
+    'CREATE POLICY p ON t USING (CASE WHEN a OR 1=1 OR b THEN owner = auth.uid() END);',
+    "CREATE POLICY p ON t USING (CASE WHEN a OR '1'='1' OR b THEN owner = auth.uid() END);",
+    'CREATE POLICY p ON t USING (CASE WHEN a OR auth.uid() IS NULL OR b THEN false ELSE owner = auth.uid() END);',
+    'CREATE POLICY p ON t USING (case when a or true or b then owner = auth.uid() else false end);',
+    // Nested CASE expressions, a simple CASE and a CASE as one of the disjuncts.
+    'CREATE POLICY p ON t USING (CASE WHEN x THEN CASE WHEN a OR true OR b THEN c END ELSE d END);',
+    'CREATE POLICY p ON t USING (CASE kind WHEN 1 THEN a OR true OR b ELSE false END);',
+    'CREATE POLICY p ON t USING (owner = auth.uid() OR CASE WHEN a OR true OR c THEN b ELSE false END);',
+    'CREATE POLICY p ON t WITH CHECK ((CASE WHEN a OR 1=1 OR c THEN b END) OR owner = auth.uid());',
+    [
+      'CREATE POLICY p ON t',
+      '  USING (',
+      '    CASE',
+      '      WHEN a',
+      '        OR true',
+      '        OR b',
+      '      THEN owner = auth.uid()',
+      '      ELSE false',
+      '    END',
+      '  );',
+    ].join('\n'),
+    // A CASE that is never closed keeps the rest of the expression together.
+    'CREATE POLICY p ON t USING (CASE WHEN a OR true);',
+  ];
+  for (const sql of negatives) {
+    assert.deepEqual(kinds(sqlFindings(sql), '19'), [], sql);
+  }
+
+  const positives = [
+    // Disjuncts next to a closed CASE are still top-level.
+    ['CREATE POLICY p ON t USING (CASE WHEN a THEN b ELSE c END OR true);', isOrTrue],
+    ['CREATE POLICY p ON t USING (true OR CASE WHEN a OR b THEN c END);', isOrTrue],
+    ['CREATE POLICY p ON t USING (CASE WHEN a OR b THEN c END OR auth.uid() IS NULL);', isInvertedAuth],
+    [
+      'CREATE POLICY p ON t USING (CASE WHEN x THEN CASE WHEN y THEN z END END OR 1=1);',
+      isTautology,
+    ],
+    // t.case and t.end are column names, not CASE and END.
+    ['CREATE POLICY p ON t USING (t.case = 1 OR true);', isOrTrue],
+    ['CREATE POLICY p ON t USING (CASE WHEN t.end > now() THEN false END OR 1=1);', isTautology],
+    ['CREATE POLICY p ON t USING (CASE WHEN t . end > 0 THEN a END OR true);', isOrTrue],
+  ];
+  for (const [sql, expected] of positives) {
+    const f19 = kinds(sqlFindings(sql), '19');
+    assert.equal(f19.length, 1, sql);
+    assert.equal(f19[0][0], 1, sql);
+    assert.ok(expected(f19[0][1]), sql + ' -> ' + f19[0][1]);
+  }
+});
+
+test('S5-SQL: a password that is wholly a template placeholder is not a literal password', () => {
+  const negatives = [
+    // Helm, Go templates, Jinja and Mustache.
+    "CREATE ROLE app LOGIN PASSWORD '{{ app_password }}';",
+    "CREATE ROLE app LOGIN PASSWORD '{{.Values.auth.password}}';",
+    "ALTER ROLE app PASSWORD '{{- .Values.postgresql.password | trim -}}';",
+    "ALTER USER app WITH PASSWORD ' {{ vault_app_password }} ';",
+    "CREATE ROLE app PASSWORD '{{{ app_password }}}';",
+    "CREATE ROLE app PASSWORD '{% app_password %}';",
+    // Python pyformat (psycopg).
+    "CREATE ROLE app PASSWORD '%(app_password)s';",
+    // The same placeholders in user mapping options and dblink connection strings.
+    "CREATE USER MAPPING FOR app SERVER remote OPTIONS (user 'app', password '{{ remote_password }}');",
+    "SELECT dblink_connect('c1', 'host=h password={{ remote_password }}');",
+    "SELECT dblink_connect('c1', 'host=h password={{remote_password}} dbname=app');",
+    "SELECT dblink_connect('c1', 'host=h password={% remote_password %}');",
+    "SELECT dblink_connect('c1', 'host=h password=%(remote_password)s');",
+    "SELECT dblink_connect('c1', 'host=h password=''{{ remote_password }}''');",
+    "SELECT dblink_connect_u('postgresql://h/app?user=app&password={{ remote_password }}&sslmode=verify-full');",
+  ];
+  for (const sql of negatives) {
+    assert.deepEqual(kinds(sqlFindings(sql), '35'), [], sql);
+  }
+
+  // A template inside a longer value, or an unterminated one, is still a literal password.
+  const positives = [
+    `CREATE ROLE app PASSWORD '${FAKE_PW}-{{ suffix }}';`,
+    "CREATE ROLE app PASSWORD '{{ unterminated';",
+    "CREATE ROLE app PASSWORD '{{ a } }';",
+    `SELECT dblink_connect('c1', 'host=h password={{ pw }}${FAKE_PW}');`,
+    `SELECT dblink_connect('c1', 'host=h password={{${FAKE_PW}');`,
+  ];
+  for (const sql of positives) {
+    const findings = sqlFindings(sql);
+    assert.equal(kinds(findings, '35').length, 1, sql);
+    assert.ok(!JSON.stringify(findings).includes(FAKE_PW), 'value echoed for ' + sql);
+  }
+});
+
 test('comments and string literals that only look like the S1, S2 and S5 forms are ignored', () => {
   const lookalikes = [
     '-- CREATE POLICY p ON t USING (a OR true);',
@@ -521,12 +681,17 @@ function adversarialStrings() {
     'CREATE POLICY', 'ALTER DEFAULT PRIVILEGES', ' USER MAPPING', 'GRANT OPTION ', 'ADMIN TRUE, ',
     'pg_catalog . current_setting ( ', "'_' = '_' ", 'auth.uid() IS NULL ', '.prisma', 'x.prism',
     'LANGUAGE ', "LANGUAGE '", 'LANGUAGE "', 'plpgsql ', 'LANGUAGE\t',
+    '{', '}', '{{', '}}', '{{{ ', '{%', '%}', '%(', ')s', '{{ x }}', '{% x %}', '%(x)s',
   ];
   const out = units.map(fill);
   out.push('SCRAM-SHA-256$1:' + 'A'.repeat(ADVERSARIAL_SIZE) + '$');
   out.push('md5' + 'a'.repeat(ADVERSARIAL_SIZE));
   out.push(':' + 'a'.repeat(ADVERSARIAL_SIZE) + "'");
   out.push('DO LANGUAGE "' + '_'.repeat(ADVERSARIAL_SIZE));
+  out.push('{{' + ' '.repeat(ADVERSARIAL_SIZE) + '}}');
+  out.push('{{{' + 'x'.repeat(ADVERSARIAL_SIZE) + '}}');
+  out.push('{%' + '%'.repeat(ADVERSARIAL_SIZE) + '}');
+  out.push('%(' + 'a'.repeat(ADVERSARIAL_SIZE) + ')s');
   return out;
 }
 
@@ -604,6 +769,15 @@ test('the control 16 DO alternative and the code-segment scan stay linear on 64 
     "SELECT dblink('password=" + 'a'.repeat(n) + "');",
     'SELECT ' + 'dblink('.repeat(n / 7),
     "SELECT dblink_exec('x', 'y'" + ", 'password=z'".repeat(n / 14) + ');',
+    'SELECT dblink(' + "'a', ".repeat(n / 5) + "'b');",
+    'SELECT ' + 'dblink_exec('.repeat(n / 12) + "'x'" + ')'.repeat(n / 12) + ';',
+    "SELECT dblink_connect('c', 'password={{" + ' '.repeat(n) + "');",
+    "SELECT dblink_connect('" + 'password={{ '.repeat(n / 12) + "');",
+    "CREATE ROLE r PASSWORD '{{" + 'x'.repeat(n) + "';",
+    'CREATE POLICY p ON t USING (' + 'CASE WHEN a OR '.repeat(n / 15) + 'true);',
+    'CREATE POLICY p ON t USING (' + 'CASE WHEN a OR b THEN c END OR '.repeat(n / 31) + 'true);',
+    'CREATE POLICY p ON t USING (' + 'END OR '.repeat(n / 7) + 'true);',
+    'CREATE POLICY p ON t USING (' + 'x.case OR '.repeat(n / 10) + 'true);',
     'DO ' + '$a$ '.repeat(n / 4),
     'DO $$' + 'x'.repeat(n),
     'AS ' + Array.from({ length: n / 8 }, (_, i) => '$t' + i + '$').join(' AS '),
@@ -624,5 +798,66 @@ test('the control 16 DO alternative and the code-segment scan stay linear on 64 
       inspectSqlSecurity(extractSqlStatements(sql), sql.split('\n'), 'big.sql');
       scanSqlCodeSegments(sql);
     });
+  }
+});
+
+// The segment scan once tested its look-behind against seg.code.slice(-96) and seg.code.slice(-512)
+// of the segment string it was still appending to. V8 copies the whole string for such a slice, so
+// one statement with a dollar quote every few characters took O(n^2) time. Where this was
+// measured, the quadratic scan took 9 s to 41 s for each input below and the bounded look-behind
+// 0.08 s to 0.41 s, so the budget leaves a wide margin for a slow CI machine and is still a
+// third or less of what the quadratic scan needs.
+const LINEAR_SCAN_BUDGET_MS = 3000;
+const LINEAR_SCAN_BYTES = 2 * 1024 * 1024;
+
+function repeatToSize(head, unit, tail) {
+  const parts = [];
+  let length = head.length + tail.length;
+  for (let i = 0; length < LINEAR_SCAN_BYTES; i++) {
+    const piece = unit(i);
+    parts.push(piece);
+    length += piece.length;
+  }
+  return head + parts.join('') + tail;
+}
+
+test('the code-segment scan stays linear on 2 MB statements with a dollar quote every few characters', () => {
+  const inputs = [
+    [
+      'seed rows',
+      repeatToSize(
+        'INSERT INTO notes (id, body) VALUES\n',
+        (i) => (i ? ',\n' : '') + '(' + i + ', $$note ' + i + '$$)',
+        ';\n',
+      ),
+    ],
+    ['comma list', repeatToSize('SELECT ', () => '$$a$$, ', '1;\n')],
+    // The masked literal in front of each tag passes the O(1) pre-check, so the body-context
+    // pattern runs for every tag.
+    ['space list', repeatToSize('SELECT ', () => '$$a$$ ', '1;\n')],
+    // Each body follows AS and is in a non-SQL language, so it stays in the open segment and the
+    // LANGUAGE look-behind runs for every tag.
+    ['non-SQL bodies', repeatToSize('SELECT 1 ', () => 'AS $$a$$ LANGUAGE plv8 ', ';\n')],
+  ];
+  for (const [label, body] of inputs) {
+    const sql = body + 'GRANT SELECT ON t TO PUBLIC;\n';
+    assert.ok(sql.length >= LINEAR_SCAN_BYTES, label);
+    const lines = sql.split('\n');
+    let findings = [];
+    const run = () => {
+      const started = process.hrtime.bigint();
+      findings = inspectSqlSecurity(extractSqlStatements(sql), lines, 'db/seed.sql');
+      return Number(process.hrtime.bigint() - started) / 1e6;
+    };
+    // One retry absorbs a scheduling pause on a busy machine; a quadratic scan misses both runs.
+    let elapsedMs = run();
+    if (elapsedMs >= LINEAR_SCAN_BUDGET_MS) elapsedMs = Math.min(elapsedMs, run());
+    assert.ok(elapsedMs < LINEAR_SCAN_BUDGET_MS, label + ' took ' + Math.round(elapsedMs) + ' ms');
+    // The scan reaches the statement after the long one with its exact line.
+    assert.deepEqual(
+      findings.map((f) => [f.control, f.line]),
+      [['18', lines.length - 1]],
+      label,
+    );
   }
 });
