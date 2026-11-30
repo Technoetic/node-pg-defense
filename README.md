@@ -99,7 +99,7 @@ pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 
 </details>
 
-8번 분류 ‘서버 기능과 권한 상승 경로’(31–34번)와 9번 분류 ‘전송 암호화·인증·자격증명과 백업 경계’(35–38번)는 서버 파일·프로그램 실행 SQL, 서버 밖에 닿는 확장·절차 언어, 고위험 역할 속성, ALTER SYSTEM, 하드코딩 DB 자격증명(값 비노출, 커밋된 `.pgpass`·`pg_service.conf`/`.pg_service.conf`와 `package.json` 스크립트의 `PGPASSWORD` 포함), TLS 검증 우회(`rejectUnauthorized: false`·`sslmode=require` 약화), `pg_hba.conf`/`postgresql.conf`/`postgresql.auto.conf`/`pgbouncer.ini` 인증·TLS 설정, 논리 복제 슬롯과 비신뢰 `psql` 덤프 메타명령의 줄을 검토 위치로 알려 줍니다. 또한 잠금 파일·컨테이너 설정의 2023–2026 주요 PostgreSQL·PgBouncer·ORM CVE 오프라인 패치 하한도 함께 대조합니다.
+8번 분류 ‘서버 기능과 권한 상승 경로’(31–34번)와 9번 분류 ‘전송 암호화·인증·자격증명과 백업 경계’(35–38번)는 서버 파일·프로그램 실행 SQL, 서버 밖에 닿는 확장·절차 언어, 고위험 역할 속성, ALTER SYSTEM, 하드코딩 DB 자격증명(값 비노출, 패키지 루트나 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `.pgpass`·`pg_service.conf`/`.pg_service.conf`와 `package.json` 스크립트의 `PGPASSWORD` 포함), TLS 비활성화와 검증 우회(`rejectUnauthorized: false`·`sslmode=require` 약화, node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값 포함), `pg_hba.conf`/`postgresql.conf`/`postgresql.auto.conf`/`pgbouncer.ini` 인증·TLS 설정, 논리 복제 슬롯과 비신뢰 `psql` 덤프 메타명령의 줄을 검토 위치로 알려 줍니다. 또한 `package.json`에 고정한 정확한 버전, npm 잠금 파일(`package-lock.json`·`npm-shrinkwrap.json`)과 컨테이너 설정의 이미지 태그를 2023–2026 주요 PostgreSQL·PgBouncer·ORM CVE의 오프라인 패치 하한과 대조합니다. `pnpm-lock.yaml`·`yarn.lock`은 버전 단서로만 읽고 패치 하한과 대조하지 않으므로, pnpm·Yarn 프로젝트는 설치된 버전을 직접 대조하세요.
 
 | 처리 방식 | 적용할 수 있는 범위 |
 | --- | --- |
@@ -112,7 +112,7 @@ pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 
 패키지의 실행·선택·피어 의존성에 표준 PostgreSQL 드라이버가 있거나 Prisma 데이터소스가 PostgreSQL로 지정돼 있어야 합니다. 중첩된 Node 패키지는 따로 점검합니다. 상위 워크스페이스나 드라이버 재정의로 `pg`의 출처를 확정하기 어려우면 에이전트가 검토합니다. TypeScript와 분석할 수 없는 소스는 보고서에 남깁니다.
 
-스캔 대상은 선택한 패키지의 JS·TS·SQL·Prisma 소스, 패키지·잠금 파일과 선별된 CI·DB 구성 파일입니다. Git 작업 트리에서는 Git의 무시 규칙을 따르고, 링크·빌드 결과·의존성 디렉터리는 건너뜁니다. 개별 파일이 4 MiB를 넘으면 건너뜁니다. 전체 스캔 예산 64 MiB 또는 대상 15,000파일을 넘으면 더 작은 패키지를 선택하세요. 런타임을 재정의하는 다른 모듈과 실제 배포 권한은 별도로 확인합니다.
+스캔 대상은 선택한 패키지의 JS·TS·SQL·Prisma 소스, 패키지·잠금 파일과 선별된 CI·DB 구성 파일입니다. 컨테이너 설정은 `Dockerfile`·`Dockerfile.<이름>`·`<이름>.Dockerfile`과 `compose.yml`·`docker-compose.yml`(`.yaml`과 `docker-compose.prod.yml` 같은 변형 포함)을 읽습니다. 커밋된 libpq 클라이언트 파일(`.pgpass`·`pg_service.conf`·`.pg_service.conf`)은 패키지 루트와 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에서만 읽습니다. 점으로 시작하는 디렉터리에서는 `.github/workflows`·`.github/codeql`·`.semgrep`의 YAML·JSON 파일만 읽고, `.devcontainer/`·`.config/` 같은 그 밖의 점 디렉터리 안 파일은 읽지 않으며 건너뛴 파일 목록에도 넣지 않습니다. Git 작업 트리에서는 Git의 무시 규칙을 따르고, 링크·빌드 결과·의존성 디렉터리는 건너뜁니다. 개별 파일이 4 MiB를 넘으면 건너뜁니다. 전체 스캔 예산 64 MiB 또는 대상 15,000파일을 넘으면 더 작은 패키지를 선택하세요. 런타임을 재정의하는 다른 모듈과 실제 배포 권한은 별도로 확인합니다.
 
 </details>
 

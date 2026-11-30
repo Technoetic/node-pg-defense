@@ -321,6 +321,51 @@ test('control 34 finds ALTER SYSTEM and parameter privilege grants', () => {
   ]);
 });
 
+test('the linear-time rewrites of controls 32, 33 and 37 mark the same lines as the earlier patterns', () => {
+  // Control 32: password_required with and without quotes and blanks around them.
+  assertMatches('32', [
+    ['server.sql', "-- fixture\nOPTIONS (user 'svc', password_required 'false')", [2]],
+    ['server.sql', '-- fixture\nOPTIONS (password_required false)', [2]],
+    ['server.sql', "-- fixture\nOPTIONS (password_required    '   false')", [2]],
+    ['server.sql', "-- fixture\nOPTIONS (password_required\t'false')", [2]],
+    ['server.sql', '-- fixture\nOPTIONS (PASSWORD_REQUIRED FALSE)', [2]],
+    ['server.sql', "-- fixture\nOPTIONS (password_required 'true')", []],
+    ['server.sql', "-- fixture\nOPTIONS (password_required '' false)", []],
+    ['server.sql', "-- fixture\nOPTIONS (password_required 'falsey')", []],
+  ]);
+  // Control 33: a role attribute that opens a line, then a terminator, the end or another option.
+  assertMatches('33', [
+    ['role.sql', '-- fixture\n  SUPERUSER;', [2]],
+    ['role.sql', '-- fixture\nWITH BYPASSRLS', [2]],
+    ['role.sql', '-- fixture\n  CREATEROLE   ', [2]],
+    ['role.sql', '-- fixture\n  REPLICATION\tLOGIN', [2]],
+    ['role.sql', '-- fixture\n  SUPERUSER   ;', [2]],
+    ['role.sql', '-- fixture\n  SUPERUSER x', []],
+    ['role.sql', '-- fixture\n  SUPERUSERS', []],
+    ['role.sql', '-- fixture\n  NOSUPERUSER;', []],
+    ['role.sql', '-- fixture\n  SUPERUSER LOGINS', []],
+  ]);
+  // Control 37: weak methods and wide CIDRs after the third field, never on reject rules.
+  const hba = (text) => byId(assessControls([{ path: 'pg_hba.conf', text: '# fixture\n' + text }]), '37');
+  for (const [text, lines] of [
+    ['host all all 10.0.0.0/8 md5', [2]],
+    ['host  all   all      md5', [2]],
+    ['hostssl all app 0.0.0.0/0 scram-sha-256', [2]],
+    ['local all all\ttrust', [2]],
+    ['  host all all ::/0 cert', [2]],
+    ['host all all 10.0.0.0/8 password  # local note', [2]],
+    ['host all all 10.0.0.0/8 scram-sha-256', []],
+    ['host all all 0.0.0.0/0 reject', []],
+    ['host all all 10.0.0.0/8 md5x', []],
+    ['host all md5', []],
+    ['hostfoo all all 10.0.0.0/8 md5', []],
+  ]) {
+    const item = hba(text);
+    assert.deepEqual(item.evidence.map((e) => e.line), lines, text);
+    assert.equal(item.status, 'external-evidence-required', text);
+  }
+});
+
 test('control 17 ignores user mappings and control 19 sees security_invoker views', () => {
   const mapping = byId(
     assessControls([{ path: 'server.sql', text: 'CREATE USER MAPPING FOR app_user SERVER remote' }]),

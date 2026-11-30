@@ -3,7 +3,10 @@
 // v0.6.0 core fixes in lib/controls.cjs and lib/advisories.cjs: control scopes for committed libpq
 // client files and postgresql.auto.conf, the fixed event-detail allowlist, the control 13 ->$ marker
 // next to the pgvector / PostGIS <-> operator, control 16 DO blocks that open a JS/TS query string,
-// and the @mikro-orm/postgresql advisory wording. All secrets below are obviously fake test values.
+// and the @mikro-orm/postgresql advisory wording. Audit fixes: linear-time control 35, 32, 33 and 37
+// markers and lockfile line lookup, the sequelize v5 advisory wording, npm-only patch-floor comparison,
+// <name>.Dockerfile container files and the documented scan scope of committed libpq client files.
+// All secrets below are obviously fake test values.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -16,6 +19,7 @@ const { inspectConfigSecurity } = require('../lib/config-scan.cjs');
 const { extractSqlStatements, inspectSqlSecurity } = require('../lib/sql-scan.cjs');
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 const { inspectAdvisories } = require('../lib/advisories.cjs');
+const { scanProject } = require('../lib/workspace.cjs');
 
 const cli = path.resolve(__dirname, '../scripts/pg-defense.cjs');
 const FAKE = 'fake-core-test-value-not-a-secret';
@@ -502,4 +506,380 @@ test('the @mikro-orm/postgresql message states the advisory basis precisely and 
   for (const version of ['5.9.8', '6.6.16', '7.1.7']) {
     assert.deepEqual(inspectAdvisories(lock(version), 'package-lock.json'), [], version);
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// 6) Linear time: the control 35 marker (LIN-2) and the variant-hunt markers 32, 33 and 37
+// ---------------------------------------------------------------------------------------------
+
+const KiB = 1024;
+const MiB = 1024 * KiB;
+const DQ = '"';
+const BS = String.fromCharCode(92);
+const repeatTo = (unit, size) => unit.repeat(Math.floor(size / unit.length));
+
+test('LIN-2 form 1: control 35 stays linear on a 1 MiB line of URIs whose <...> placeholders close only at the line end', () => {
+  // Every 'postgres://a:<' scanned on to the one '>' at the end of the line: about 10 s per file at
+  // 1 MiB before the fix. Without any '>' it was slower still.
+  const closed = repeatTo('postgres://a:<', MiB) + '>\n';
+  const unclosed = repeatTo('postgres://a:<', MiB) + '\n';
+  for (const file of ['db/a.sql', '.pgpass', 'pg_service.conf', 'Dockerfile', 'db.Dockerfile', '.github/workflows/ci.yml']) {
+    assertFast('control 35 form 1 in ' + file, () => assessControls([{ path: file, text: closed }]));
+  }
+  assertFast('control 35 form 1 without a closing >', () => assessControls([{ path: 'db/a.sql', text: unclosed }]));
+});
+
+test('LIN-2 form 2: control 35 stays linear on a 1 MiB line of constructor calls whose ${...} placeholders close only at the line end', () => {
+  // Every 'postgres(password:"${' scanned on to the one '}' at the end of the line: about a minute per
+  // file at 1 MiB before the fix. The <...> placeholder behaved the same way.
+  const brace = repeatTo('postgres(password:' + DQ + '${', MiB) + '}' + DQ + '\n';
+  const angle = repeatTo("knex(password:'<", MiB) + ">'\n";
+  for (const file of ['src/a.js', 'src/a.ts', 'db/a.sql', '.pgpass']) {
+    assertFast('control 35 form 2 in ' + file, () => assessControls([{ path: file, text: brace }]));
+  }
+  assertFast('control 35 form 2 with <...> in src/a.js', () => assessControls([{ path: 'src/a.js', text: angle }]));
+});
+
+test('control 35 keeps its credential markers and placeholders; a placeholder over 256 characters is reported', () => {
+  const marked = (file, line) => evidenceLines('35', file, '// fixture\n' + line).includes(2);
+  for (const [file, line] of [
+    ['db/a.sql', "SELECT dblink_connect('postgres://app:" + FAKE + "@db.example.invalid/app');"],
+    ['src/db.js', "const p = new Pool({ host: 'db', password: '" + FAKE + "' });"],
+    ['src/db.ts', 'const s = postgres({ password: `' + FAKE + '` });'],
+    ['Dockerfile', 'ENV POSTGRES_PASSWORD=' + FAKE],
+    ['db.Dockerfile', 'ENV PGPASSWORD ' + FAKE],
+    ['docker-compose.yml', '      PGPASSWORD: "' + FAKE + '"'],
+  ]) {
+    assert.ok(marked(file, line), file + ' should be marked');
+  }
+  for (const [file, line] of [
+    ['db/a.sql', "SELECT dblink_connect('postgres://app:<password>@db.example.invalid/app');"],
+    ['db/a.sql', "SELECT dblink_connect('postgres://app:${DB_PASSWORD}@db.example.invalid/app');"],
+    ['db/a.sql', "SELECT dblink_connect('postgres://app:$DB_PASSWORD@db.example.invalid/app');"],
+    ['db/a.sql', "SELECT dblink_connect('postgres://app:***@db.example.invalid/app');"],
+    ['src/db.js', "const p = new Pool({ password: '${DB_PASSWORD}' });"],
+    ['src/db.js', "const p = new Pool({ password: '<password>' });"],
+    ['src/db.js', 'const p = new Pool({ password: process.env.PGPASSWORD });'],
+    ['Dockerfile', 'ENV POSTGRES_PASSWORD=${DB_PASSWORD}'],
+    ['docker-compose.yml', '      POSTGRES_PASSWORD: "<password>"'],
+  ]) {
+    assert.ok(!marked(file, line), file + ' placeholder should not be marked');
+  }
+  // The <...> and ${...} placeholder classes are bounded at 256 characters; a longer one is reported.
+  for (const [length, expected] of [
+    [256, false],
+    [257, true],
+  ]) {
+    const body = 'a'.repeat(length);
+    assert.equal(marked('db/a.sql', "SELECT 'postgres://app:<" + body + ">@db.example.invalid/app';"), expected, 'URI ' + length);
+    assert.equal(marked('Dockerfile', 'ENV POSTGRES_PASSWORD="${' + body + '}"'), expected, 'ENV ' + length);
+    assert.equal(marked('src/db.js', "const p = new Pool({ password: '${" + body + "}' });"), expected, 'Pool ' + length);
+  }
+});
+
+test('control 32 stays linear on password_required followed by a long blank run', () => {
+  // "\s*'?\s*" nested two blank runs when the quote was absent: about 28 s at 256 KiB before the fix.
+  const line = 'OPTIONS (password_required' + ' '.repeat(256 * KiB) + 'x)\n';
+  for (const file of ['db/a.sql', 'src/a.js']) {
+    assertFast('control 32 in ' + file, () => assessControls([{ path: file, text: line }]));
+  }
+});
+
+test('control 33 stays linear on a role attribute followed by a long blank run', () => {
+  // "\s*(?:;|$|\s+KEYWORD)" nested two blank runs: about 26 s at 256 KiB before the fix.
+  for (const head of ['SUPERUSER', 'WITH BYPASSRLS']) {
+    const line = head + ' '.repeat(256 * KiB) + 'x\n';
+    assertFast('control 33 ' + head, () => assessControls([{ path: 'db/a.sql', text: line }]));
+  }
+});
+
+test('control 37 stays linear on a host rule with a long blank run after the third field', () => {
+  // Backtracking into the blank run re-ran the .* search from every blank: about 18 s at 128 KiB.
+  const line = 'host all app' + ' '.repeat(128 * KiB) + 'x\n';
+  for (const file of ['pg_hba.conf', 'pgbouncer.ini']) {
+    assertFast('control 37 in ' + file, () => assessControls([{ path: file, text: line }]));
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// 7) Lockfile advisory line lookup (LIN-3): linear time, unchanged line numbers
+// ---------------------------------------------------------------------------------------------
+
+function flaggedLock(size, pkg, version, pretty, escapeKeys) {
+  const packages = { '': { name: 'fixture-lock' }, 'node_modules/pg': { version: '8.13.1' } };
+  // Bytes each entry adds to JSON.stringify output: '"key":{"version":"v"},' minified, or the same
+  // entry as a three-line block indented by four and six spaces when pretty-printed.
+  let estimate = 0;
+  let entries = 0;
+  for (; estimate < size + 1024; entries++) {
+    const key = entries.toString(36) + 'node_modules/' + pkg;
+    packages[key] = { version };
+    estimate += key.length + version.length + (pretty ? 37 : 18);
+  }
+  let text = JSON.stringify({ name: 'fixture-lock', lockfileVersion: 3, packages }, null, pretty ? 2 : 0);
+  // A JSON escape in every key: the raw text never holds the decoded key, so each entry used to fall
+  // through all three whole-file scans.
+  if (escapeKeys) text = text.split('node_modules/').join('node' + BS + 'u005fmodules/');
+  return { text, entries };
+}
+
+test('LIN-3: the lockfile advisory line lookup stays linear with tens of thousands of flagged entries', () => {
+  // Each flagged entry rescanned the file from the top: about 5 s, 11 s and 48 s on these 2 MiB locks.
+  for (const [label, pkg, version, pretty, escapeKeys] of [
+    ['minified pg-format', 'pg-format', '1.0.4', false, false],
+    ['pretty-printed kysely', 'kysely', '0.27.0', true, false],
+    ['escaped keys', 'pg-format', '1.0.4', false, true],
+  ]) {
+    const { text, entries } = flaggedLock(2 * MiB, pkg, version, pretty, escapeKeys);
+    assert.ok(text.length >= 2 * MiB && entries >= 20000, label + ': ' + text.length + ' bytes, ' + entries + ' entries');
+    let findings;
+    assertFast('LIN-3 ' + label, () => {
+      findings = inspectAdvisories(text, 'package-lock.json');
+    });
+    // One line holds every minified entry, so the line-based deduplication leaves one finding.
+    assert.equal(findings.length, pretty ? entries : 1, label);
+    // Pretty-printed: each entry key opens its own three-line block after the root and pg entries.
+    if (pretty) assert.deepEqual(findings.slice(0, 3).map((f) => f.line), [11, 14, 17], label);
+  }
+});
+
+test('LIN-3: lockfile and manifest findings keep the line numbers of the earlier top-down scan', () => {
+  const lines = [
+    '{',
+    '  "name": "fixture-lock",',
+    '  "lockfileVersion": 3,',
+    '  "packages": {',
+    '    "": { "name": "fixture-lock" },',
+    '    "node_modules/a/node_modules/kysely": { "version": "0.27.0" },',
+    '    "node_modules/b/node' + BS + 'u005fmodules/typeorm": { "version": "0.3.20" },',
+    '    "node_modules/typeorm": { "version": "0.3.31" },',
+    '    "node_modules/c/node' + BS + 'u005fmodules/sequelize": { "version": "5.22.5" },',
+    '    "node_modules/d/node' + BS + 'u005fmodules/pg-format": { "version": "1.0.4" }',
+    '  },',
+    '  "keywords": ["sequelize", "kysely"]',
+    '}',
+  ];
+  const pkgOf = (message) => (message.match(/^Pinned (\S+) /) || message.match(/^(pg-format) /))[1];
+  // The exact key (line 6); an escaped key falls back to "node_modules/typeorm" (line 8), then to
+  // "sequelize" (line 12); a name quoted nowhere else gives line 1.
+  const expected = [
+    ['kysely', 6],
+    ['typeorm', 8],
+    ['sequelize', 12],
+    ['pg-format', 1],
+  ];
+  for (const eol of ['\n', '\r\n', '\r']) {
+    for (const bom of ['', String.fromCharCode(0xfeff)]) {
+      const text = bom + lines.join(eol);
+      for (const file of ['package-lock.json', 'npm-shrinkwrap.json']) {
+        const got = inspectAdvisories(text, file).map((f) => [pkgOf(f.message), f.line]);
+        assert.deepEqual(got, expected, file + ' ' + JSON.stringify(eol) + (bom ? ' with BOM' : ''));
+      }
+    }
+  }
+  // A manifest pin points at the quoted name; repeated pins of one package on one line give one finding.
+  const manifest = ['{', '  "name": "fx",', '  "dependencies": {', '    "pg": "8.13.1",', '    "kysely": "0.27.0"', '  },', '  "devDependencies": { "kysely": "0.27.0" }', '}'].join('\n');
+  assert.deepEqual(
+    inspectAdvisories(manifest, 'package.json').map((f) => [pkgOf(f.message), f.line]),
+    [['kysely', 5]],
+  );
+});
+
+// ---------------------------------------------------------------------------------------------
+// 8) SEM-01: the sequelize v5-or-older advisory names each 2023 CVE by its own weakness
+// ---------------------------------------------------------------------------------------------
+
+test('SEM-01: the sequelize v5-or-older message describes CVE-2023-25813, 22578 and 22579 exactly', () => {
+  const expected =
+    'Pinned sequelize version is v5 or older, and no v5-or-older release patches CVE-2023-25813 (SQL injection through replacements, CWE-89), CVE-2023-22578 (attribute strings with parentheses are passed to SQL as raw attributes, CWE-790) or CVE-2023-22579 (an invalid where value is silently ignored instead of throwing an error, CWE-843); upgrade to >= 6.37.8.';
+  const lock = JSON.stringify(
+    { name: 'fx', lockfileVersion: 3, packages: { '': { name: 'fx' }, 'node_modules/sequelize': { version: '5.22.5' } } },
+    null,
+    2,
+  );
+  const pin = JSON.stringify({ name: 'fx', dependencies: { sequelize: '4.44.4' } }, null, 2);
+  for (const [text, file] of [
+    [lock, 'package-lock.json'],
+    [lock, 'npm-shrinkwrap.json'],
+    [pin, 'package.json'],
+  ]) {
+    const findings = inspectAdvisories(text, file);
+    assert.deepEqual(findings.map((f) => f.message), [expected], file);
+    assert.ok(!findings[0].message.includes('5.22.5') && !findings[0].message.includes('4.44.4'));
+  }
+  // Only CVE-2023-25813 is called SQL injection, and each CVE carries its own CWE.
+  assert.equal(expected.match(/SQL injection/g).length, 1);
+  assert.doesNotMatch(expected, /where conditions/);
+  for (const [cve, cwe] of [
+    ['CVE-2023-25813', 'CWE-89'],
+    ['CVE-2023-22578', 'CWE-790'],
+    ['CVE-2023-22579', 'CWE-843'],
+  ]) {
+    const at = expected.indexOf(cve);
+    assert.ok(expected.slice(at, expected.indexOf(')', at)).endsWith(cwe), cve + ' is ' + cwe);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// 9) CLAIMS-2: npm-only patch-floor comparison and <name>.Dockerfile container files
+// ---------------------------------------------------------------------------------------------
+
+const readDoc = (rel) => fs.readFileSync(path.join(__dirname, '..', ...rel.split('/')), 'utf8');
+
+test('CLAIMS-2: only package.json pins and npm lock files are compared with the patch floors, as every sentence says', () => {
+  const pnpm = [
+    "lockfileVersion: '9.0'",
+    '',
+    'importers:',
+    '',
+    '  .:',
+    '    dependencies:',
+    '      kysely:',
+    '        specifier: ^0.27.0',
+    '        version: 0.27.0',
+    '      sequelize:',
+    '        specifier: ^5.22.5',
+    '        version: 5.22.5',
+  ].join('\n');
+  const yarn = ['# yarn lockfile v1', '', 'kysely@^0.27.0:', '  version "0.27.0"', '', 'sequelize@^5.22.5:', '  version "5.22.5"'].join('\n');
+  assert.deepEqual(inspectAdvisories(pnpm, 'pnpm-lock.yaml'), []);
+  assert.deepEqual(inspectAdvisories(yarn, 'yarn.lock'), []);
+  // They still reach control 30 as version clues.
+  assert.ok(evidenceLines('30', 'pnpm-lock.yaml', pnpm).length > 0);
+  assert.ok(evidenceLines('30', 'yarn.lock', yarn).length > 0);
+  const npm = JSON.stringify(
+    {
+      name: 'fx',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'fx' },
+        'node_modules/kysely': { version: '0.27.0' },
+        'node_modules/sequelize': { version: '5.22.5' },
+      },
+    },
+    null,
+    2,
+  );
+  assert.equal(inspectAdvisories(npm, 'package-lock.json').length, 2);
+  assert.equal(inspectAdvisories(npm, 'npm-shrinkwrap.json').length, 2);
+
+  const readme = readDoc('README.md');
+  const controlsMd = readDoc('docs/controls.md');
+  for (const [label, text] of [
+    ['README.md', readme],
+    ['docs/controls.md', controlsMd],
+    ['control 30 action', byId(assessControls([]), '30').action],
+  ]) {
+    for (const name of ['package.json', 'package-lock.json', 'npm-shrinkwrap.json']) assert.ok(text.includes(name), label + ' ' + name);
+    assert.match(text, /pnpm-lock\.yaml`?·`?yarn\.lock[^.]*대조하지 않/, label);
+  }
+  // The earlier unqualified sentences are gone.
+  assert.doesNotMatch(readme, /잠금 파일·컨테이너 설정의 2023–2026/);
+  assert.doesNotMatch(controlsMd, /잠금 파일의 오프라인 패치 하한/);
+});
+
+test('CLAIMS-2: <name>.Dockerfile files are read and inspected like Dockerfile and Dockerfile.<name>', (t) => {
+  const docker = ['FROM postgres:13.9', 'ENV POSTGRES_PASSWORD=' + FAKE, 'FROM edoburu/pgbouncer:1.25'].join('\n');
+  const advisoryLines = (file) => inspectAdvisories(docker, file).map(({ line, message }) => [line, message]);
+  const expected = advisoryLines('Dockerfile');
+  assert.deepEqual(expected.map(([line]) => line), [1, 3]);
+  for (const file of ['Dockerfile.db', 'db.Dockerfile', 'deploy/api.prod.Dockerfile', 'x-y_z.dockerfile']) {
+    assert.deepEqual(advisoryLines(file), expected, file);
+  }
+  for (const file of ['db.Dockerfile.bak', 'Dockerfile-db', 'db.dockerfiles', '.Dockerfile']) {
+    assert.deepEqual(advisoryLines(file), [], file);
+  }
+  // Scopes: the same control evidence as Dockerfile.db, value-free.
+  const evidenceOf = (file) =>
+    assessControls([{ path: file, text: docker }]).map((c) => [c.id, c.evidence.map((e) => e.line)]);
+  const reference = evidenceOf('Dockerfile.db');
+  const withEvidence = reference.filter(([, found]) => found.length).map(([id]) => id);
+  assert.ok(withEvidence.includes('30') && withEvidence.includes('35'), JSON.stringify(withEvidence));
+  for (const file of ['db.Dockerfile', 'deploy/api.prod.Dockerfile']) assert.deepEqual(evidenceOf(file), reference, file);
+
+  // Workspace and CLI: read in a project and reported without values.
+  const root = tempProject(t, {
+    'package.json': JSON.stringify({ name: 'core-fixture', dependencies: { pg: '8.13.1' } }, null, 2),
+    'Dockerfile.db': docker,
+    'db.Dockerfile': docker,
+    'deploy/api.prod.Dockerfile': docker,
+    'db.Dockerfile.bak': docker,
+  });
+  assert.deepEqual(scanProject(root).files.map((f) => f.path).sort(), [
+    'Dockerfile.db',
+    'db.Dockerfile',
+    'deploy/api.prod.Dockerfile',
+    'package.json',
+  ]);
+  const r = spawnSync(process.execPath, [cli, 'check', '--project', root, '--json'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes(FAKE) && !r.stderr.includes(FAKE));
+  const report = JSON.parse(r.stdout);
+  assert.equal(report.summary.scannedFiles, 4);
+  // Three container files with one credential line each stay under the five-entry evidence cap.
+  const evidence35 = report.controls.find((c) => c.id === '35').evidence;
+  assert.ok(evidence35.length <= 3, JSON.stringify(evidence35));
+  for (const file of ['Dockerfile.db', 'db.Dockerfile', 'deploy/api.prod.Dockerfile']) {
+    assert.deepEqual(
+      report.findings.filter((f) => f.file === file && f.control === '30').map((f) => f.line),
+      [1, 3],
+      file,
+    );
+    assert.ok(evidence35.some((e) => e.file === file && e.line === 2 && e.detail === SECRET_DETAIL), file);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// 10) CLAIMS-5 / PLAT-4: where committed libpq client files are read, as the docs state
+// ---------------------------------------------------------------------------------------------
+
+test('CLAIMS-5 / PLAT-4: committed libpq client files are read at the root and outside dot directories, as documented', (t) => {
+  const entry = 'db.example.invalid:5432:app:app:' + FAKE + '\n';
+  const service = '[app]\npassword=' + FAKE + '\n';
+  const root = tempProject(t, {
+    'package.json': JSON.stringify({ name: 'core-fixture', dependencies: { pg: '8.13.1' } }, null, 2),
+    '.pgpass': entry,
+    'deploy/.pgpass': entry,
+    'etc/db/pg_service.conf': service,
+    '.devcontainer/.pgpass': entry,
+    '.devcontainer/pg_service.conf': service,
+    '.config/.pg_service.conf': service,
+    'deploy/.secrets/.pgpass': entry,
+    '.github/workflows/.pgpass': entry,
+    '.semgrep/pg_service.conf': service,
+    'node_modules/x/.pgpass': entry,
+  });
+  const { files, skipped } = scanProject(root);
+  assert.deepEqual(files.map((f) => f.path).sort(), ['.pgpass', 'deploy/.pgpass', 'etc/db/pg_service.conf', 'package.json']);
+  assert.deepEqual(skipped, []);
+  for (const [label, text] of [
+    ['README.md', readDoc('README.md')],
+    ['docs/controls.md', readDoc('docs/controls.md')],
+  ]) {
+    assert.match(text, /점\(`\.`\)으로 시작하는 디렉터리가 없는 하위 디렉터리에서만 읽/, label);
+    for (const dir of ['`.devcontainer/`', '`.github/workflows`', '`.github/codeql`', '`.semgrep`']) {
+      assert.ok(text.includes(dir), label + ' names ' + dir);
+    }
+  }
+  // The README summary of controls 31-38 carries the same location qualifier.
+  assert.match(
+    readDoc('README.md'),
+    /패키지 루트나 경로에 점\(`\.`\)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `\.pgpass`/,
+  );
+});
+
+// ---------------------------------------------------------------------------------------------
+// 11) Docs for the v0.6.0 audit fixes in the scanner modules
+// ---------------------------------------------------------------------------------------------
+
+test('control 36 text and the docs describe Sequelize dialectOptions.ssl, unrecognised PGSSLMODE values and COPY FROM stdin data', () => {
+  const action36 = byId(assessControls([]), '36').action;
+  // Sequelize passes dialectOptions.ssl to node-postgres; its top-level ssl option never reaches it.
+  assert.match(action36, /최상위 ssl이 아니라 dialectOptions\.ssl: false/);
+  // node-postgres ignores a PGSSLMODE value it does not recognise and connects without TLS.
+  assert.match(action36, /인식하지 못한 PGSSLMODE 값[^.]*TLS 없이 연결/);
+  const controlsMd = readDoc('docs/controls.md');
+  assert.ok(controlsMd.includes('| 36 | 전송 TLS와 인증서 검증 | 코드 검토 | ' + action36 + ' |'));
+  assert.match(controlsMd, /psql `COPY \.\.\. FROM stdin` 뒤의 데이터 블록\(`\\\.` 줄까지\)을 SQL 문장이 아닌 데이터로 보고 건너뛴다/);
+  assert.match(readDoc('README.md'), /node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값/);
 });
