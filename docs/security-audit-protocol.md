@@ -31,7 +31,7 @@ Before reporting any candidate finding, attempt to refute it:
 
 Once a bug class is confirmed in one path, hunt all sibling paths (`variant_hunt_paths`) across:
 
-- Parallel scanners (`lib/js-scan.cjs`, `lib/sql-scan.cjs`, `lib/config-scan.cjs`, `lib/advisories.cjs`, `lib/controls.cjs`, `lib/unicode.cjs`).
+- Parallel scanners (`lib/js-scan.cjs`, `lib/sql-scan.cjs`, `lib/config-scan.cjs`, `lib/advisories.cjs`, `lib/controls.cjs`, `lib/unicode.cjs`) and the parser entry point they share (`lib/js-parse.cjs`).
 - Parallel mutation and recovery paths (`atomicApply`, `restoreLatest`, `replaceFile`, `appendLineDurable`, `recoverTrailingLine`).
 - All host entrypoints (`scripts/pg-defense.cjs`, `scripts/install.cjs`, `scripts/install-host.cjs`, `scripts/verify-postgres.cjs`).
 
