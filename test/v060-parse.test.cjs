@@ -9,7 +9,7 @@
 // R3-PAR-1: input with more than MAX_SCOPE_DEPTH scopes open at once is refused, so work that
 // acorn does once per open scope is bounded by that limit instead of by the size of the stack.
 // Labels, while and do loops (MAX_LABEL_DEPTH; for statements and switch bodies open a scope but
-// put an entry on the label list too) and classes (MAX_CLASS_DEPTH) have limits of their own. R3B-VAR-1: a var-style declaration is answered from a count kept per function body
+// put an entry on the label list too) and classes (MAX_CLASS_DEPTH) have limits of their own. R3B-VAR-1: a var-style declaration is answered from a count kept per function body, class static block or top level
 // instead of a walk through the open scopes. R3B-LIM-2: a JavaScript file the scanner could not
 // parse always gets the manual-review finding. R3D-1: one parse may take STEPS_PER_CHARACTER
 // steps for every character of its text, which bounds work that acorn repeats. R3D-2: the
@@ -20,7 +20,8 @@
 // extension, unless the codemod analysis already asks for a review. R3E-VAR-1: that no var-style
 // declaration reaches the walk of the bundled parser is counted, not only timed. R3G-1: array
 // and object patterns and the holes of array patterns go against the step budget too. R3G-2: a
-// BigInt literal of more than MAX_BIGINT_VALUE_LENGTH digits is not converted to a value.
+// BigInt literal whose digits and separators take more than MAX_BIGINT_VALUE_LENGTH characters is
+// not converted to a value.
 // R3G-3: a token is counted where it is finished, so nextToken costs no stack frame. R3G-LIM-1:
 // the label limit is checked in push of the label list, not in the four statement methods.
 // R3H-1: only the engine's stack errors are marked as limits, not a syntax error that acorn
@@ -720,7 +721,7 @@ test('R3-PAR-1: more open scopes, labels and loops, or class bodies than the lim
   }
 
   // Labels, while and do loops, and class bodies nested through a computed key, open no scope;
-  // they and every for and switch statement count towards limits of their own. acorn keeps one label list per function body. A static block opens a
+  // they and every for and switch statement count towards limits of their own. acorn keeps one label list per function body, class static block and top level. A static block opens a
   // scope and nests a class body, and meets the lower class limit first.
   const labels = (n) => Array.from({ length: n }, (_, i) => 'l' + i + ':').join('') + ';';
   const others = [
@@ -1263,10 +1264,18 @@ test('R3G-1, R3G-2, R3G-3: patterns and holes that hold no name are counted, a l
     assert.equal(verdict(parse, source), verdict(acorn.parse, source), source.slice(0, 24));
   }
 
-  // R3G-2. A BigInt literal of up to MAX_BIGINT_VALUE_LENGTH digits is the bundled parser's. A
-  // longer one is read by the same rules, with the same errors, and is not converted: its value
-  // is null and its bigint holds the digits as written, without separators.
+  // R3G-2. A BigInt literal whose digits and separators take up to MAX_BIGINT_VALUE_LENGTH
+  // characters is the bundled parser's. A longer one is read by the same rules, with the same
+  // errors, and is not converted: its value is null and its bigint holds the literal as written
+  // without the n and without separators.
   assert.equal(MAX_BIGINT_VALUE_LENGTH, 1024);
+  // Separators count: 513 digits with 512 separators are 1,025 characters, 512 with 511 are 1,023.
+  const separatedLong = parse('x = 1' + '_1'.repeat(512) + 'n;', options).body[0].expression.right;
+  assert.equal(separatedLong.value, null);
+  assert.equal(separatedLong.bigint, '1'.repeat(513));
+  const separatedShort = parse('x = 1' + '_1'.repeat(511) + 'n;', options).body[0].expression.right;
+  assert.equal(typeof separatedShort.value, 'bigint');
+  assert.equal(separatedShort.bigint, acorn.parse('x = 1' + '_1'.repeat(511) + 'n;', options).body[0].expression.right.bigint);
   const forms = [
     ['', '0123456789'],
     ['0x', '0123456789abcdefABCDEF'],
