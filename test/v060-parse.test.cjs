@@ -1602,6 +1602,15 @@ test('R3I: the message of an error is tested for an exhausted stack as acorn tes
   const ms = Number(process.hrtime.bigint() - started) / 1e6;
   assert.ok(message.startsWith('SyntaxError | Identifier '), message.slice(0, 60));
   assert.ok(ms < PARSE_BUDGET_MS, 'the parse took ' + Math.round(ms) + ' ms');
+  // The same error under 300 nested template substitutions passes 300 enclosing frames that each
+  // test the message; the message is tested once.
+  const longName = 'stack$'.repeat(256 * 1024) + 'x';
+  const nested = 'x = ' + (BT + '${').repeat(300) + '(() => { let ' + longName + '; let ' + longName + '; })' + ('}' + BT).repeat(300) + ';';
+  const startedNested = process.hrtime.bigint();
+  const nestedMessage = failure(parse, nested, 'module');
+  const nestedMs = Number(process.hrtime.bigint() - startedNested) / 1e6;
+  assert.ok(nestedMessage.startsWith('SyntaxError | Identifier '), nestedMessage.slice(0, 60));
+  assert.ok(nestedMs < PARSE_BUDGET_MS, 'the nested parse took ' + Math.round(nestedMs) + ' ms');
 });
 
 // Runs in a child process: check on a package whose one file nests template substitutions deeper
