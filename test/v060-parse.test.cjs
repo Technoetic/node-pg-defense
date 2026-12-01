@@ -1611,6 +1611,32 @@ test('R3I: the message of an error is tested for an exhausted stack as acorn tes
   const nestedMs = Number(process.hrtime.bigint() - startedNested) / 1e6;
   assert.ok(nestedMessage.startsWith('SyntaxError | Identifier '), nestedMessage.slice(0, 60));
   assert.ok(nestedMs < PARSE_BUDGET_MS, 'the nested parse took ' + Math.round(nestedMs) + ' ms');
+  // The answer is kept only within one parse and only for the same message: one Error thrown by a
+  // caller's onToken callback in three parses, with its message changed in between, is converted
+  // and marked by its message of the moment, as the bundled parser converts it (R3M-1).
+  const reused = new Error('abort');
+  const outcomeOf = (parseFn) => {
+    let tokens = 0;
+    const throwing = {
+      ecmaVersion: 'latest',
+      onToken: () => {
+        tokens += 1;
+        if (tokens === 3) throw reused;
+      },
+    };
+    try {
+      parseFn('x = 1; y = 2;', throwing);
+      return 'parses';
+    } catch (error) {
+      return [error === reused ? 'the same error' : error.constructor.name, error.message, error.pos].join(' | ');
+    }
+  };
+  for (const text of ['abort', 'Maximum call stack size exceeded', 'abort', 'stack' + LF + 'overflow', 'stack overflow']) {
+    reused.message = text;
+    const ours = outcomeOf(parse);
+    assert.equal(ours, outcomeOf(acorn.parse), text);
+    assert.equal(ours.startsWith('SyntaxError | Not enough stack space'), text === 'Maximum call stack size exceeded' || text === 'stack overflow', text);
+  }
 });
 
 // Runs in a child process: check on a package whose one file nests template substitutions deeper
