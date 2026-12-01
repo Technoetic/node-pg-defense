@@ -5,7 +5,9 @@
 // expression literals take bounded work, and it leaves vendor/acorn.cjs untouched. These tests
 // compare the wrapper with stock acorn (same trees, comments and errors), pin the one documented
 // difference (regex patterns are not validated and their Literal.value is null), bound the work
-// on the reviewer inputs, and keep the wrapper the only module that loads the parser.
+// on the reviewer inputs, and keep the wrapper the only module that loads the parser. Audit fix
+// R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, so work that acorn does once
+// per enclosing scope is bounded by that limit instead of by the size of the stack.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -17,7 +19,7 @@ const jsParse = require('../lib/js-parse.cjs');
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 const { analyzeSource } = require('../lib/refactor.cjs');
 
-const { parse } = jsParse;
+const { parse, MAX_SCOPE_DEPTH } = jsParse;
 const root = path.resolve(__dirname, '..');
 const jsParseModule = path.join(root, 'lib', 'js-parse.cjs');
 const jsScanModule = path.join(root, 'lib', 'js-scan.cjs');
@@ -670,6 +672,112 @@ test('LIN-5: nesting deeper than the stack allows is a parse error, and both cal
   assert.ok(analysis.findings.some((f) => f.message.includes('could not be parsed')));
 });
 
+test('R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, shallower ones parse as stock acorn parses them, and both callers keep their fallback', () => {
+  assert.equal(MAX_SCOPE_DEPTH, 128);
+  const options = { ecmaVersion: 'latest', sourceType: 'module', locations: true };
+  // Every repetition nests one more scope inside the top-level scope.
+  const nests = [
+    ['blocks', (n) => '{'.repeat(n) + 'var a;' + '}'.repeat(n)],
+    ['functions', (n) => 'function f(){'.repeat(n) + '}'.repeat(n)],
+    ['arrows', (n) => 'x = ' + '() => '.repeat(n) + '0;'],
+    ['catch clauses', (n) => 'try{}catch(e){'.repeat(n) + '}'.repeat(n)],
+    ['loop heads', (n) => 'for(let i;;)'.repeat(n) + ';'],
+    ['static blocks', (n) => 'class C{static{'.repeat(n) + '}}'.repeat(n)],
+  ];
+  for (const [label, nest] of nests) {
+    const allowed = nest(MAX_SCOPE_DEPTH - 1);
+    assert.equal(JSON.stringify(parse(allowed, options)), JSON.stringify(acorn.parse(allowed, options)), label);
+    const refused = nest(MAX_SCOPE_DEPTH);
+    assert.doesNotThrow(() => acorn.parse(refused, options), label);
+    assert.throws(
+      () => parse(refused, options),
+      (error) =>
+        error instanceof SyntaxError &&
+        error.message.startsWith('Scopes are nested deeper than ' + MAX_SCOPE_DEPTH + ' levels') &&
+        Number.isInteger(error.pos) &&
+        error.loc.line === 1,
+      label,
+    );
+  }
+
+  // A refused file is a file that does not parse: the scanner falls back to its line rules and
+  // the codemod analysis asks for a manual review.
+  const deepSource = 'const tls = { rejectUnauthorized: false };' + String.fromCharCode(10) + nests[0][1](MAX_SCOPE_DEPTH);
+  const scanned = inspectJsSecurity(deepSource, 'src/deep.js');
+  assert.equal(scanned.parsed, false);
+  assert.ok(scanned.findings.some((f) => f.control === '36' && f.line === 1));
+  const analysis = analyzeSource(deepSource, 'deep.js');
+  assert.deepEqual(analysis.edits, []);
+  assert.ok(analysis.findings.some((f) => f.message.includes('could not be parsed')));
+
+  // A var declaration repeated in the same scope skips the walk through the enclosing scopes.
+  // Whatever was declared in between, the verdict is the one stock acorn gives.
+  const repeats = [
+    'var a; var a; let a;',
+    'var a; var a; var b; var a;',
+    '{ var a; var a; let a; }',
+    '{ var a; function a(){} var a; }',
+    'function f(){ var a; function a(){} var a; }',
+    "function f(){ 'use strict'; var a; function a(){} var a; }",
+    "function f(){ 'use strict'; var a; function a(){} var a; let a; }",
+    'function f(a, a){ var a; var a; }',
+    'function f(a){ var a; var a; let a; }',
+    '{ var a; { let a; } var a; }',
+    '{ var a; { let a; var a; } }',
+    '{ let a; { var b; var b; var a; } }',
+    '{ { var a; var a; } let a; }',
+    '{ { var a; var a; } var a; { let a; } }',
+    'try {} catch (e) { var e; var e; }',
+    'try {} catch (e) { var e; var e; let e; }',
+    'try {} catch ({ e }) { var e; }',
+    'var a; export { a }; var a;',
+    'export { a }; { var a; var a; }',
+    'export { a }; { var b; var b; }',
+    'for (var i;;) { var i; var i; let i; }',
+    'for (let i;;) { var i; }',
+    'switch (0) { case 0: var a; var a; default: let a; }',
+    'class C { static { var a; var a; let a; } }',
+    'class C { static { var a; var a; } } var a; let a;',
+    'var a; function a(){} var a; class a {}',
+    'label: { var a; var a; } let a;',
+  ];
+  for (const source of repeats) {
+    for (const sourceType of ['module', 'script']) {
+      const verdict = (parseFn) => {
+        try {
+          return JSON.stringify(parseFn(source, { ecmaVersion: 'latest', sourceType, locations: true }));
+        } catch (error) {
+          return error.constructor.name + ': ' + error.message + ' @' + error.pos + '/' + error.raisedAt;
+        }
+      };
+      assert.equal(verdict(parse), verdict(acorn.parse), sourceType + ': ' + source);
+    }
+  }
+
+  // The reviewer input: a var statement of many declarators inside 2,500 blocks that each declare
+  // a lexical name and a function. acorn visits every enclosing block for each declarator. The
+  // input is refused at once; the deepest nesting of the same shape that parses stays in budget.
+  const declarators = 'a,'.repeat(128 * 1024) + 'a';
+  const shape = (blocks) => '{let b;function c(){}'.repeat(blocks) + 'var ' + declarators + ';' + '}'.repeat(blocks);
+  const timed = (source) => {
+    const started = process.hrtime.bigint();
+    let failed = null;
+    try {
+      parse(source, options);
+    } catch (error) {
+      failed = error;
+    }
+    return [Number(process.hrtime.bigint() - started) / 1e6, failed];
+  };
+  const [refusedMs, refusedError] = timed(shape(2500));
+  assert.ok(refusedError instanceof SyntaxError && refusedError.message.startsWith('Scopes are nested deeper than'));
+  assert.ok(refusedMs < PARSE_BUDGET_MS, 'the refused input took ' + Math.round(refusedMs) + ' ms');
+  // Each block of the shape holds a function, so the function scope is one level deeper.
+  const [deepestMs, deepestError] = timed(shape(MAX_SCOPE_DEPTH - 2));
+  assert.equal(deepestError, null);
+  assert.ok(deepestMs < PARSE_BUDGET_MS, 'the deepest input that parses took ' + Math.round(deepestMs) + ' ms');
+});
+
 // Runs in a child process started with --expose-gc: builds each input, parses it once with
 // lib/js-parse.cjs under the options parseWithComments uses (the const lines also go through
 // inspectJsSecurity), and prints [milliseconds, input length, items found, MiB held] per input.
@@ -677,6 +785,8 @@ test('LIN-5: nesting deeper than the stack allows is a parse error, and both cal
 function parseTimingChild() {
   const { parse: parseSource } = require(process.argv[1]);
   const { inspectJsSecurity: inspect } = require(process.argv[2]);
+  // The number of nested blocks: the deepest nesting that still parses.
+  const depth = Number(process.argv[3]);
   const KIB = 1024;
   const LF = String.fromCharCode(10);
   const name = (i) => 'a' + i.toString(36);
@@ -715,9 +825,9 @@ function parseTimingChild() {
     ],
     [
       // The only input with a comment. It closes the innermost block, so the parser reports it
-      // while all 1,000 blocks are open and every var declaration has passed through them.
+      // while all the blocks are open and every var declaration has passed through them.
       'nested block vars',
-      '{'.repeat(1000) + list(blockVars, (i) => 'var ' + name(i) + ';').join('') + '/* innermost */' + '}'.repeat(1000) + LF,
+      '{'.repeat(depth) + list(blockVars, (i) => 'var ' + name(i) + ';').join('') + '/* innermost */' + '}'.repeat(depth) + LF,
       () => blockVars,
     ],
   ];
@@ -745,10 +855,10 @@ function parseTimingChild() {
   const started = process.hrtime.bigint();
   const scanned = inspect(inputs[0][1], 'src/consts.js');
   out['const lines scan'] = [elapsed(started), inputs[0][1].length, scanned.parsed ? 1 : 0, 0];
-  // The same identifiers inside 1,000 nested blocks and in a single block: the best of three
+  // The same identifiers inside the nested blocks and in a single block: the best of three
   // runs each, taken in turns so that a busy machine slows both alike.
   const identifiers = 'a;'.repeat(64 * KIB);
-  const nested = '{'.repeat(1000) + identifiers + '}'.repeat(1000);
+  const nested = '{'.repeat(depth) + identifiers + '}'.repeat(depth);
   const flat = '{' + identifiers + '}';
   const best = [Infinity, Infinity];
   for (let round = 0; round < 3; round += 1) {
@@ -763,24 +873,26 @@ function parseTimingChild() {
 }
 
 // Budget and child timeout as in test/v060-conf.test.cjs. On a developer machine the wrapper
-// needs 3 to 170 ms per input, and stock acorn needs about 5 s for the const lines, 9 s for the
+// needs 3 to 200 ms per input, and stock acorn needs about 5 s for the const lines, 9 s for the
 // destructuring statement, 7 s for the export list and 10 s for the regex literal, so a
 // regression runs into the child timeout instead of holding the suite for half a minute.
 const PARSE_BUDGET_MS = 2000;
 const PARSE_TIMEOUT_MS = 15000;
-// Held by the parser inside 1,000 nested blocks after about 14,000 var declarations: 12 MiB with
-// one record per function body, almost all of it the tree. acorn's list per block holds 127 MiB
-// there, and a Map per block 450 MiB. Unlike a time, these figures do not depend on the machine.
-const NESTED_VARS_HELD_MIB = 48;
-// Identifiers inside 1,000 nested blocks against the same identifiers in one block. The scope
-// lookups acorn makes for every identifier cost the wrapper the same in both texts (ratio 0.8
-// to 1.1 measured) and stock acorn seven to eight times more in the nested one. A depth that
-// separates the two by an absolute time would come too close to the stack limit.
+// Held by the parser inside the deepest nesting that parses (MAX_SCOPE_DEPTH - 1 blocks) after
+// about 14,000 var declarations: 11 MiB with one record per function body, almost all of it the
+// tree. acorn's list per block holds 25 MiB there. Unlike a time, these figures do not depend on
+// the machine.
+const NESTED_VARS_HELD_MIB = 18;
+// Identifiers inside that nesting against the same identifiers in one block. The scope lookups
+// acorn makes for every identifier cost the wrapper the same in both texts (ratio 1.0 to 1.1
+// measured; stock acorn 1.6 to 1.7), so the nesting that the limit allows may not cost several
+// times the flat text.
 const NESTED_IDENTIFIER_FACTOR = 3;
 
 test('LIN-5: one scope with many names, one export list, one regex of same-named groups and nested blocks take bounded work', () => {
   const code = '(' + parseTimingChild.toString() + ')()';
-  const r = spawnSync(process.execPath, ['--expose-gc', '-e', code, jsParseModule, jsScanModule], {
+  const depth = MAX_SCOPE_DEPTH - 1;
+  const r = spawnSync(process.execPath, ['--expose-gc', '-e', code, jsParseModule, jsScanModule, String(depth)], {
     encoding: 'utf8',
     timeout: PARSE_TIMEOUT_MS,
     windowsHide: true,
@@ -795,7 +907,7 @@ test('LIN-5: one scope with many names, one export list, one regex of same-named
     ['destructuring', 511 * KIB, 80000],
     ['export list', 511 * KIB, 25000],
     ['regex groups', 511 * KIB, 500 * KIB],
-    ['nested block vars', 127 * KIB, 10000],
+    ['nested block vars', 126 * KIB, 10000],
     ['const lines scan', 1023 * KIB, 1],
   ];
   assert.deepEqual(Object.keys(results), [...expected.map(([label]) => label), 'nested identifiers']);
@@ -810,12 +922,12 @@ test('LIN-5: one scope with many names, one export list, one regex of same-named
   const [nestedMs, flatMs] = results['nested identifiers'];
   assert.ok(
     nestedMs < NESTED_IDENTIFIER_FACTOR * flatMs + 20,
-    'identifiers took ' + nestedMs + ' ms inside 1,000 nested blocks and ' + flatMs + ' ms in one block',
+    'identifiers took ' + nestedMs + ' ms inside ' + depth + ' nested blocks and ' + flatMs + ' ms in one block',
   );
 });
 
 test('LIN-5: lib/js-parse.cjs is the only module under lib/ and scripts/ that loads or drives the parser', () => {
-  assert.deepEqual(Object.keys(jsParse), ['parse']);
+  assert.deepEqual(Object.keys(jsParse), ['parse', 'MAX_SCOPE_DEPTH']);
   const loadsParser = /require\(\s{0,8}['"][^'"\n]{0,200}acorn[^'"\n]{0,200}['"]\s{0,8}\)/;
   const drivesParser = /\bacorn\s{0,8}\.\s{0,8}(?:parse|parseExpressionAt|tokenizer|Parser)\b/;
   const usesWrapper = /require\(\s{0,8}['"]\.\/js-parse\.cjs['"]\s{0,8}\)/;
@@ -851,6 +963,14 @@ test('LIN-5: the scope internals that lib/js-parse.cjs relies on are those of th
   assert.ok(has('SCOPE_CLASS_STATIC_BLOCK = 256,'));
   assert.ok(has('SCOPE_VAR = SCOPE_TOP | SCOPE_FUNCTION | SCOPE_CLASS_STATIC_BLOCK;'));
   assert.ok(has('if (scope$3.flags & SCOPE_VAR) { break }'));
+  // BIND_VAR in lib/js-parse.cjs is 1; the var walk is the last branch of declareName, which
+  // has a single caller that never passes BIND_NONE or BIND_OUTSIDE.
+  assert.ok(has('BIND_VAR = 1,'));
+  assert.ok(has('if (bindingType !== BIND_OUTSIDE) { this.declareName(expr.name, bindingType, expr.start); }'));
+  assert.equal(code.filter((line) => line.includes('.declareName(')).length, 1);
+  assert.ok(has('if (bindingType === BIND_LEXICAL) {'));
+  assert.ok(has('} else if (bindingType === BIND_SIMPLE_CATCH) {'));
+  assert.ok(has('} else if (bindingType === BIND_FUNCTION) {'));
   // enterScope pushes exactly one new scope, whose lists the wrapper replaces.
   assert.ok(has('this.scopeStack.push(new Scope(flags));'));
   // The two walks down the scope stack that the wrapper answers from what it noted in
