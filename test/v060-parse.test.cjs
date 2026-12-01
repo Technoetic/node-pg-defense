@@ -6,13 +6,17 @@
 // compare the wrapper with stock acorn (same trees, comments and errors), pin the one documented
 // difference (regex patterns are not validated and their Literal.value is null), bound the work
 // on the reviewer inputs, and keep the wrapper the only module that loads the parser. Audit fix
-// R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, so work that acorn does once
-// per enclosing scope is bounded by that limit instead of by the size of the stack. Labels and
-// loops (MAX_LABEL_DEPTH) and classes (MAX_CLASS_DEPTH) nest without a scope and have their own.
+// R3-PAR-1: input with more than MAX_SCOPE_DEPTH scopes open at once is refused, so work that
+// acorn does once per open scope is bounded by that limit instead of by the size of the stack.
+// Labels and loops (MAX_LABEL_DEPTH) and classes (MAX_CLASS_DEPTH) nest without a scope and have
+// their own. R3B-VAR-1: a var-style declaration is answered from a count kept per function body
+// instead of a walk through the open scopes. R3B-LIM-2: a JavaScript file the scanner could not
+// parse always gets the manual-review finding.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const acorn = require('../vendor/acorn.cjs');
@@ -673,7 +677,7 @@ test('LIN-5: nesting deeper than the stack allows is a parse error, and both cal
   assert.ok(analysis.findings.some((f) => f.message.includes('could not be parsed')));
 });
 
-test('R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, shallower ones parse as stock acorn parses them, and both callers keep their fallback', () => {
+test('R3-PAR-1: more open scopes, labels and loops, or class bodies than the limits are refused, fewer parse as stock acorn parses them, and both callers keep their fallback', () => {
   assert.equal(MAX_SCOPE_DEPTH, 128);
   const options = { ecmaVersion: 'latest', sourceType: 'module', locations: true };
   // Every repetition nests one more scope inside the top-level scope.
@@ -683,6 +687,7 @@ test('R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, shallower
     ['arrows', (n) => 'x = ' + '() => '.repeat(n) + '0;'],
     ['catch clauses', (n) => 'try{}catch(e){'.repeat(n) + '}'.repeat(n)],
     ['loop heads', (n) => 'for(let i;;)'.repeat(n) + ';'],
+    ['plain loop heads', (n) => 'for(;;)'.repeat(n) + ';'],
   ];
   for (const [label, nest] of nests) {
     const allowed = nest(MAX_SCOPE_DEPTH - 1);
@@ -693,7 +698,7 @@ test('R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, shallower
       () => parse(refused, options),
       (error) =>
         error instanceof SyntaxError &&
-        error.message.startsWith('Scopes are nested deeper than ' + MAX_SCOPE_DEPTH + ' levels') &&
+        error.message.startsWith('More than ' + MAX_SCOPE_DEPTH + ' scopes are open at once') &&
         Number.isInteger(error.pos) &&
         error.loc.line === 1,
       label,
@@ -705,25 +710,25 @@ test('R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, shallower
   // scope and nests a class body, and meets the lower class limit first.
   const labels = (n) => Array.from({ length: n }, (_, i) => 'l' + i + ':').join('') + ';';
   const others = [
-    ['labels', MAX_LABEL_DEPTH, labels, 'Labels and loops are nested deeper than ' + MAX_LABEL_DEPTH + ' levels'],
-    ['loops', MAX_LABEL_DEPTH, (n) => 'while(0)'.repeat(n) + ';', 'Labels and loops are nested deeper than ' + MAX_LABEL_DEPTH + ' levels'],
+    ['labels', MAX_LABEL_DEPTH, labels, 'More than ' + MAX_LABEL_DEPTH + ' labels and loops are open at once'],
+    ['loops', MAX_LABEL_DEPTH, (n) => 'while(0)'.repeat(n) + ';', 'More than ' + MAX_LABEL_DEPTH + ' labels and loops are open at once'],
     [
       'labels in a nested function body',
       MAX_LABEL_DEPTH,
       (n) => labels(MAX_LABEL_DEPTH).replace(';', '') + '(function(){' + labels(n) + '});',
-      'Labels and loops are nested deeper than ' + MAX_LABEL_DEPTH + ' levels',
+      'More than ' + MAX_LABEL_DEPTH + ' labels and loops are open at once',
     ],
     [
       'classes through computed keys',
       MAX_CLASS_DEPTH,
       (n) => 'x = ' + 'class{['.repeat(n - 1) + 'class{}' + '](){}}'.repeat(n - 1) + ';',
-      'Classes are nested deeper than ' + MAX_CLASS_DEPTH + ' levels',
+      'More than ' + MAX_CLASS_DEPTH + ' class bodies are open at once',
     ],
     [
       'classes through static blocks',
       MAX_CLASS_DEPTH,
       (n) => 'class C{static{'.repeat(n) + '}}'.repeat(n),
-      'Classes are nested deeper than ' + MAX_CLASS_DEPTH + ' levels',
+      'More than ' + MAX_CLASS_DEPTH + ' class bodies are open at once',
     ],
   ];
   assert.equal(MAX_LABEL_DEPTH, 128);
@@ -739,6 +744,10 @@ test('R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, shallower
       label,
     );
   }
+  // acorn reads the parameters of an arrow function before it opens the arrow's scope, so arrows
+  // nested through parameter defaults are never open together and no limit applies to them.
+  const defaults = 'x = ' + '(a = '.repeat(300) + '1' + ') => 1'.repeat(300) + ';';
+  assert.equal(JSON.stringify(parse(defaults, options)), JSON.stringify(acorn.parse(defaults, options)));
   // An extends clause is parsed before the class body opens, so it does not nest class bodies.
   const heritage = 'x = ' + 'class extends ('.repeat(100) + 'class{}' + '){}'.repeat(100) + ';';
   assert.equal(JSON.stringify(parse(heritage, options)), JSON.stringify(acorn.parse(heritage, options)));
@@ -761,9 +770,50 @@ test('R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, shallower
   assert.deepEqual(analysis.edits, []);
   assert.ok(analysis.findings.some((f) => f.message.includes('could not be parsed')));
 
-  // A var declaration repeated in the same scope skips the walk through the enclosing scopes.
-  // Whatever was declared in between, the verdict is the one stock acorn gives.
+  // A var-style declaration is answered from the count its region keeps of the open scopes that
+  // refuse the name, instead of a walk through those scopes. Whatever was declared before it,
+  // and wherever, the verdict is the one stock acorn gives.
   const repeats = [
+    // Parameters, function names and loop heads.
+    'function f(a = 1, { b }, ...c){ var a; var b; var c; let d; }',
+    'function f(a = 1){ let a; }',
+    '(a, { b }) => { var a; var b; let c; };',
+    '(a) => { let a; };',
+    'var f = function g(){ var g; let h; };',
+    'var f = function g(){ let g; };',
+    'for (var a in {}) { var a; let b; }',
+    'for (var a of []) { let a; }',
+    'for (let a of []) { var a; }',
+    'function* g(){ var g; yield g; }',
+    'async function h(){ var h; await h; }',
+    '{ function* g(){} var g; }',
+    '{ async function h(){} var h; }',
+    // Names that refuse a var declaration from an enclosing scope, and the ones that do not.
+    'var a; { function a(){} }',
+    '{ function a(){} } var a;',
+    '{ function a(){} { var a; } }',
+    'function f(){ function a(){} { var a; } }',
+    'try {} catch (e) { { var e; } }',
+    'try {} catch (e) { let f; { var f; } }',
+    'try {} catch ([e]) { { var e; } }',
+    'switch (0) { case 0: let a; break; default: { var a; } }',
+    'label: for (;;) { var a; let a; }',
+    '{ let a; } { var a; }',
+    '{ { let a; } var a; }',
+    '{ let a; { { { var b; } } var a; } }',
+    'function f(){ let a; return function(){ var a; }; }',
+    'let a; function f(){ var a; }',
+    'let a; class C { static { var a; } }',
+    'class C { static { let a; { var a; } } }',
+    // Class fields, imports, and exports of names declared with var elsewhere.
+    'class C { x = () => { var a; var a; let b; }; }',
+    'class C { static { var a; } } var a; let b;',
+    "import a from 'm'; var a;",
+    "import { a as b } from 'm'; { var b; }",
+    'export { a }; function f(){ var a; }',
+    'export { a }; class C { static { var a; } }',
+    'export { a }; { { var a; } }',
+    'export { a }; var b; { var a; }',
     'var a; var a; let a;',
     'var a; var a; var b; var a;',
     '{ var a; var a; let a; }',
@@ -793,7 +843,7 @@ test('R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, shallower
     'label: { var a; var a; } let a;',
   ];
   for (const source of repeats) {
-    for (const sourceType of ['module', 'script']) {
+    for (const sourceType of ['module', 'script', 'commonjs']) {
       const verdict = (parseFn) => {
         try {
           return JSON.stringify(parseFn(source, { ecmaVersion: 'latest', sourceType, locations: true }));
@@ -821,12 +871,73 @@ test('R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, shallower
     return [Number(process.hrtime.bigint() - started) / 1e6, failed];
   };
   const [refusedMs, refusedError] = timed(shape(2500));
-  assert.ok(refusedError instanceof SyntaxError && refusedError.message.startsWith('Scopes are nested deeper than'));
+  assert.ok(refusedError instanceof SyntaxError && refusedError.message.startsWith('More than ' + MAX_SCOPE_DEPTH + ' scopes'));
   assert.ok(refusedMs < PARSE_BUDGET_MS, 'the refused input took ' + Math.round(refusedMs) + ' ms');
   // Each block of the shape holds a function, so the function scope is one level deeper.
   const [deepestMs, deepestError] = timed(shape(MAX_SCOPE_DEPTH - 2));
   assert.equal(deepestError, null);
   assert.ok(deepestMs < PARSE_BUDGET_MS, 'the deepest input that parses took ' + Math.round(deepestMs) + ' ms');
+
+  // The second reviewer input: var declarations made from new sibling blocks, so every one is the
+  // first of its scope, inside the deepest nesting of blocks that each declare a lexical name and
+  // a function. acorn asks each of the open scopes for every declaration (about five times the
+  // flat text for this input); the region's count makes the nested text cost what the flat one
+  // costs. Best of three runs each, taken in turns so that a busy machine slows both alike.
+  const siblings = '{var a,b,c,d,e,f,g,h}'.repeat(12 * 1024);
+  const nestedSiblings = '{let x;function y(){}'.repeat(MAX_SCOPE_DEPTH - 2) + siblings + '}'.repeat(MAX_SCOPE_DEPTH - 2);
+  const best = [Infinity, Infinity];
+  for (let round = 0; round < 3; round += 1) {
+    [nestedSiblings, siblings].forEach((source, i) => {
+      const [ms, failed] = timed(source);
+      assert.equal(failed, null);
+      best[i] = Math.min(best[i], ms);
+    });
+  }
+  assert.ok(
+    best[0] < 2.5 * best[1] + 50,
+    'var declarations took ' + Math.round(best[0]) + ' ms inside the nested blocks and ' + Math.round(best[1]) + ' ms without them',
+  );
+});
+
+// Runs in a child process: replaces the scanner by one that reports it could not parse, then
+// runs the check command of scripts/pg-defense.cjs on the project and prints the findings.
+// No double quote or backslash in here: the source of this function is passed on a command line.
+function unparsedScannerChild() {
+  const jsScan = require(process.argv[1]);
+  if (process.argv[4] === 'stub') jsScan.inspectJsSecurity = () => ({ parsed: false, findings: [] });
+  const { runDefense } = require(process.argv[2]);
+  process.stdout.write(JSON.stringify(runDefense('check', process.argv[3]).findings));
+}
+
+test('R3B-LIM-2: a JavaScript file the scanner could not parse gets the manual-review finding even when the codemod analysis parses it', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-v060-parse-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const LF = String.fromCharCode(10);
+  const files = {
+    'package.json': JSON.stringify({ name: 'v060-parse-fixture', dependencies: { pg: '^8.13.0' } }),
+    'src/a.js': 'const value = 1;' + LF + 'module.exports = { value };' + LF,
+    'src/b.ts': 'export const value: number = 1;' + LF,
+  };
+  for (const [rel, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), content, 'utf8');
+  }
+  const code = '(' + unparsedScannerChild.toString() + ')()';
+  const findingsWith = (mode) => {
+    const r = spawnSync(process.execPath, ['-e', code, jsScanModule, path.join(root, 'scripts', 'pg-defense.cjs'), dir, mode], {
+      encoding: 'utf8',
+      // A work tree around the temp directory must not decide which files are read.
+      env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(dir) },
+      windowsHide: true,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const review = (f) => f.control === '01' && /could not be parsed/.test(f.message);
+  assert.deepEqual(findingsWith('real').filter(review), []);
+  const stubbed = findingsWith('stub').filter(review);
+  // One finding for the .js file; the .ts file keeps its own TypeScript review finding.
+  assert.deepEqual(stubbed.map((f) => [f.file, f.line]), [['src/a.js', 1]]);
 });
 
 // Runs in a child process started with --expose-gc: builds each input, parses it once with
@@ -1015,7 +1126,23 @@ test('LIN-5: the scope internals that lib/js-parse.cjs relies on are those of th
   assert.ok(has('SCOPE_VAR = SCOPE_TOP | SCOPE_FUNCTION | SCOPE_CLASS_STATIC_BLOCK;'));
   assert.ok(has('if (scope$3.flags & SCOPE_VAR) { break }'));
   // BIND_VAR in lib/js-parse.cjs is 1; the var walk is the last branch of declareName, which
-  // has a single caller that never passes BIND_NONE or BIND_OUTSIDE.
+  // has a single caller that never passes BIND_NONE or BIND_OUTSIDE. The wrapper answers that
+  // branch itself, so every line of it is pinned here: what refuses the declaration, what is
+  // noted on the way, where the walk ends and how the error is raised.
+  assert.ok(has('SCOPE_SIMPLE_CATCH = 32,'));
+  assert.ok(has('if (scope$3.lexical.indexOf(name) > -1 && !((scope$3.flags & SCOPE_SIMPLE_CATCH) && scope$3.lexical[0] === name) ||'));
+  assert.ok(has('!this.treatFunctionsAsVarInScope(scope$3) && scope$3.functions.indexOf(name) > -1) {'));
+  assert.ok(has('scope$3.var.push(name);'));
+  assert.ok(has('if (this.inModule && (scope$3.flags & SCOPE_TOP))'));
+  assert.ok(has('{ delete this.undefinedExports[name]; }'));
+  assert.ok(has('return (scope.flags & SCOPE_FUNCTION) || !this.inModule && (scope.flags & SCOPE_TOP)'));
+  assert.ok(has("if (redeclared) { this.raiseRecoverable(pos, (\"Identifier '\" + name + \"' has already been declared\")); }"));
+  assert.ok(has('pp$4.raiseRecoverable = pp$4.raise;'));
+  assert.ok(has('this.scopeStack.pop();'));
+  // enterScope reads this.inModule, which the constructor sets before it opens the first scope.
+  const lineOf = (text) => code.findIndex((line) => line.includes(text));
+  assert.ok(lineOf('this.inModule = options.sourceType === "module";') > 0);
+  assert.ok(lineOf('this.inModule = options.sourceType === "module";') < lineOf('this.scopeStack = [];'));
   assert.ok(has('BIND_VAR = 1,'));
   assert.ok(has('if (bindingType !== BIND_OUTSIDE) { this.declareName(expr.name, bindingType, expr.start); }'));
   assert.equal(code.filter((line) => line.includes('.declareName(')).length, 1);
