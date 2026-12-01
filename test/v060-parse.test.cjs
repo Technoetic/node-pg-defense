@@ -8,8 +8,8 @@
 // on the reviewer inputs, and keep the wrapper the only module that loads the parser. Audit fix
 // R3-PAR-1: input with more than MAX_SCOPE_DEPTH scopes open at once is refused, so work that
 // acorn does once per open scope is bounded by that limit instead of by the size of the stack.
-// Labels and loops (MAX_LABEL_DEPTH) and classes (MAX_CLASS_DEPTH) nest without a scope and have
-// their own. R3B-VAR-1: a var-style declaration is answered from a count kept per function body
+// Labels, while and do loops (MAX_LABEL_DEPTH; for statements and switch bodies open a scope but
+// put an entry on the label list too) and classes (MAX_CLASS_DEPTH) have limits of their own. R3B-VAR-1: a var-style declaration is answered from a count kept per function body
 // instead of a walk through the open scopes. R3B-LIM-2: a JavaScript file the scanner could not
 // parse always gets the manual-review finding. R3D-1: one parse may take STEPS_PER_CHARACTER
 // steps for every character of its text, which bounds work that acorn repeats. R3D-2: the
@@ -18,7 +18,14 @@
 // refusal by a limit or by the stack is final, and the text is not read again as a script.
 // R3E-LIM-3 and R3E-LIM-4: the review finding is for files that are not empty, whatever their
 // extension, unless the codemod analysis already asks for a review. R3E-VAR-1: that no var-style
-// declaration reaches the walk of the bundled parser is counted, not only timed.
+// declaration reaches the walk of the bundled parser is counted, not only timed. R3G-1: array
+// and object patterns and the holes of array patterns go against the step budget too. R3G-2: a
+// BigInt literal of more than MAX_BIGINT_VALUE_LENGTH digits is not converted to a value.
+// R3G-3: a token is counted where it is finished, so nextToken costs no stack frame. R3G-LIM-1:
+// the label limit is checked in push of the label list, not in the four statement methods.
+// R3H-1: only the engine's stack errors are marked as limits, not a syntax error that acorn
+// reports with the same message because it quotes a name. R3H-2: a check of a planned edit that
+// stops at a limit skips the edit with a review finding instead of stopping the run.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -31,7 +38,7 @@ const jsParse = require('../lib/js-parse.cjs');
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 const { analyzeSource } = require('../lib/refactor.cjs');
 
-const { parse, isParseLimit, MAX_SCOPE_DEPTH, MAX_LABEL_DEPTH, MAX_CLASS_DEPTH, STEPS_PER_CHARACTER } = jsParse;
+const { parse, isParseLimit, MAX_SCOPE_DEPTH, MAX_LABEL_DEPTH, MAX_CLASS_DEPTH, STEPS_PER_CHARACTER, MAX_BIGINT_VALUE_LENGTH } = jsParse;
 const root = path.resolve(__dirname, '..');
 const jsParseModule = path.join(root, 'lib', 'js-parse.cjs');
 const jsScanModule = path.join(root, 'lib', 'js-scan.cjs');
@@ -712,25 +719,46 @@ test('R3-PAR-1: more open scopes, labels and loops, or class bodies than the lim
     );
   }
 
-  // Labels and loops, and class bodies nested through a computed key, open no scope and have
-  // limits of their own. acorn keeps one label list per function body. A static block opens a
+  // Labels, while and do loops, and class bodies nested through a computed key, open no scope;
+  // they and every for and switch statement count towards limits of their own. acorn keeps one label list per function body. A static block opens a
   // scope and nests a class body, and meets the lower class limit first.
   const labels = (n) => Array.from({ length: n }, (_, i) => 'l' + i + ':').join('') + ';';
   const others = [
-    ['labels', MAX_LABEL_DEPTH, labels, 'More than ' + MAX_LABEL_DEPTH + ' labels and loops are open at once'],
-    ['loops', MAX_LABEL_DEPTH, (n) => 'while(0)'.repeat(n) + ';', 'More than ' + MAX_LABEL_DEPTH + ' labels and loops are open at once'],
-    ['do loops', MAX_LABEL_DEPTH, (n) => 'do '.repeat(n) + ';' + ' while(0);'.repeat(n), 'More than ' + MAX_LABEL_DEPTH + ' labels and loops are open at once'],
+    ['labels', MAX_LABEL_DEPTH, labels, 'More than ' + MAX_LABEL_DEPTH + ' labels, loops and switch statements are open at once'],
+    ['loops', MAX_LABEL_DEPTH, (n) => 'while(0)'.repeat(n) + ';', 'More than ' + MAX_LABEL_DEPTH + ' labels, loops and switch statements are open at once'],
+    ['do loops', MAX_LABEL_DEPTH, (n) => 'do '.repeat(n) + ';' + ' while(0);'.repeat(n), 'More than ' + MAX_LABEL_DEPTH + ' labels, loops and switch statements are open at once'],
     [
       'labels and loops mixed',
       MAX_LABEL_DEPTH,
       (n) => Array.from({ length: n }, (_, i) => (i % 2 ? 'while(0)' : 'm' + i + ':')).join('') + ';',
-      'More than ' + MAX_LABEL_DEPTH + ' labels and loops are open at once',
+      'More than ' + MAX_LABEL_DEPTH + ' labels, loops and switch statements are open at once',
     ],
     [
       'labels in a nested function body',
       MAX_LABEL_DEPTH,
       (n) => labels(MAX_LABEL_DEPTH).replace(';', '') + '(function(){' + labels(n) + '});',
-      'More than ' + MAX_LABEL_DEPTH + ' labels and loops are open at once',
+      'More than ' + MAX_LABEL_DEPTH + ' labels, loops and switch statements are open at once',
+    ],
+    // Every kind of statement that adds an entry, as the last one. for, for-in and for-of
+    // statements and switch statements also open a scope, which the scope limit counts too.
+    ['a for statement last', MAX_LABEL_DEPTH, (n) => 'while(0)'.repeat(n - 1) + 'for(;;);', 'More than ' + MAX_LABEL_DEPTH + ' labels, loops and switch statements are open at once'],
+    ['a for-in statement last', MAX_LABEL_DEPTH, (n) => 'while(0)'.repeat(n - 1) + 'for(a in b);', 'More than ' + MAX_LABEL_DEPTH + ' labels, loops and switch statements are open at once'],
+    ['a for-of statement last', MAX_LABEL_DEPTH, (n) => 'while(0)'.repeat(n - 1) + 'for(a of b);', 'More than ' + MAX_LABEL_DEPTH + ' labels, loops and switch statements are open at once'],
+    ['a switch statement last', MAX_LABEL_DEPTH, (n) => 'while(0)'.repeat(n - 1) + 'switch(0){}', 'More than ' + MAX_LABEL_DEPTH + ' labels, loops and switch statements are open at once'],
+    // A labelled loop adds two entries, the label and the loop.
+    ['a labelled loop last', MAX_LABEL_DEPTH, (n) => 'while(0)'.repeat(n - 2) + 'z:while(0);', 'More than ' + MAX_LABEL_DEPTH + ' labels, loops and switch statements are open at once'],
+    // A class static block and the top level keep lists of their own.
+    [
+      'loops in a class static block',
+      MAX_LABEL_DEPTH,
+      (n) => 'while(0)'.repeat(MAX_LABEL_DEPTH) + 'x = class { static { ' + 'while(0)'.repeat(n) + '; } };',
+      'More than ' + MAX_LABEL_DEPTH + ' labels, loops and switch statements are open at once',
+    ],
+    [
+      'loops at the top level around a function',
+      MAX_LABEL_DEPTH,
+      (n) => 'while(0)'.repeat(n) + '(function(){ ' + 'while(0)'.repeat(MAX_LABEL_DEPTH) + '; });',
+      'More than ' + MAX_LABEL_DEPTH + ' labels, loops and switch statements are open at once',
     ],
     [
       'classes through computed keys',
@@ -855,6 +883,11 @@ test('R3-PAR-1: more open scopes, labels and loops, or class bodies than the lim
     'class C { static { var a; var a; } } var a; let a;',
     'var a; function a(){} var a; class a {}',
     'label: { var a; var a; } let a;',
+    // A catch clause whose parameter is a lexical name of the block around it, and two function
+    // declarations of one name in a block followed by a var of that name (a script allows them).
+    '{ let e; try {} catch (e) {} var e; }',
+    '{ function a(){} function a(){} } var a;',
+    '{ function a(){} } var a;',
   ];
   for (const source of repeats) {
     for (const sourceType of ['module', 'script', 'commonjs']) {
@@ -914,20 +947,32 @@ test('R3-PAR-1: more open scopes, labels and loops, or class bodies than the lim
   // The same property without a clock (R3E-VAR-1): none of the var declarations of that input
   // reaches the declareName of the bundled parser, whose walk over the open scopes the count
   // replaces. The lexical name and the function of every nested block do reach it.
+  // The same inside a function body and inside a class static block, each a region of its own,
+  // one level less deep so that the innermost function stays within the scope limit.
+  const inner = '{let x;function y(){}'.repeat(MAX_SCOPE_DEPTH - 3) + siblings + '}'.repeat(MAX_SCOPE_DEPTH - 3);
+  const placements = [nestedSiblings, 'function f(){' + inner + '}', 'class C{static{' + inner + '}}'];
   const stockDeclareName = acorn.Parser.prototype.declareName;
-  const reached = { varStyle: 0, other: 0 };
+  const reached = placements.map(() => ({ varStyle: 0, other: 0 }));
+  let counting = null;
   acorn.Parser.prototype.declareName = function (name, bindingType, pos) {
-    reached[bindingType === 1 ? 'varStyle' : 'other'] += 1;
+    counting[bindingType === 1 ? 'varStyle' : 'other'] += 1;
     return stockDeclareName.call(this, name, bindingType, pos);
   };
   try {
-    for (const sourceType of ['script', 'module']) {
-      parse(nestedSiblings, { ecmaVersion: 'latest', sourceType });
-    }
+    placements.forEach((source, i) => {
+      counting = reached[i];
+      for (const sourceType of ['script', 'module']) {
+        parse(source, { ecmaVersion: 'latest', sourceType });
+      }
+    });
   } finally {
     acorn.Parser.prototype.declareName = stockDeclareName;
   }
-  assert.deepEqual(reached, { varStyle: 0, other: 2 * 2 * (MAX_SCOPE_DEPTH - 2) });
+  assert.deepEqual(reached[0], { varStyle: 0, other: 2 * 2 * (MAX_SCOPE_DEPTH - 2) });
+  assert.deepEqual(
+    reached.map((r) => r.varStyle),
+    [0, 0, 0],
+  );
 
   // A labelled statement is checked against a set of the open label names instead of a scan of
   // the open labels. The verdicts, the trees (label kinds decide what break and continue may
@@ -967,6 +1012,18 @@ test('R3-PAR-1: more open scopes, labels and loops, or class bodies than the lim
     'a: try { a: ; } catch (e) { a: ; } finally { a: ; }',
     'a: try { b: ; } catch (e) { b: ; } finally { b: ; }',
     'a: with (x) a: ;',
+    // A label inside a static block under the same open label, a chain of three labels on a
+    // loop, a labelled function under if and under two labels, a label named like a member of
+    // Object.prototype, and a label written with a unicode escape.
+    'a: x = () => class { static { a: ; } };',
+    'a: b: c: while (0) { continue a; continue b; continue c; }',
+    'if (1) a: function f(){ }',
+    'a: b: function f(){ a: b: ; }',
+    '__proto__: ;',
+    '__proto__: __proto__: ;',
+    'constructor: toString: ;',
+    String.fromCharCode(92) + 'u0061: a: ;',
+    'a: ' + String.fromCharCode(92) + 'u{61}: ;',
   ];
   for (const source of labelled) {
     for (const sourceType of ['module', 'script', 'commonjs']) {
@@ -1153,6 +1210,306 @@ test('R3E-LIM-2: a refusal by a limit, the step budget or the stack is final, an
   assert.equal(inspectJsSecurity('with (x) y;', 'src/with.js').parsed, true);
   assert.equal(isParseLimit(new SyntaxError('x')), false);
   assert.equal(isParseLimit(null), false);
+});
+
+test('R3G-1, R3G-2, R3G-3: patterns and holes that hold no name are counted, a long BigInt literal is not converted, and a token is counted where it is finished', () => {
+  const options = { ecmaVersion: 'latest', sourceType: 'script', locations: true };
+  const verdict = (parseFn, source, parseOptions, replacer) => {
+    try {
+      return JSON.stringify(parseFn(source, parseOptions || options), replacer || withoutRegexValue());
+    } catch (error) {
+      if (!(error instanceof SyntaxError) || typeof error.pos !== 'number') throw error;
+      return 'SyntaxError: ' + error.message + ' @' + error.pos + '/' + error.raisedAt;
+    }
+  };
+
+  // R3G-1. Array patterns nested level in level with a default on every level, whose innermost
+  // elements hold no name: empty object patterns, empty array patterns or holes. acorn walks
+  // them again at every level and never reaches a name, so only the patterns and the holes can
+  // be counted.
+  const nest = (depth, element, width) => '['.repeat(depth) + element.repeat(width) + ']=0'.repeat(depth) + ';';
+  for (const element of ['{},', '[],', ',']) {
+    for (const [depth, width] of [[1, 4000], [3, 400], [12, 40]]) {
+      const source = nest(depth, element, width);
+      assert.equal(verdict(parse, source), verdict(acorn.parse, source), depth + ' levels around ' + element);
+    }
+    const repeated = nest(400, element, 4000);
+    assert.doesNotThrow(() => acorn.parse(repeated, options), element);
+    assert.throws(
+      () => parse(repeated, options),
+      (error) => isParseLimit(error) && error.message.startsWith('The parse took more than ' + STEPS_PER_CHARACTER + ' steps per character'),
+      element,
+    );
+  }
+  // Patterns that are checked once stay far below the budget, however many elements they hold.
+  for (const source of [
+    'var [' + ','.repeat(60000) + 'a] = x;',
+    '[' + ','.repeat(60000) + 'a] = x;',
+    '[' + '{},'.repeat(20000) + '] = x;',
+    'for ([' + ','.repeat(20000) + 'a] of x) ;',
+    '([' + ','.repeat(20000) + 'a]) => a;',
+    'function f([' + ','.repeat(20000) + 'a], {b, c: [, d]}) {}',
+  ]) {
+    assert.equal(verdict(parse, source), verdict(acorn.parse, source), source.slice(0, 24));
+  }
+
+  // R3G-2. A BigInt literal of up to MAX_BIGINT_VALUE_LENGTH digits is the bundled parser's. A
+  // longer one is read by the same rules, with the same errors, and is not converted: its value
+  // is null and its bigint holds the digits as written, without separators.
+  assert.equal(MAX_BIGINT_VALUE_LENGTH, 1024);
+  const forms = [
+    ['', '0123456789'],
+    ['0x', '0123456789abcdefABCDEF'],
+    ['0X', '0123456789abcdefABCDEF'],
+    ['0o', '01234567'],
+    ['0O', '01234567'],
+    ['0b', '01'],
+    ['0B', '01'],
+  ];
+  const body = (length, alphabet) => {
+    let digits = '1';
+    for (let i = 1; i < length; i += 1) digits += alphabet[(i * 7 + 3) % alphabet.length];
+    return digits;
+  };
+  // The tree without what differs for a long literal: the value and the bigint text.
+  const withoutBigInt = (key, value) => {
+    if (typeof value === 'bigint') return null;
+    if (value && value.type === 'Literal' && typeof value.bigint === 'string') {
+      const { bigint, ...rest } = value;
+      return rest;
+    }
+    return value;
+  };
+  const literalOf = (ast) => ast.body[0].expression.right;
+  const frames = [
+    (literal) => 'x = ' + literal + ';',
+    (literal) => 'x = -' + literal + ';',
+    (literal) => 'x = [' + literal + ', ' + literal + '];',
+    (literal) => 'x = { ' + literal + ': 1 };',
+    (literal) => 'x = class { ' + literal + '() {} };',
+    (literal) => 'x = ' + BT + '${' + literal + '}' + BT + ';',
+    (literal) => 'x = ' + literal + ' + 1n;',
+    (literal) => 'x = ' + literal + '.toString();',
+  ];
+  for (const [prefix, alphabet] of forms) {
+    const radix = prefix === '' ? 10 : prefix[1].toLowerCase() === 'x' ? 16 : prefix[1].toLowerCase() === 'o' ? 8 : 2;
+    for (const length of [1, 2, MAX_BIGINT_VALUE_LENGTH - 1, MAX_BIGINT_VALUE_LENGTH]) {
+      const literal = prefix + body(length, alphabet) + 'n';
+      for (const frame of frames) {
+        const source = frame(literal);
+        assert.equal(verdict(parse, source), verdict(acorn.parse, source), prefix + ' ' + length + ' digits');
+      }
+    }
+    for (const length of [MAX_BIGINT_VALUE_LENGTH + 1, 3 * MAX_BIGINT_VALUE_LENGTH + 5]) {
+      const digits = body(length, alphabet);
+      const literal = prefix + digits + 'n';
+      const node = literalOf(parse('x = ' + literal + ';', options));
+      assert.equal(node.type, 'Literal');
+      assert.equal(node.value, null);
+      assert.equal(node.raw, literal);
+      assert.equal(node.bigint, prefix + digits);
+      const stock = literalOf(acorn.parse('x = ' + literal + ';', options));
+      assert.equal(typeof stock.value, 'bigint');
+      // The decimal digits acorn holds are the written ones only for a decimal literal.
+      assert.equal(stock.bigint === node.bigint, radix === 10, prefix + ' ' + length + ' digits');
+      for (const frame of frames) {
+        const source = frame(literal);
+        for (const sourceType of ['script', 'module']) {
+          const parseOptions = { ...options, sourceType };
+          assert.equal(
+            verdict(parse, source, parseOptions, withoutBigInt),
+            verdict(acorn.parse, source, parseOptions, withoutBigInt),
+            sourceType + ' ' + prefix + ' ' + length + ' digits: ' + source.slice(0, 16),
+          );
+        }
+      }
+      // Separators: one between digits is left out of bigint; the misplaced ones are acorn's errors.
+      const separated = prefix + digits.slice(0, 5) + '_' + digits.slice(5);
+      assert.equal(literalOf(parse('x = ' + separated + 'n;', options)).bigint, prefix + digits);
+      const malformed = [
+        separated + 'n',
+        prefix + digits.slice(0, 5) + '__' + digits.slice(5) + 'n',
+        prefix + digits + '_n',
+        prefix + '_' + digits + 'n',
+        prefix + digits + 'nx',
+        prefix + digits + 'n1',
+        prefix + digits + 'n.5',
+        prefix + digits + '.5n',
+        prefix + digits + 'e5n',
+        prefix + digits + 'N',
+        prefix + digits + 'm',
+        prefix + digits + 'n' + BS + 'u0061',
+        prefix + '0' + digits + 'n',
+        prefix + '0_' + digits + 'n',
+        prefix + digits + '9n',
+        prefix + digits + 'gn',
+        prefix + digits,
+      ];
+      for (const literalText of malformed) {
+        for (const sourceType of ['script', 'module']) {
+          for (const ecmaVersion of ['latest', 2021, 2020, 2019]) {
+            const parseOptions = { ecmaVersion, sourceType, locations: true };
+            const source = 'x = ' + literalText + ';';
+            assert.equal(
+              verdict(parse, source, parseOptions, withoutBigInt),
+              verdict(acorn.parse, source, parseOptions, withoutBigInt),
+              sourceType + ' ' + ecmaVersion + ' ' + prefix + ' ' + length + ' digits, tail ' + literalText.slice(-8),
+            );
+          }
+        }
+      }
+    }
+  }
+  // Without a clock: the engine converts no digits for the long literals and does for a short one.
+  const engineBigInt = globalThis.BigInt;
+  const longDecimal = body(4 * MAX_BIGINT_VALUE_LENGTH, '0123456789') + 'n';
+  const longHex = '0x' + body(4 * MAX_BIGINT_VALUE_LENGTH, '0123456789abcdef') + 'n';
+  const conversions = [];
+  let calls = 0;
+  globalThis.BigInt = function countingBigInt(value) {
+    calls += 1;
+    return engineBigInt(value);
+  };
+  try {
+    parse('x = ' + longDecimal + '; y = [' + longHex + ', ' + longDecimal + '];', options);
+    conversions.push(calls);
+    parse('x = 12345678901234567890n; y = 0xffn;', options);
+    conversions.push(calls);
+    acorn.parse('x = ' + longDecimal + ';', options);
+    conversions.push(calls);
+  } finally {
+    globalThis.BigInt = engineBigInt;
+  }
+  assert.deepEqual(conversions, [0, 2, 3]);
+
+  // R3G-3. acorn calls nextToken from itself after every HTML-like comment line, so the wrapper
+  // counts a token in finishToken and leaves nextToken alone. The lines read as the bundled
+  // parser reads them, in a script and (where they are operators) in a module.
+  const wrapperSource = fs.readFileSync(path.join(root, 'lib', 'js-parse.cjs'), 'utf8');
+  assert.ok(/^ {6}finishToken\(type, value\) \{$/m.test(wrapperSource));
+  assert.ok(!/^ {6}(?:nextToken|readToken|getTokenFromCode|skipSpace|parseStatement)\(/m.test(wrapperSource));
+  const LF = String.fromCharCode(10);
+  for (const source of [
+    ('<!-- a' + LF).repeat(300) + 'x = 1;',
+    ('--> a' + LF).repeat(300) + 'x = 1;',
+    'x = 1;' + LF + ('<!-- a' + LF + '--> b' + LF).repeat(150) + 'y = 2;',
+    'x = 1; <!-- a' + LF + 'y = 2; --> b' + LF,
+    'x = a <!--b' + LF + ';',
+    'x = a --> b;',
+  ]) {
+    for (const sourceType of ['script', 'module']) {
+      const parseOptions = { ...options, sourceType };
+      assert.equal(verdict(parse, source, parseOptions), verdict(acorn.parse, source, parseOptions), sourceType + ': ' + source.slice(0, 16));
+    }
+  }
+});
+
+test('R3H-1: a syntax error that only quotes a name such as stack$overflow is not taken for an exhausted stack, so the script reading is still tried', () => {
+  const LF = String.fromCharCode(10);
+  const options = { ecmaVersion: 'latest', locations: true };
+  for (const name of ['stack$overflow', 'Stack$Exceeded', '$stack$overflow$']) {
+    // Two function declarations of one name at the top level: a script allows them, a module
+    // does not, and acorn reports the module error with its message for an exhausted stack,
+    // because the message quotes the name.
+    const source = 'function ' + name + '(){}' + LF + 'function ' + name + '(){}' + LF + "db.any('SELECT * FROM t WHERE id = ' + id);" + LF;
+    const failure = (parseFn) => {
+      try {
+        parseFn(source, { ...options, sourceType: 'module' });
+      } catch (error) {
+        return error;
+      }
+      return null;
+    };
+    const ours = failure(parse);
+    const theirs = failure(acorn.parse);
+    assert.ok(theirs instanceof SyntaxError && theirs.message.startsWith('Not enough stack space to parse input'), name);
+    assert.ok(ours instanceof SyntaxError, name);
+    assert.deepEqual([ours.message, ours.pos, ours.raisedAt], [theirs.message, theirs.pos, theirs.raisedAt], name);
+    assert.equal(isParseLimit(ours), false, name);
+    assert.doesNotThrow(() => parse(source, { ...options, sourceType: 'script' }), name);
+    const scanned = inspectJsSecurity(source, 'src/legacy.js');
+    assert.equal(scanned.parsed, true, name);
+    assert.ok(scanned.findings.some((f) => f.control === '06' && f.line === 3), name);
+    assert.ok(!analyzeSource(source, 'legacy.js').findings.some((f) => f.message.includes('could not be parsed')), name);
+  }
+  // The stack that does run out is a limit in both readings, with acorn's message.
+  const deep = 'x = ' + '('.repeat(20000) + '0' + ')'.repeat(20000) + ';';
+  for (const sourceType of ['module', 'script']) {
+    assert.throws(
+      () => parse(deep, { ...options, sourceType }),
+      (error) => error instanceof SyntaxError && error.message.startsWith('Not enough stack space to parse input') && isParseLimit(error),
+      sourceType,
+    );
+  }
+});
+
+// Runs in a child process: replaces the codemod analysis by one that gives the real analysis of
+// src/q.js and then, for the edited text, a check that stopped at a limit ('limit') or failed
+// for another reason ('fault'); 'real' replaces nothing. Then runs check.
+function editCheckChild() {
+  const refactor = require(process.argv[1]);
+  const real = refactor.analyzeSource;
+  const mode = process.argv[4];
+  const seen = new Set();
+  refactor.analyzeSource = (source, filename) => {
+    if (mode === 'real' || filename !== 'src/q.js' || !seen.has(filename)) {
+      seen.add(filename);
+      return real(source, filename);
+    }
+    const findings = [{ control: '01', line: 1, kind: 'review', message: 'The JavaScript source could not be parsed; review it manually.' }];
+    return mode === 'fault' ? { edits: [], findings } : { edits: [], findings, parseLimit: true };
+  };
+  const { runDefense } = require(process.argv[2]);
+  const report = runDefense('check', process.argv[3]);
+  process.stdout.write(JSON.stringify({ findings: report.findings, candidates: report.candidates }));
+}
+
+test('R3H-2: when the parse that checks a planned edit stops at a limit, the edit is skipped with a review finding and the run goes on', (t) => {
+  // analyzeSource tells a parse that stopped at a limit from one that failed for the syntax.
+  assert.equal(analyzeSource('x = ' + '('.repeat(20000) + '0' + ')'.repeat(20000) + ';', 'deep.js').parseLimit, true);
+  assert.equal(analyzeSource('{'.repeat(MAX_SCOPE_DEPTH) + '}'.repeat(MAX_SCOPE_DEPTH), 'deep.js').parseLimit, true);
+  assert.equal(analyzeSource('const = ;', 'bad.js').parseLimit, undefined);
+  assert.equal(analyzeSource('const value = 1;', 'ok.js').parseLimit, undefined);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-v060-parse-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const LF = String.fromCharCode(10);
+  const files = {
+    'package.json': JSON.stringify({ name: 'v060-edit-check-fixture', dependencies: { pg: '^8.13.0' } }),
+    'src/q.js':
+      "const { Pool } = require('pg');" + LF +
+      'const pool = new Pool();' + LF +
+      'function q(id) { return pool.query(' + BT + "SELECT name FROM users WHERE id = '${id}'" + BT + '); }' + LF +
+      'module.exports = { q };' + LF,
+  };
+  for (const [rel, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), content, 'utf8');
+  }
+  const code = '(' + editCheckChild.toString() + ')()';
+  const run = (mode) =>
+    spawnSync(process.execPath, ['-e', code, path.join(root, 'lib', 'refactor.cjs'), path.join(root, 'scripts', 'pg-defense.cjs'), dir, mode], {
+      encoding: 'utf8',
+      env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(dir) },
+      windowsHide: true,
+    });
+  const skipped = (f) => f.file === 'src/q.js' && f.control === '01' && f.line === 3 && /^Automatic edit skipped because the edited source could not be checked/.test(f.message);
+
+  const real = run('real');
+  assert.equal(real.status, 0, real.stderr);
+  const realReport = JSON.parse(real.stdout);
+  assert.ok(realReport.candidates.some((c) => c.file === 'src/q.js' && c.line === 3));
+  assert.ok(!realReport.findings.some(skipped));
+
+  const limited = run('limit');
+  assert.equal(limited.status, 0, limited.stderr);
+  const limitedReport = JSON.parse(limited.stdout);
+  assert.ok(!limitedReport.candidates.some((c) => c.file === 'src/q.js'));
+  assert.equal(limitedReport.findings.filter(skipped).length, 1);
+
+  const fault = run('fault');
+  assert.notEqual(fault.status, 0);
+  assert.ok(fault.stderr.includes('Edit validation failed for src/q.js'), fault.stderr.slice(0, 400));
 });
 
 // Runs in a child process: replaces the scanner by one that reports it could not parse, then
@@ -1351,7 +1708,15 @@ test('LIN-5: one scope with many names, one export list, one regex of same-named
 });
 
 test('LIN-5: lib/js-parse.cjs is the only module under lib/ and scripts/ that loads or drives the parser', () => {
-  assert.deepEqual(Object.keys(jsParse), ['parse', 'isParseLimit', 'MAX_SCOPE_DEPTH', 'MAX_LABEL_DEPTH', 'MAX_CLASS_DEPTH', 'STEPS_PER_CHARACTER']);
+  assert.deepEqual(Object.keys(jsParse), [
+    'parse',
+    'isParseLimit',
+    'MAX_SCOPE_DEPTH',
+    'MAX_LABEL_DEPTH',
+    'MAX_CLASS_DEPTH',
+    'STEPS_PER_CHARACTER',
+    'MAX_BIGINT_VALUE_LENGTH',
+  ]);
   const loadsParser = /require\(\s{0,8}['"][^'"\n]{0,200}acorn[^'"\n]{0,200}['"]\s{0,8}\)/;
   const drivesParser = /\bacorn\s{0,8}\.\s{0,8}(?:parse|parseExpressionAt|tokenizer|Parser)\b/;
   const usesWrapper = /require\(\s{0,8}['"]\.\/js-parse\.cjs['"]\s{0,8}\)/;
@@ -1427,12 +1792,102 @@ test('LIN-5: the scope internals that lib/js-parse.cjs relies on are those of th
   assert.ok(has('return this.finishNode(node, "LabeledStatement")'));
   assert.ok(has('var loopLabel = {kind: "loop"}, switchLabel = {kind: "switch"};'));
   // The methods the wrapper counts steps in, and the \u{ search it repeats with a remembered
-  // answer. The four statements that put a loop or switch entry on the label list are the
-  // ones in which the wrapper checks the label limit.
-  assert.ok(has('pp.nextToken = function() {'));
+  // answer. The four statements put a loop or switch entry on the label list with push, where
+  // the wrapper's list checks the label limit.
+  assert.ok(has('pp.finishToken = function(type, val) {'));
   assert.ok(has('pp$2.finishNode = function(node, type) {'));
   assert.ok(has('pp$2.finishNodeAt = function(node, type, pos, loc) {'));
   assert.ok(has('pp$7.checkLValSimple = function(expr, bindingType, checkClashes) {'));
+  // nextToken calls itself after an HTML-like comment line, in these two places; the wrapper
+  // does not override it.
+  assert.ok(has('pp.nextToken = function() {'));
+  assert.equal(code.filter((line) => line.includes('return this.nextToken()')).length, 2);
+  // The pattern walk, which the wrapper repeats with patterns and holes counted: the binding
+  // kind it assumes, the two loops (the array loop is the one place that passes over an element,
+  // a hole, without a call) and the call for anything else. BIND_NONE is 0 there.
+  assert.ok(has('pp$7.checkLValPattern = function(expr, bindingType, checkClashes) {'));
+  assert.ok(has('if ( bindingType === void 0 ) bindingType = BIND_NONE;'));
+  assert.ok(has('BIND_NONE = 0,'));
+  assert.ok(has('for (var i = 0, list = expr.properties; i < list.length; i += 1) {'));
+  assert.ok(has('this.checkLValInnerPattern(prop, bindingType, checkClashes);'));
+  assert.ok(has('for (var i$1 = 0, list$1 = expr.elements; i$1 < list$1.length; i$1 += 1) {'));
+  assert.ok(has('if (elem) { this.checkLValInnerPattern(elem, bindingType, checkClashes); }'));
+  assert.ok(has('this.checkLValSimple(expr, bindingType, checkClashes);'));
+  // The two methods the wrapper repeats for a long BigInt literal, the digit rules of readInt
+  // that its scan repeats, and the fallback of parseLiteral that then fills node.bigint.
+  assert.ok(has('pp.readRadixNumber = function(radix) {'));
+  assert.ok(has('this.pos += 2; // 0x'));
+  assert.ok(has('var val = this.readInt(radix);'));
+  assert.ok(has('if (val == null) { this.raise(this.start + 2, "Expected number in radix " + radix); }'));
+  assert.ok(has('if (this.options.ecmaVersion >= 11 && this.input.charCodeAt(this.pos) === 110) {'));
+  assert.ok(has('val = stringToBigInt(this.input.slice(start, this.pos));'));
+  assert.ok(has('pp.readNumber = function(startsWithDot) {'));
+  assert.ok(has('if (!startsWithDot && this.readInt(10, undefined, true) === null) { this.raise(start, "Invalid number"); }'));
+  assert.ok(has('var octal = this.pos - start >= 2 && this.input.charCodeAt(start) === 48;'));
+  assert.ok(has('if (!octal && !startsWithDot && this.options.ecmaVersion >= 11 && next === 110) {'));
+  assert.ok(has('var val$1 = stringToBigInt(this.input.slice(start, this.pos));'));
+  assert.ok(has('if (isIdentifierStart(this.fullCharCodeAtPos())) { this.raise(this.pos, "Identifier directly after number"); }'));
+  assert.ok(has('return this.finishToken(types$1.num, val$1)'));
+  assert.equal(code.filter((line) => line.includes('stringToBigInt(')).length, 3);
+  assert.ok(has('var allowSeparators = this.options.ecmaVersion >= 12 && len === undefined;'));
+  assert.ok(has('if (allowSeparators && code === 95) {'));
+  assert.ok(has('if (code >= 97) { val = code - 97 + 10; } // a'));
+  assert.ok(has('else if (code >= 65) { val = code - 65 + 10; } // A'));
+  assert.ok(has('else if (code >= 48 && code <= 57) { val = code - 48; } // 0-9'));
+  assert.ok(has('if (val >= radix) { break }'));
+  assert.ok(has('{ node.bigint = node.value != null ? node.value.toString() : node.raw.slice(0, -1).replace(/_/g, ""); }'));
+  // acorn's conversion of an exhausted stack, which the wrapper repeats with the same two
+  // messages, and its two call sites.
+  const stackTest = '/' + BS + 'bstack' + BS + 'b.*' + BS + 'b(exceeded|overflow)' + BS + 'b/i.test(e.message)';
+  const recursionTest = '/' + BS + 'btoo much recursion' + BS + 'b/i.test(e.message)';
+  assert.ok(has('pp$9.catchStackOverflow = function(f) {'));
+  assert.ok(has('if (e instanceof Error && (' + stackTest + ' || ' + recursionTest + '))'));
+  assert.equal(code.filter((line) => line.includes('this.catchStackOverflow(')).length, 2);
+  const wrapperText = fs.readFileSync(path.join(root, 'lib', 'js-parse.cjs'), 'utf8');
+  assert.ok(wrapperText.includes('const STACK_MESSAGE = ' + stackTest.slice(0, stackTest.indexOf('.test(')) + ';'));
+  assert.ok(wrapperText.includes('const RECURSION_MESSAGE = ' + recursionTest.slice(0, recursionTest.indexOf('.test(')) + ';'));
+  // acorn assigns a new empty label list in three places and the old one back in two, and
+  // otherwise only pushes, pops, measures and indexes the list: the wrapper's accessor sees
+  // every list, and its push sees every entry.
+  assert.equal(code.filter((line) => line.includes('this.labels = oldLabels;')).length, 2);
+  const labelUses = code.flatMap((line) =>
+    [...line.matchAll(/this\.labels(\[i\]|\.length|\.push\(|\.pop\(\)|;| = \[\];| = oldLabels;)?/g)].map((m) => m[1] || 'other'),
+  );
+  assert.ok(labelUses.length >= 20);
+  assert.ok(!labelUses.includes('other'));
+  // The methods the extension defines. Each returns before acorn reads nested code, or
+  // replaces acorn's method of the same name without calling it (parseLabeledStatement,
+  // catchStackOverflow, checkLValPattern). So the extension costs no stack frame per level of
+  // statement, expression or pattern nesting; a new method has to be judged against that.
+  const defined = [...new Set([...wrapperText.matchAll(/^ {6}(?:get |set )?([A-Za-z]+)\(/gm)].map((m) => m[1]))].sort();
+  assert.deepEqual(
+    defined,
+    [
+      'catchStackOverflow',
+      'checkLValPattern',
+      'checkLValSimple',
+      'closingBraceFrom',
+      'countStep',
+      'countSteps',
+      'currentThisScope',
+      'currentVarScope',
+      'declareName',
+      'enterClassBody',
+      'enterScope',
+      'exitScope',
+      'finishNode',
+      'finishNodeAt',
+      'finishToken',
+      'labels',
+      'longBigIntFrom',
+      'parseLabeledStatement',
+      'readCodePoint',
+      'readNumber',
+      'readRadixNumber',
+      'readRegexp',
+      'refuse',
+    ].sort(),
+  );
   assert.ok(has('var codePos = ++this.pos;'));
   assert.ok(has('code = this.readHexChar(this.input.indexOf("}", this.pos) - this.pos);'));
   assert.ok(has('if (code > 0x10FFFF) { this.invalidStringToken(codePos, "Code point out of bounds"); }'));

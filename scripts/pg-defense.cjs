@@ -224,6 +224,19 @@ function runDefense(command, project) {
       continue;
     }
     const replay = analyzeSource(after, f.path);
+    // The edited text is parsed again to check the edit. That parse can stop at a limit, at the
+    // step budget or at the stack where the parse of the original did not, because the edit
+    // adds a few tokens. The edit is then not planned and the file is left for a manual review;
+    // any other failure of the check is a fault of the edit and stops the run.
+    if (replay.parseLimit) {
+      pushFinding(
+        f.path,
+        '01',
+        result.edits[0].line,
+        'Automatic edit skipped because the edited source could not be checked within the parser limits; review it manually.',
+      );
+      continue;
+    }
     if (replay.edits.length || replay.findings.some((x) => /could not be parsed/.test(x.message)))
       throw Error('Edit validation failed for ' + f.path);
     changes.push({ path: f.path, before: f.text, after });
