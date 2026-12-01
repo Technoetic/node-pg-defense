@@ -1604,6 +1604,29 @@ test('R3I: the message of an error is tested for an exhausted stack as acorn tes
   assert.ok(ms < PARSE_BUDGET_MS, 'the parse took ' + Math.round(ms) + ' ms');
 });
 
+// Runs in a child process: check on a package whose one file nests template substitutions deeper
+// than the stack allows. Prints the exit status of check and the first characters of stderr.
+test('R3I-R1: a file nested deeper than the stack is reported, also on Node 22, where a regular expression compiled at the end of the stack ends the process', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-v060-parse-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const LF = String.fromCharCode(10);
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'v060-deep-fixture', dependencies: { pg: '^8.13.0' } }));
+  fs.mkdirSync(path.join(dir, 'src'));
+  for (const depth of [700, 1500, 5000]) {
+    const source = "const { Pool } = require('pg');" + LF + 'const x = ' + (BT + '${').repeat(depth) + '0' + ('}' + BT).repeat(depth) + ';' + LF;
+    fs.writeFileSync(path.join(dir, 'src', 'deep.js'), source);
+    const r = spawnSync(process.execPath, [path.join(root, 'scripts', 'pg-defense.cjs'), 'check', '--project', dir, '--json'], {
+      encoding: 'utf8',
+      env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(dir) },
+      windowsHide: true,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    assert.equal(r.status, 0, depth + ' levels: ' + String(r.stderr).slice(0, 200));
+    const report = JSON.parse(r.stdout);
+    assert.ok(report.findings.some((f) => f.file === 'src/deep.js' && /could not be parsed/.test(f.message)), depth + ' levels');
+  }
+});
+
 test('R3H-1: a syntax error that only quotes a name such as stack$overflow is not taken for an exhausted stack, so the script reading is still tried', () => {
   const LF = String.fromCharCode(10);
   const options = { ecmaVersion: 'latest', locations: true };
@@ -2044,7 +2067,11 @@ test('LIN-5: the scope internals that lib/js-parse.cjs relies on are those of th
   assert.ok(has('if (e instanceof Error && (' + stackTest + ' || ' + recursionTest + '))'));
   assert.equal(code.filter((line) => line.includes('this.catchStackOverflow(')).length, 2);
   const wrapperText = fs.readFileSync(path.join(root, 'lib', 'js-parse.cjs'), 'utf8');
-  assert.ok(wrapperText.includes('const RECURSION_MESSAGE = ' + recursionTest.slice(0, recursionTest.indexOf('.test(')) + ';'));
+  // The wrapper's own test of the message uses no regular expression (see the next test).
+  const handler = wrapperText.slice(wrapperText.indexOf('function isWordCode'), wrapperText.indexOf('class NameList'));
+  assert.ok(handler.includes('function speaksOfStack(message)'));
+  assert.ok(!/\/[^/\n*]+\/[a-z]*[;,)]/.test(handler.replace(/\/\/.*/g, '')), 'no regular expression literal in the stack message test');
+  assert.ok(!handler.includes('RegExp') && !handler.includes('.test(') && !handler.includes('.search(') && !handler.includes('.split('));
   // acorn assigns a new empty label list in three places and the old one back in two, and
   // otherwise only pushes, pops, measures and indexes the list: the wrapper's accessor sees
   // every list, and its push sees every entry.
