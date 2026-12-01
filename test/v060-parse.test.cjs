@@ -7,7 +7,8 @@
 // difference (regex patterns are not validated and their Literal.value is null), bound the work
 // on the reviewer inputs, and keep the wrapper the only module that loads the parser. Audit fix
 // R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, so work that acorn does once
-// per enclosing scope is bounded by that limit instead of by the size of the stack.
+// per enclosing scope is bounded by that limit instead of by the size of the stack. Labels and
+// loops (MAX_LABEL_DEPTH) and classes (MAX_CLASS_DEPTH) nest without a scope and have their own.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -19,7 +20,7 @@ const jsParse = require('../lib/js-parse.cjs');
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 const { analyzeSource } = require('../lib/refactor.cjs');
 
-const { parse, MAX_SCOPE_DEPTH } = jsParse;
+const { parse, MAX_SCOPE_DEPTH, MAX_LABEL_DEPTH, MAX_CLASS_DEPTH } = jsParse;
 const root = path.resolve(__dirname, '..');
 const jsParseModule = path.join(root, 'lib', 'js-parse.cjs');
 const jsScanModule = path.join(root, 'lib', 'js-scan.cjs');
@@ -682,7 +683,6 @@ test('R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, shallower
     ['arrows', (n) => 'x = ' + '() => '.repeat(n) + '0;'],
     ['catch clauses', (n) => 'try{}catch(e){'.repeat(n) + '}'.repeat(n)],
     ['loop heads', (n) => 'for(let i;;)'.repeat(n) + ';'],
-    ['static blocks', (n) => 'class C{static{'.repeat(n) + '}}'.repeat(n)],
   ];
   for (const [label, nest] of nests) {
     const allowed = nest(MAX_SCOPE_DEPTH - 1);
@@ -699,6 +699,57 @@ test('R3-PAR-1: scopes nested deeper than MAX_SCOPE_DEPTH are refused, shallower
       label,
     );
   }
+
+  // Labels and loops, and class bodies nested through a computed key, open no scope and have
+  // limits of their own. acorn keeps one label list per function body. A static block opens a
+  // scope and nests a class body, and meets the lower class limit first.
+  const labels = (n) => Array.from({ length: n }, (_, i) => 'l' + i + ':').join('') + ';';
+  const others = [
+    ['labels', MAX_LABEL_DEPTH, labels, 'Labels and loops are nested deeper than ' + MAX_LABEL_DEPTH + ' levels'],
+    ['loops', MAX_LABEL_DEPTH, (n) => 'while(0)'.repeat(n) + ';', 'Labels and loops are nested deeper than ' + MAX_LABEL_DEPTH + ' levels'],
+    [
+      'labels in a nested function body',
+      MAX_LABEL_DEPTH,
+      (n) => labels(MAX_LABEL_DEPTH).replace(';', '') + '(function(){' + labels(n) + '});',
+      'Labels and loops are nested deeper than ' + MAX_LABEL_DEPTH + ' levels',
+    ],
+    [
+      'classes through computed keys',
+      MAX_CLASS_DEPTH,
+      (n) => 'x = ' + 'class{['.repeat(n - 1) + 'class{}' + '](){}}'.repeat(n - 1) + ';',
+      'Classes are nested deeper than ' + MAX_CLASS_DEPTH + ' levels',
+    ],
+    [
+      'classes through static blocks',
+      MAX_CLASS_DEPTH,
+      (n) => 'class C{static{'.repeat(n) + '}}'.repeat(n),
+      'Classes are nested deeper than ' + MAX_CLASS_DEPTH + ' levels',
+    ],
+  ];
+  assert.equal(MAX_LABEL_DEPTH, 128);
+  assert.equal(MAX_CLASS_DEPTH, 32);
+  for (const [label, limit, nest, message] of others) {
+    const allowed = nest(limit);
+    assert.equal(JSON.stringify(parse(allowed, options)), JSON.stringify(acorn.parse(allowed, options)), label);
+    const refused = nest(limit + 1);
+    assert.doesNotThrow(() => acorn.parse(refused, options), label);
+    assert.throws(
+      () => parse(refused, options),
+      (error) => error instanceof SyntaxError && error.message.startsWith(message) && Number.isInteger(error.pos),
+      label,
+    );
+  }
+  // An extends clause is parsed before the class body opens, so it does not nest class bodies.
+  const heritage = 'x = ' + 'class extends ('.repeat(100) + 'class{}' + '){}'.repeat(100) + ';';
+  assert.equal(JSON.stringify(parse(heritage, options)), JSON.stringify(acorn.parse(heritage, options)));
+  // A private name declared in the outermost class and used in the innermost one is handed
+  // outwards once per class; at the limit that stays within the budget.
+  const classUses = (classes) =>
+    'class A{#p;' + '[class{'.repeat(classes - 1) + 'm(a){' + 'a.#p;'.repeat(48 * 1024) + '}' + '}](){}'.repeat(classes - 1) + '}';
+  const startedClasses = process.hrtime.bigint();
+  assert.equal(parse(classUses(MAX_CLASS_DEPTH), options).body.length, 1);
+  const classesMs = Number(process.hrtime.bigint() - startedClasses) / 1e6;
+  assert.ok(classesMs < PARSE_BUDGET_MS, 'private names in the deepest class nesting took ' + Math.round(classesMs) + ' ms');
 
   // A refused file is a file that does not parse: the scanner falls back to its line rules and
   // the codemod analysis asks for a manual review.
@@ -927,7 +978,7 @@ test('LIN-5: one scope with many names, one export list, one regex of same-named
 });
 
 test('LIN-5: lib/js-parse.cjs is the only module under lib/ and scripts/ that loads or drives the parser', () => {
-  assert.deepEqual(Object.keys(jsParse), ['parse', 'MAX_SCOPE_DEPTH']);
+  assert.deepEqual(Object.keys(jsParse), ['parse', 'MAX_SCOPE_DEPTH', 'MAX_LABEL_DEPTH', 'MAX_CLASS_DEPTH']);
   const loadsParser = /require\(\s{0,8}['"][^'"\n]{0,200}acorn[^'"\n]{0,200}['"]\s{0,8}\)/;
   const drivesParser = /\bacorn\s{0,8}\.\s{0,8}(?:parse|parseExpressionAt|tokenizer|Parser)\b/;
   const usesWrapper = /require\(\s{0,8}['"]\.\/js-parse\.cjs['"]\s{0,8}\)/;
@@ -971,6 +1022,12 @@ test('LIN-5: the scope internals that lib/js-parse.cjs relies on are those of th
   assert.ok(has('if (bindingType === BIND_LEXICAL) {'));
   assert.ok(has('} else if (bindingType === BIND_SIMPLE_CATCH) {'));
   assert.ok(has('} else if (bindingType === BIND_FUNCTION) {'));
+  // The two stacks whose depth the wrapper limits besides the scope stack: one entry per open
+  // class body, and one per open label, loop or switch statement of the current function body.
+  assert.ok(has('this.privateNameStack.push(element);'));
+  assert.ok(has('var privateNameMap = this.enterClassBody();'));
+  assert.equal(code.filter((line) => line.includes('this.labels.push(')).length, 5);
+  assert.equal(code.filter((line) => line.includes('this.labels = [];')).length, 3);
   // enterScope pushes exactly one new scope, whose lists the wrapper replaces.
   assert.ok(has('this.scopeStack.push(new Scope(flags));'));
   // The two walks down the scope stack that the wrapper answers from what it noted in
