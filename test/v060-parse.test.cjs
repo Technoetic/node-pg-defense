@@ -1474,33 +1474,57 @@ test('R3G-1: the step budget counts tokens, nodes, simple targets, patterns, hol
   // Nests of assignment patterns with a default on every level, with names, holes, empty object
   // patterns or empty array patterns innermost, and the parameters of an arrow function.
   const nest = (depth, element, width) => '['.repeat(depth) + element.repeat(width) + ']=0'.repeat(depth) + ';';
+  // The innermost elements are many, so that the budget is reached a few hundred levels deep at
+  // most and the test needs no more stack than ordinary parsing.
+  const parameters = Array.from({ length: 100 }, (_, i) => 'a' + i + ',').join('');
   const shapes = {
-    names: (d) => nest(d, 'a,', 6),
-    holes: (d) => nest(d, ',', 12),
-    'empty objects': (d) => nest(d, '{},', 6),
-    'empty arrays': (d) => nest(d, '[],', 6),
+    names: (d) => nest(d, 'a,', 200),
+    holes: (d) => nest(d, ',', 300),
+    'empty objects': (d) => nest(d, '{},', 150),
+    'empty arrays': (d) => nest(d, '[],', 150),
     // Arrow parameters: read as an expression first (the targets are checked again at every
     // level), then declared once each.
-    'arrow parameters': (d) => 'x = (' + '['.repeat(d) + 'a,b,c,d,e,f,' + ']=0'.repeat(d) + ') => 0;',
+    'arrow parameters': (d) => 'x = (' + '['.repeat(d) + parameters + ']=0'.repeat(d) + ') => 0;',
   };
+  // Every text also declares a lexical name and finishes nodes with finishNodeAt (a sequence in
+  // parentheses, an optional chain), so that every counted event takes part.
+  const tail = (i) => 'let q' + i + '; (a, a); a?.b;';
+  // An array literal of n holes adds exactly n steps (one comma token each).
+  const holes = (n) => '[' + ','.repeat(n) + '];';
   for (const sourceType of ['module', 'script']) {
     const options = { ecmaVersion: 'latest', sourceType };
     for (const [label, shape] of Object.entries(shapes)) {
-      // The smallest depth whose count goes over the budget, then both sides of that edge.
-      let low = 1;
-      let high = 600;
-      assert.ok(count(shape(low), options) <= budget(shape(low)), label);
-      assert.ok(count(shape(high), options) > budget(shape(high)), label);
-      while (high - low > 1) {
-        const middle = Math.floor((low + high) / 2);
-        if (count(shape(middle), options) > budget(shape(middle))) high = middle;
-        else low = middle;
-      }
-      for (const depth of [low - 1, low, high, high + 1]) {
-        const source = shape(depth);
-        const over = count(source, options) > budget(source);
-        assert.equal(refused(source, options), over, sourceType + ', ' + label + ', depth ' + depth);
-      }
+      // The deepest nest whose text stays within the budget, found one level at a time, so that
+      // no nest deeper than the edge (and no more stack than the edge needs) is parsed.
+      // The padding added below costs five steps of its own ('[', ']', ';', the array and the
+      // statement), so it is part of the text from the start.
+      const within = (d) => count(shape(d) + tail(0) + holes(0), options) <= budget(shape(d) + tail(0) + holes(0));
+      let depth = 50;
+      assert.ok(within(depth), label);
+      while (within(depth + 8)) depth += 8;
+      while (within(depth + 1)) depth += 1;
+      assert.ok(depth < 300, label + ': the edge is ' + depth + ' levels deep');
+      const base = shape(depth) + tail(0);
+      assert.ok(base.length < 4000, label + ': the budget is the floor');
+      // Texts of exactly the budget and of one step more, at the floor of 65,536 steps.
+      const spare = budget(base) - count(base + holes(0), options);
+      assert.ok(spare >= 0, label);
+      const atBudget = base + holes(spare);
+      const overBudget = base + holes(spare + 1);
+      assert.equal(count(atBudget, options), budget(atBudget), label);
+      assert.equal(count(overBudget, options), budget(overBudget) + 1, label);
+      assert.equal(refused(atBudget, options), false, sourceType + ', ' + label + ', exactly the budget');
+      assert.equal(refused(overBudget, options), true, sourceType + ', ' + label + ', one step over the budget');
+      // Above the floor the budget is 16 steps for every character: three nests, then spaces
+      // until the budget reaches the count. One space less is one character too few.
+      const dense = base + shape(depth) + tail(1) + shape(depth) + tail(2);
+      const steps = count(dense, options);
+      assert.ok(steps > budget(dense), label);
+      const enough = dense + ' '.repeat(Math.ceil(steps / STEPS_PER_CHARACTER) - dense.length);
+      const short = enough.slice(0, -1);
+      assert.ok(budget(enough) >= steps && budget(short) < steps, label);
+      assert.equal(refused(enough, options), false, sourceType + ', ' + label + ', 16 steps per character');
+      assert.equal(refused(short, options), true, sourceType + ', ' + label + ', one character too few');
     }
   }
 });
@@ -1532,8 +1556,37 @@ test('R3I: the message of an error is tested for an exhausted stack as acorn tes
     sources.push('export { ' + name + ' };');
   }
   // String export names can hold line breaks, which end the line that the expression looks at.
-  for (const text of ['stack' + LF + 'overflow', 'stack overflow', 'stack' + CR + 'exceeded', 'a stack b' + LF + 'c overflow', 'stack' + String.fromCharCode(0x2028) + 'overflow', 'too much recursion']) {
-    sources.push('export { a as ' + JSON.stringify(text) + ' }; export { b as ' + JSON.stringify(text) + ' }; let a, b;');
+  const LS2 = String.fromCharCode(0x2028);
+  const PS2 = String.fromCharCode(0x2029);
+  const texts = [
+    'stack' + LF + 'overflow', 'stack overflow', 'stack' + CR + 'exceeded', 'a stack b' + LF + 'c overflow', 'stack' + LS2 + 'overflow',
+    'too much recursion',
+    // A stack phrase on a later line, after a first line with or without a word stack.
+    LF + 'stack overflow', 'stack' + LF + 'stack overflow', 'x' + CR + LF + 'stack exceeded',
+    // Each line terminator ends the line the expression looks at.
+    'stack' + PS2 + 'overflow', 'stack overflow' + PS2, PS2 + 'stack overflow',
+    // An end word that is part of a longer word, and a word stack only after the end word.
+    'stack xoverflow', 'stack overflowx', 'overflow stack', 'stack$overflow$stack', 'stack$xoverflow',
+  ];
+  // A fixed set of texts built from the words and the characters around them.
+  const pieces = ['stack', 'Stack', 'STACK', 'exceeded', 'overflow', 'OVERFLOW', 'too much recursion', 'stackoverflow', ' ', ' ', '$', '_', 'x', '0', LF, CR, LS2, PS2];
+  let seed = 7;
+  const next = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  for (let i = 0; i < 400; i += 1) {
+    let composed = '';
+    const count = 1 + Math.floor(next() * 7);
+    for (let j = 0; j < count; j += 1) composed += pieces[Math.floor(next() * pieces.length)];
+    texts.push(composed);
+  }
+  for (const quoted of texts) {
+    sources.push('let a, b; export { a as ' + JSON.stringify(quoted) + ', b as ' + JSON.stringify(quoted) + ' };');
+  }
+  for (const name of ['stack$xoverflow', 'stack$overflow$stack', 'xstack$overflow', 'stack$overflowx']) {
+    sources.push('export { ' + name + ' };');
+    sources.push(name + ':' + name + ':;');
   }
   for (const source of sources) {
     for (const sourceType of ['module', 'script']) {
