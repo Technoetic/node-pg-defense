@@ -615,16 +615,28 @@ test('v0.6.0 JS rules stay linear on adversarial inputs of at least 64 KiB', () 
   const chainResult = inspectJsSecurity(chain, 'src/big.js');
   assert.equal(chainResult.parsed, true);
   assert.ok(chainResult.findings.some((f) => f.control === '06' && RAW_DYNAMIC.test(f.message)));
-  // The earlier chain has no SQL keyword in its static text, so it is no longer a finding; the
-  // keyword check stops after 4096 characters of static text.
-  const plainChain = 'db.raw(x' + (" + '" + 'a'.repeat(95) + "'").repeat(Math.ceil(size / 100)) + ');';
+  // The earlier chain has no SQL keyword in its static text, so on a receiver that does not name
+  // a database handle it is no longer a finding; the keyword check stops after 4096 characters of
+  // static text. On a database handle the chain is walked to its last operand without a keyword.
+  const plainChain = 'res.raw(x' + (" + '" + 'a'.repeat(95) + "'").repeat(Math.ceil(size / 100)) + ');';
   assert.deepEqual(
     inspectJsSecurity(plainChain, 'src/big.js').findings.filter((f) => f.control === '06'),
     [],
   );
+  const handleChain = "db.raw('a'" + (" + '" + 'a'.repeat(95) + "'").repeat(Math.ceil(size / 100)) + ' + x);';
+  const handleResult = inspectJsSecurity(handleChain, 'src/big.js').findings.filter((f) => f.control === '06');
+  assert.equal(handleResult.length, 1);
+  assert.match(handleResult[0].message, RAW_DYNAMIC);
+  // The first chain on a receiver that needs the keyword: found first, then walked to the end.
+  const keywordChain = chain.replace('db.raw(', 'res.raw(');
+  const keywordResult = inspectJsSecurity(keywordChain, 'src/big.js').findings.filter((f) => f.control === '06');
+  assert.equal(keywordResult.length, 1);
+  assert.match(keywordResult[0].message, RAW_DYNAMIC);
   for (const text of [
     chain,
     plainChain,
+    handleChain,
+    keywordChain,
     fill('db.raw(`select ${a}`);\n'),
     fill("pdb.none('x' + n);\n"),
     fill('pdb.one(`select ${a}`, [a]);\n'),
@@ -873,26 +885,32 @@ test('SEM-08, FP-1, CLAIMS-3: generic raw and pg-promise method names need SQL-l
     assert.equal(found.length, 1, text);
     assert.match(found[0][1], re, text);
   }
-  // Keywords count only at word boundaries.
-  for (const text of [
-    "db.any('selected.' + id);",
-    "db.any('settings-' + id);",
-    "db.any('offset-' + id);",
-    "db.any('dataset.' + id);",
-    "db.raw('withdraw:' + id);",
-    "db.one('reorder.by-' + id);",
+  // Keywords count only at word boundaries. The receivers of these calls do not name a database
+  // handle (SEM-09): on db the same texts are reported without a keyword.
+  for (const [text, re] of [
+    ["bus.any('selected.' + id);", PGP_DYNAMIC],
+    ["bus.any('settings-' + id);", PGP_DYNAMIC],
+    ["bus.any('offset-' + id);", PGP_DYNAMIC],
+    ["bus.any('dataset.' + id);", PGP_DYNAMIC],
+    ["bus.raw('withdraw:' + id);", RAW_DYNAMIC],
+    ["bus.one('reorder.by-' + id);", PGP_DYNAMIC],
   ]) {
     assert.deepEqual(hits(text, '06'), [], text);
+    const onHandle = hits(text.replace('bus.', 'db.'), '06');
+    assert.equal(onHandle.length, 1, text);
+    assert.match(onHandle[0][1], re, text);
   }
   // Knex *Raw names keep the plain check, and named SQL receivers keep the generic boundary message.
   assert.match(hits('q.groupByRaw(`${col}`);', '06')[0][1], RAW_DYNAMIC);
   assert.match(hits("knex.raw('x' + y);", '06')[0][1], RAW_GENERIC);
   // At most 4096 characters of static text are read, left to right across the operands.
   const pad = 'x'.repeat(4096);
-  assert.deepEqual(hits("db.any('" + pad + " select ' + n);", '06'), []);
-  assert.deepEqual(hits("db.any('" + pad + "' + n + ' select');", '06'), []);
-  assert.equal(hits("db.any('" + 'x'.repeat(4000) + " select ' + n);", '06').length, 1);
-  assert.equal(hits("db.any('" + 'x'.repeat(2000) + "' + n + ' select');", '06').length, 1);
+  assert.deepEqual(hits("bus.any('" + pad + " select ' + n);", '06'), []);
+  assert.deepEqual(hits("bus.any('" + pad + "' + n + ' select');", '06'), []);
+  assert.equal(hits("bus.any('" + 'x'.repeat(4000) + " select ' + n);", '06').length, 1);
+  assert.equal(hits("bus.any('" + 'x'.repeat(2000) + "' + n + ' select');", '06').length, 1);
+  // The read limit belongs to the keyword check: a database handle needs no keyword.
+  assert.equal(hits("db.any('" + pad + " select ' + n);", '06').length, 1);
 });
 
 test('CLAIMS-3, FP-1: the check command reports no control 06 item for front-end event code next to real queries', (t) => {
@@ -927,6 +945,296 @@ test('CLAIMS-3, FP-1: the check command reports no control 06 item for front-end
   assert.ok(c06.evidence.every((e) => e.file !== 'public/js/ui.js'));
   for (const line of [2, 5]) {
     assert.ok(report.findings.some((f) => f.file === 'src/queries.js' && f.line === line && f.control === '06'), line);
+    assert.ok(c06.evidence.some((e) => e.file === 'src/queries.js' && e.line === line && e.detail === DETAIL_RAW), line);
+  }
+});
+
+const PGP_METHODS = ['any', 'one', 'none', 'many', 'oneOrNone', 'manyOrNone', 'multi', 'result'];
+
+// The reviewers' SEM-09 idioms on receiver r: the statement keyword sits in a constant outside
+// the call, or the call hands a fragment to a query builder. No text of these calls holds a
+// keyword of the SQL keyword check.
+function sem09Idioms(r) {
+  return [
+    [r + ".any(BASE + \" AND name = '\" + req.query.name + \"'\", [tenant]);", PGP_WITH_VALUES],
+    [r + ".any(`${BASE} AND status = '${req.query.status}'`, [tenant]);", PGP_WITH_VALUES],
+    [r + ".manyOrNone(BASE + ' OFFSET ' + req.query.offset, [tenant]);", PGP_WITH_VALUES],
+    ['q.orderBy(' + r + '.raw(`${req.query.sort} ${req.query.dir}`));', RAW_DYNAMIC],
+    ['q.where(' + r + ".raw(`lower(email) = '${req.query.email}'`));", RAW_DYNAMIC],
+    [r + '.raw(`"${col}" ILIKE \'%${term}%\'`);', RAW_DYNAMIC],
+  ];
+}
+
+// The same calls with a statement or clause keyword in their own text.
+function keywordCalls(r) {
+  return [
+    [r + ".any('SELECT * FROM t WHERE id = ' + id);", PGP_DYNAMIC],
+    [r + ".one('select * from ' + table + ' where id = $1', [id]);", PGP_WITH_VALUES],
+    [r + '.raw(`select ${col} from t`);', RAW_DYNAMIC],
+    [r + ".raw('select * from t where id in (' + marks + ')', ids);", RAW_WITH_BINDINGS],
+  ];
+}
+
+// Receivers that do not name a database handle, with the substring traps of the name check. A
+// word that only starts with db is no handle word: dbg is a debugger and dbl a double.
+const NOT_HANDLES = [
+  'client',
+  'pool',
+  'store',
+  'repo',
+  'emitter',
+  'bus',
+  'socket',
+  'ws',
+  '$db',
+  'this.$el',
+  '$(el)',
+  'jQuery(el)',
+  'feedback',
+  'sandbox',
+  'cardBody',
+  'dblclick',
+  'dblClick',
+  'dbg',
+  'ctx',
+  'connector',
+  'tasks',
+];
+
+test('SEM-09: on a receiver named like a database handle, dynamic text is reported without a SQL keyword', () => {
+  const messages = new Set();
+  const expectOne = (text, re, line = 1) => {
+    const found = hits(text, '06');
+    assert.equal(found.length, 1, text);
+    assert.equal(found[0][0], line, text);
+    assert.match(found[0][1], re, text);
+    messages.add(found[0][1]);
+  };
+
+  // The six idioms on handles that both rule families accept.
+  for (const r of ['db', 'kdb', 'trx', 'conn', 'this.db', 'Model.knex()', 'tx', 'database', 'pg']) {
+    for (const [text, re] of sem09Idioms(r)) expectOne(text, re);
+  }
+  // Every pg-promise query method on the database object and on the task and transaction context.
+  for (const m of PGP_METHODS) {
+    for (const r of ['db', 't', 'tx', 'task', 'this.db']) {
+      expectOne(r + '.' + m + "(base + ' AND id = ' + id);", PGP_DYNAMIC);
+      expectOne(r + '.' + m + '(`${base} AND id = ${id}`);', PGP_DYNAMIC);
+      expectOne(r + '.' + m + "(base + ' AND id = ' + id, [tenant]);", PGP_WITH_VALUES);
+      expectOne(r + '.' + m + '(`${base} AND org = $1 AND id = ${id}`, [org]);', PGP_WITH_VALUES);
+    }
+  }
+  // raw on a Knex instance or transaction; a bindings argument keeps the review message.
+  for (const r of ['db', 'kdb', 'trx', 'conn', 'this.db', 'Model.knex()']) {
+    expectOne(r + '.raw(`${col} desc`);', RAW_DYNAMIC);
+    expectOne(r + ".raw(col + ' desc');", RAW_DYNAMIC);
+    expectOne(r + '.raw(`${col} = ?`, [v]);', RAW_WITH_BINDINGS);
+  }
+  // One word of the name is a listed word or ends in db: the whole name, a camelCase, snake_case
+  // or digit-separated word, the last property of a member chain, or the function that a call
+  // receiver calls, also behind await.
+  for (const r of [
+    'database',
+    'Database',
+    'pg',
+    'connection',
+    'txn',
+    'transaction',
+    'pdb',
+    'pgDb',
+    'userDB',
+    'main_db',
+    'db2',
+    '_db',
+    'DB',
+    'DBHandle',
+    'dbConn',
+    'dbReader',
+    'readTx',
+    'ctx.state.db',
+    'app.locals.mainDb',
+    'strapi.db.connection',
+    "ctx['db']",
+    'getDb()',
+    'getDatabase()',
+    'em.getKnex()',
+    'pgp(cn)',
+    '(await getDb())',
+    '(await this.db)',
+  ]) {
+    expectOne(r + ".any(base + ' AND id = ' + id);", PGP_DYNAMIC);
+    expectOne(r + '.raw(`${col} desc`);', RAW_DYNAMIC);
+  }
+  // Private fields, optional chains, and the nested contexts t1 and t2 of the pg-promise guide.
+  expectOne("class Repo {\n  #db;\n  find(id) {\n    return this.#db.any(base + ' AND id = ' + id);\n  }\n}", PGP_DYNAMIC, 4);
+  expectOne("db.tx((t1) => t1.tx((t2) => t2.one(base + ' AND id = ' + id)));", PGP_DYNAMIC);
+  expectOne('db?.raw(`${col} desc`);', RAW_DYNAMIC);
+  expectOne('this.db?.any(`${base} AND id = ${id}`);', PGP_DYNAMIC);
+  // A name of 64 characters is read; a longer one is not.
+  const name64 = 'a'.repeat(62) + 'Db';
+  expectOne(name64 + '.any(q + x);', PGP_DYNAMIC);
+  assert.deepEqual(hits('a' + name64 + '.any(q + x);', '06'), []);
+
+  // No source text reaches a message: every call above got one of four fixed messages.
+  assert.equal(messages.size, 4);
+  for (const re of [RAW_DYNAMIC, RAW_WITH_BINDINGS, PGP_DYNAMIC, PGP_WITH_VALUES]) {
+    assert.equal([...messages].filter((m) => re.test(m)).length, 1);
+  }
+  const canary = [
+    "canaryHandleDb.any(canaryBase + ' AND canary_column = ' + canaryValue);",
+    'canaryHandleDb.raw(`canary_column ${canaryValue}`);',
+  ].join('\n');
+  const found = scan(canary);
+  assert.equal(found.length, 2);
+  for (const f of found) {
+    assert.deepEqual(Object.keys(f).sort(), ['control', 'detail', 'file', 'line', 'message']);
+    assert.equal(f.detail, DETAIL_RAW);
+    assert.ok(messages.has(f.message));
+  }
+  assert.ok(!/canary/i.test(JSON.stringify(found)));
+});
+
+test('SEM-09: receivers that do not name a database handle keep the SQL keyword rule', () => {
+  for (const r of NOT_HANDLES) {
+    // Quiet without a keyword: the reviewers' idioms and every generic method name.
+    for (const [text] of sem09Idioms(r)) assert.deepEqual(hits(text, '06'), [], text);
+    for (const m of [...PGP_METHODS, 'raw']) {
+      for (const text of [
+        r + '.' + m + "(base + ' AND id = ' + id);",
+        r + '.' + m + '(`${base} AND id = ${id}`, [tenant]);',
+      ]) {
+        assert.deepEqual(hits(text, '06'), [], text);
+      }
+    }
+    // Reported with a keyword, as before.
+    for (const [text, re] of keywordCalls(r)) {
+      const found = hits(text, '06');
+      assert.equal(found.length, 1, text);
+      assert.match(found[0][1], re, text);
+    }
+  }
+  // The same keyword texts on a handle get the same messages.
+  for (const [text, re] of keywordCalls('db')) assert.match(hits(text, '06')[0][1], re, text);
+
+  // t and task are the pg-promise context names: in lowercase, the only word of the name of a
+  // receiver that is not a call, and only for the pg-promise methods. t.raw(key) is next-intl's
+  // message lookup and minified front-end code calls jQuery through t(...).
+  for (const text of [
+    't.raw(`${section}.items`);',
+    "task.raw(prefix + '.title');",
+    "t(el).one('click.' + ns, handler);",
+    "task(job).any(prefix + '-' + id);",
+    "T.one(prefix + '.' + id);",
+    "Task.result(prefix + '-' + id);",
+    "tt.one('click.' + ns, handler);",
+    "subtask.any(prefix + '-' + id);",
+    "taskList.any(prefix + '-' + id);",
+  ]) {
+    assert.deepEqual(hits(text, '06'), [], text);
+  }
+  assert.match(hits('t.raw(`select ${col} from t`);', '06')[0][1], RAW_DYNAMIC);
+  // A receiver goes by its last name only: a member chain by its last property, and a computed
+  // property that is not a string, a call of a call and this have no name.
+  for (const text of [
+    "db.events.many(prefix + '.' + id, 2, handler);",
+    "handles[name].any(base + ' AND id = ' + id);",
+    "getDb()().any(base + ' AND id = ' + id);",
+    "this.raw(col + ' desc');",
+  ]) {
+    assert.deepEqual(hits(text, '06'), [], text);
+  }
+  // Static text and placeholders stay quiet on a handle, and so does a non-call form.
+  for (const text of [
+    "db.any('name-' + 'suffix');",
+    'db.any(text, [id]);',
+    'db.any(`fixed text`);',
+    "db.raw('lower(email)');",
+    'const r = db.raw`${col} desc`;',
+  ]) {
+    assert.deepEqual(hits(text, '06'), [], text);
+  }
+});
+
+test('SEM-09: pg-promise formatting helper output stays exempt on a database handle without a SQL keyword', () => {
+  for (const text of [
+    "db.none(pgp.helpers.insert(rows, cs) + ' ON CONFLICT DO NOTHING');",
+    "t.none(pgp.helpers.insert(rows, cs) + ' ON CONFLICT (id) DO NOTHING');",
+    'tx.none(`${pgp.helpers.insert(rows, cs)} ON CONFLICT DO NOTHING`);',
+    "task.none(this.pgp.helpers.insert(rows, cs) + ' ON CONFLICT (' + this.pgp.as.name(col) + ') DO NOTHING');",
+    "const { helpers, as } = pgp;\nthis.db.none(helpers.insert(rows, cs) + ' ON CONFLICT (' + as.name(col) + ') DO NOTHING');",
+    "db.result(pgp.helpers.insert(rows, cs) + ' ON CONFLICT DO NOTHING', undefined, (r) => r.rowCount);",
+  ]) {
+    assert.deepEqual(hits(text, '06'), [], text);
+  }
+  // Still reported on a handle, now without a keyword: another dynamic operand, helper output next
+  // to a values argument, an open value, and the Knex raw rule, which has no exemption. A variable
+  // is a dynamic operand even when it holds as.format output: the scanner does not follow it.
+  for (const [text, re] of [
+    ["db.none(pgp.helpers.insert(rows, cs) + ' ON CONFLICT (' + col + ') DO NOTHING');", PGP_DYNAMIC],
+    ["db.none(pgp.helpers.insert(rows, cs) + ' ON CONFLICT DO NOTHING', [x]);", PGP_WITH_VALUES],
+    ["t.none(pgp.helpers.insert(rows, cs) + ' ON CONFLICT (' + pgp.as.value(col) + ') DO NOTHING');", PGP_DYNAMIC],
+    ["trx.raw(pgp.helpers.insert(rows, cs) + ' ON CONFLICT DO NOTHING');", RAW_DYNAMIC],
+    ["db.none(pgp.helpers.update(row, ['val'], 'items') + condition);", PGP_DYNAMIC],
+  ]) {
+    const found = hits(text, '06');
+    assert.equal(found.length, 1, text);
+    assert.match(found[0][1], re, text);
+  }
+  // On a receiver that does not name a handle these keyword-free texts stay quiet, as before.
+  for (const text of [
+    "repo.none(pgp.helpers.insert(rows, cs) + ' ON CONFLICT (' + col + ') DO NOTHING');",
+    "repo.none(pgp.helpers.insert(rows, cs) + ' ON CONFLICT DO NOTHING', [x]);",
+  ]) {
+    assert.deepEqual(hits(text, '06'), [], text);
+  }
+});
+
+test('SEM-09: the check command reports keyword-free dynamic text on database handles and stays content-free', (t) => {
+  const handle = 'canarySem09Db';
+  const column = 'canary_sem09_column';
+  const queries = [
+    'function list(' + handle + ', base, req, tenant) {',
+    '  return ' + handle + '.any(base + " AND ' + column + " = '\" + req.query.name + \"'\", [tenant]);",
+    '}',
+    'function sorted(kdb, req) {',
+    "  return kdb('users').orderBy(kdb.raw(`${req.query.sort} ${req.query.dir}`));",
+    '}',
+    'function count(db, base, req) {',
+    '  return db.tx((t) => t.one(`${base} AND ' + column + ' = ${req.query.value}`));',
+    '}',
+    'module.exports = { list, sorted, count };',
+  ].join('\n');
+  const ui = [
+    "$(document).one('click.menu-' + id, onClose);",
+    "feedback.one('" + column + ".' + id, onDone);",
+    't.raw(`${section}.' + column + '`);',
+    "sandbox.raw('<p>' + html + '</p>');",
+    "emitter.many('job.' + jobId, 1, onDone);",
+  ].join('\n');
+  const dir = writeProject(t, {
+    'package.json': JSON.stringify({ name: 'v060-js-sem09', dependencies: { pg: '^8.13.0' } }),
+    'public/js/ui.js': ui,
+    'src/queries.js': queries,
+  });
+  const r = spawnSync(process.execPath, [cli, 'check', '--project', dir, '--json'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  for (const canary of [handle, column]) assert.ok(!r.stdout.includes(canary), canary);
+  const report = JSON.parse(r.stdout);
+  assert.deepEqual(
+    report.findings.filter((f) => f.file === 'public/js/ui.js'),
+    [],
+  );
+  const c06 = report.controls.find((c) => c.id === '06');
+  assert.ok(c06.evidence.every((e) => e.file !== 'public/js/ui.js'));
+  for (const [line, re] of [
+    [2, PGP_WITH_VALUES],
+    [5, RAW_DYNAMIC],
+    [8, PGP_DYNAMIC],
+  ]) {
+    assert.ok(
+      report.findings.some((f) => f.file === 'src/queries.js' && f.line === line && f.control === '06' && re.test(f.message)),
+      line,
+    );
     assert.ok(c06.evidence.some((e) => e.file === 'src/queries.js' && e.line === line && e.detail === DETAIL_RAW), line);
   }
 });
@@ -974,8 +1282,13 @@ test('FP-2: pg-promise formatting helper output spliced into a query without a v
     assert.match(found[0][1], re, text);
   }
   // Only the call's own literal operands and template parts are static text. When every SQL word
-  // sits inside another call, the text does not look like SQL here and is not reported.
-  assert.deepEqual(hits("db.none(pgp.helpers.update(row, cs) + pgp.as.format(' WHERE id = ' + id));", '06'), []);
+  // sits inside another call, the text does not look like SQL here and is not reported, unless
+  // the receiver names a database handle (SEM-09): as.format with a spliced template is dynamic.
+  assert.deepEqual(hits("repo.none(pgp.helpers.update(row, cs) + pgp.as.format(' WHERE id = ' + id));", '06'), []);
+  assert.match(
+    hits("db.none(pgp.helpers.update(row, cs) + pgp.as.format(' WHERE id = ' + id));", '06')[0][1],
+    PGP_DYNAMIC,
+  );
   // The Knex raw rule does not take the pg-promise exemption.
   assert.match(hits("trx.raw(pgp.helpers.insert(rows, cs) + ' RETURNING id');", '06')[0][1], RAW_DYNAMIC);
 });
@@ -999,21 +1312,52 @@ test('v0.6.0 audit fixes in js-scan stay linear on adversarial inputs of at leas
     inspectJsSecurity(text, file).findings.filter((f) => f.control === '36').map((f) => f.line);
 
   // SQL keyword check: huge static text, many calls each over the read limit, whitespace runs
-  // after ORDER, and template quasis. None of these hold a keyword in the first 4096 characters.
+  // after ORDER, and template quasis. None of these hold a keyword in the first 4096 characters,
+  // and their receivers do not name a database handle.
   for (const text of [
-    "db.any('" + 'x'.repeat(size) + "' + n);",
-    'db.any(`' + 'x'.repeat(size) + '${n}`);',
-    fill("db.any('" + 'x'.repeat(5000) + "' + n);\n"),
-    "db.any('order" + ' '.repeat(size) + "by ' + n);",
-    "db.raw(n + '" + fill('orde ') + "');",
-    'db.one(`' + fill('${n}xx') + '`);',
+    "bus.any('" + 'x'.repeat(size) + "' + n);",
+    'bus.any(`' + 'x'.repeat(size) + '${n}`);',
+    fill("bus.any('" + 'x'.repeat(5000) + "' + n);\n"),
+    "bus.any('order" + ' '.repeat(size) + "by ' + n);",
+    "res.raw(n + '" + fill('orde ') + "');",
+    'bus.one(`' + fill('${n}xx') + '`);',
     fill("$(document).one('click.menu-' + id, onClose);\n"),
   ]) {
     assert.deepEqual(timeLinear('keyword ' + text.slice(0, 16), text, findings06), [], text.slice(0, 16));
   }
+  // SEM-09 receiver names. On a database handle the same shapes are reported without a keyword:
+  // one finding per call, and a chain without a dynamic operand is walked to its end.
+  const perLine = (text) => text.split('\n').length - 1;
+  const literalChain = "db.any('a'" + (" + '" + 'a'.repeat(95) + "'").repeat(Math.ceil(size / 100)) + ');';
+  const overLimit = fill("db.any('" + 'x'.repeat(5000) + "' + n);\n");
+  const contextCalls = fill('t.none(q + x);\n');
+  // Names of 64 characters are read (many capitals, many words); 65 characters are not.
+  const capitals = fill('A'.repeat(61) + 'aDb.any(q + x);\n');
+  const words = fill('a_'.repeat(31) + 'db.any(q + x);\n');
+  const tooLong = fill('a'.repeat(63) + 'Db.any(q + x);\n');
+  for (const [text, count] of [
+    ["db.any('" + 'x'.repeat(size) + "' + n);", 1],
+    ['db.any(`' + 'x'.repeat(size) + '${n}`);', 1],
+    [overLimit, perLine(overLimit)],
+    ["db.raw(n + '" + fill('orde ') + "');", 1],
+    ['db.one(`' + fill('${n}xx') + '`);', 1],
+    [contextCalls, perLine(contextCalls)],
+    [literalChain, 0],
+    [capitals, perLine(capitals)],
+    [words, perLine(words)],
+    [tooLong, 0],
+    ['d'.repeat(size) + 'b.any(q + x);', 0],
+    // A long member chain goes by its last property; a call of a call has no name.
+    ['a' + '.b'.repeat(size / 2) + '.db.any(q + x);', 1],
+    ['getDb' + '()'.repeat(size / 2) + '.any(q + x);', 0],
+  ]) {
+    assert.equal(timeLinear('handle ' + text.slice(0, 16), text, findings06).length, count, text.slice(0, 16));
+  }
   // A keyword after a long run of operands that are all read: every call is still found.
   const many = fill("db.any('select * from t where a = ' + a);\n");
   assert.equal(timeLinear('keyword many', many, findings06).length, many.split('\n').length - 1);
+  const manyKeyword = fill("bus.any('select * from t where a = ' + a);\n");
+  assert.equal(timeLinear('keyword many, no handle', manyKeyword, findings06).length, perLine(manyKeyword));
 
   // pg-promise helper operands: long chains and templates of formatting calls, and as.format
   // templates that are each read once.
