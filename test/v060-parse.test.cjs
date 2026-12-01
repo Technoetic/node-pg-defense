@@ -14,7 +14,11 @@
 // parse always gets the manual-review finding. R3D-1: one parse may take STEPS_PER_CHARACTER
 // steps for every character of its text, which bounds work that acorn repeats. R3D-2: the
 // closing brace of a unicode escape is not searched for again and again. R3D-3: the label limit
-// is checked where an entry is added to the label list, not for every statement.
+// is checked where an entry is added to the label list, not for every statement. R3E-LIM-2: a
+// refusal by a limit or by the stack is final, and the text is not read again as a script.
+// R3E-LIM-3 and R3E-LIM-4: the review finding is for files that are not empty, whatever their
+// extension, unless the codemod analysis already asks for a review. R3E-VAR-1: that no var-style
+// declaration reaches the walk of the bundled parser is counted, not only timed.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -27,7 +31,7 @@ const jsParse = require('../lib/js-parse.cjs');
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 const { analyzeSource } = require('../lib/refactor.cjs');
 
-const { parse, MAX_SCOPE_DEPTH, MAX_LABEL_DEPTH, MAX_CLASS_DEPTH, STEPS_PER_CHARACTER } = jsParse;
+const { parse, isParseLimit, MAX_SCOPE_DEPTH, MAX_LABEL_DEPTH, MAX_CLASS_DEPTH, STEPS_PER_CHARACTER } = jsParse;
 const root = path.resolve(__dirname, '..');
 const jsParseModule = path.join(root, 'lib', 'js-parse.cjs');
 const jsScanModule = path.join(root, 'lib', 'js-scan.cjs');
@@ -907,6 +911,23 @@ test('R3-PAR-1: more open scopes, labels and loops, or class bodies than the lim
     best[0] < 2.5 * best[1] + 50,
     'var declarations took ' + Math.round(best[0]) + ' ms inside the nested blocks and ' + Math.round(best[1]) + ' ms without them',
   );
+  // The same property without a clock (R3E-VAR-1): none of the var declarations of that input
+  // reaches the declareName of the bundled parser, whose walk over the open scopes the count
+  // replaces. The lexical name and the function of every nested block do reach it.
+  const stockDeclareName = acorn.Parser.prototype.declareName;
+  const reached = { varStyle: 0, other: 0 };
+  acorn.Parser.prototype.declareName = function (name, bindingType, pos) {
+    reached[bindingType === 1 ? 'varStyle' : 'other'] += 1;
+    return stockDeclareName.call(this, name, bindingType, pos);
+  };
+  try {
+    for (const sourceType of ['script', 'module']) {
+      parse(nestedSiblings, { ecmaVersion: 'latest', sourceType });
+    }
+  } finally {
+    acorn.Parser.prototype.declareName = stockDeclareName;
+  }
+  assert.deepEqual(reached, { varStyle: 0, other: 2 * 2 * (MAX_SCOPE_DEPTH - 2) });
 
   // A labelled statement is checked against a set of the open label names instead of a scan of
   // the open labels. The verdicts, the trees (label kinds decide what break and continue may
@@ -1086,6 +1107,54 @@ test('R3D-1, R3D-2: a parse that repeats work goes over the step budget, dense t
   );
 });
 
+test('R3E-LIM-2: a refusal by a limit, the step budget or the stack is final, and the text is not read again as a script', () => {
+  const LF = String.fromCharCode(10);
+  const options = { ecmaVersion: 'latest', locations: true };
+  // Read as a module, line 2 is an await expression, nested blocks, a query call and a division.
+  // Read as a script, everything from the second slash to the last one is a single regular
+  // expression literal, so the blocks and the call are not code at all.
+  const twoReadings = (nest) =>
+    'const db = globalThis.db, id = 1, b = 1, c = 1, g = 1;' + LF + 'await /a/ /b; ' + nest + " db.any('SELECT * FROM t WHERE id = ' + id); c/g;" + LF;
+  const blocks = (n) => '{'.repeat(n) + '}'.repeat(n);
+  const within = twoReadings(blocks(MAX_SCOPE_DEPTH - 1));
+  assert.doesNotThrow(() => parse(within, { ...options, sourceType: 'module' }));
+  const scannedWithin = inspectJsSecurity(within, 'src/two.js');
+  assert.equal(scannedWithin.parsed, true);
+  assert.ok(scannedWithin.findings.some((f) => f.control === '06' && f.line === 2));
+
+  const refusals = [
+    ['scopes', blocks(MAX_SCOPE_DEPTH)],
+    ['labels', Array.from({ length: MAX_LABEL_DEPTH + 1 }, (_, i) => 'l' + i + ':').join('') + ';'],
+    ['class bodies', 'x = ' + 'class{['.repeat(MAX_CLASS_DEPTH) + 'class{}' + '](){}}'.repeat(MAX_CLASS_DEPTH) + ';'],
+    ['steps', ('[' + 'x=0,'.repeat(8)).repeat(600) + 'y' + ']=0'.repeat(600) + ';'],
+    ['stack', 'x = ' + '('.repeat(20000) + '0' + ')'.repeat(20000) + ';'],
+  ];
+  for (const [label, nest] of refusals) {
+    const source = twoReadings(nest);
+    // The module reading is refused and marked; the script reading would parse.
+    assert.throws(
+      () => parse(source, { ...options, sourceType: 'module' }),
+      (error) => error instanceof SyntaxError && isParseLimit(error),
+      label,
+    );
+    assert.doesNotThrow(() => parse(source, { ...options, sourceType: 'script' }), label);
+    // Neither caller takes the script reading: the scanner falls back to its line rules and the
+    // codemod analysis asks for a review and plans nothing.
+    assert.equal(inspectJsSecurity(source, 'src/two.js').parsed, false, label);
+    const analysis = analyzeSource(source, 'two.js');
+    assert.deepEqual(analysis.edits, [], label);
+    assert.ok(analysis.findings.some((f) => f.message.includes('could not be parsed')), label);
+  }
+  // An ordinary syntax error is not a limit, and the other reading is still tried after it.
+  assert.throws(
+    () => parse('with (x) y;', { ...options, sourceType: 'module' }),
+    (error) => error instanceof SyntaxError && !isParseLimit(error),
+  );
+  assert.equal(inspectJsSecurity('with (x) y;', 'src/with.js').parsed, true);
+  assert.equal(isParseLimit(new SyntaxError('x')), false);
+  assert.equal(isParseLimit(null), false);
+});
+
 // Runs in a child process: replaces the scanner by one that reports it could not parse, then
 // runs the check command of scripts/pg-defense.cjs on the project and prints the findings.
 // No double quote or backslash in here: the source of this function is passed on a command line.
@@ -1104,6 +1173,10 @@ test('R3B-LIM-2: a JavaScript file the scanner could not parse gets the manual-r
     'package.json': JSON.stringify({ name: 'v060-parse-fixture', dependencies: { pg: '^8.13.0' } }),
     'src/a.js': 'const value = 1;' + LF + 'module.exports = { value };' + LF,
     'src/b.ts': 'export const value: number = 1;' + LF,
+    'src/c.cjsx': 'const value = 1;' + LF + 'module.exports = { value };' + LF,
+    'src/d.jsx': 'const value = 1;' + LF,
+    'src/empty.js': '',
+    'src/empty.mjs': '',
   };
   for (const [rel, content] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
@@ -1123,8 +1196,10 @@ test('R3B-LIM-2: a JavaScript file the scanner could not parse gets the manual-r
   const review = (f) => f.control === '01' && /could not be parsed/.test(f.message);
   assert.deepEqual(findingsWith('real').filter(review), []);
   const stubbed = findingsWith('stub').filter(review);
-  // One finding for the .js file; the .ts file keeps its own TypeScript review finding.
-  assert.deepEqual(stubbed.map((f) => [f.file, f.line]), [['src/a.js', 1]]);
+  // One finding for every file that is not empty and has no review finding of its own: the
+  // .ts and .jsx files keep the TypeScript and JSX finding, and nothing failed to parse in an
+  // empty file.
+  assert.deepEqual(stubbed.map((f) => f.file + ':' + f.line).sort(), ['src/a.js:1', 'src/c.cjsx:1']);
 });
 
 // Runs in a child process started with --expose-gc: builds each input, parses it once with
@@ -1276,7 +1351,7 @@ test('LIN-5: one scope with many names, one export list, one regex of same-named
 });
 
 test('LIN-5: lib/js-parse.cjs is the only module under lib/ and scripts/ that loads or drives the parser', () => {
-  assert.deepEqual(Object.keys(jsParse), ['parse', 'MAX_SCOPE_DEPTH', 'MAX_LABEL_DEPTH', 'MAX_CLASS_DEPTH', 'STEPS_PER_CHARACTER']);
+  assert.deepEqual(Object.keys(jsParse), ['parse', 'isParseLimit', 'MAX_SCOPE_DEPTH', 'MAX_LABEL_DEPTH', 'MAX_CLASS_DEPTH', 'STEPS_PER_CHARACTER']);
   const loadsParser = /require\(\s{0,8}['"][^'"\n]{0,200}acorn[^'"\n]{0,200}['"]\s{0,8}\)/;
   const drivesParser = /\bacorn\s{0,8}\.\s{0,8}(?:parse|parseExpressionAt|tokenizer|Parser)\b/;
   const usesWrapper = /require\(\s{0,8}['"]\.\/js-parse\.cjs['"]\s{0,8}\)/;
@@ -1325,6 +1400,8 @@ test('LIN-5: the scope internals that lib/js-parse.cjs relies on are those of th
   assert.ok(has('return (scope.flags & SCOPE_FUNCTION) || !this.inModule && (scope.flags & SCOPE_TOP)'));
   assert.ok(has("if (redeclared) { this.raiseRecoverable(pos, (\"Identifier '\" + name + \"' has already been declared\")); }"));
   assert.ok(has('pp$4.raiseRecoverable = pp$4.raise;'));
+  // The message with which acorn reports an exhausted stack; the wrapper marks it as a limit.
+  assert.ok(has('{ this.raise(this.start, "Not enough stack space to parse input"); }'));
   assert.ok(has('this.scopeStack.pop();'));
   // enterScope reads this.inModule, which the constructor sets before it opens the first scope.
   const lineOf = (text) => code.findIndex((line) => line.includes(text));
