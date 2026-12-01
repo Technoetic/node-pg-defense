@@ -872,14 +872,20 @@ test('CLAIMS-5 / PLAT-4: committed libpq client files are read at the root and o
 // 11) Docs for the v0.6.0 audit fixes in the scanner modules
 // ---------------------------------------------------------------------------------------------
 
-test('control 36 text and the docs describe Sequelize dialectOptions.ssl, unrecognised PGSSLMODE values and COPY FROM stdin data', () => {
+test('control 36 text and the docs describe the Sequelize ssl key per major, unrecognised PGSSLMODE values and COPY FROM stdin rows', () => {
   const action36 = byId(assessControls([]), '36').action;
-  // Sequelize passes dialectOptions.ssl to node-postgres; its top-level ssl option never reaches it.
-  assert.match(action36, /최상위 ssl이 아니라 dialectOptions\.ssl: false/);
+  // Sequelize v6 passes dialectOptions.ssl to node-postgres and drops its top-level ssl option;
+  // Sequelize v7 (@sequelize/core) passes the top-level ssl option.
+  assert.match(action36, /Sequelize v6는 node-postgres에 전달되지 않는 최상위 ssl이 아니라 dialectOptions\.ssl: false/);
+  assert.match(action36, /Sequelize v7\(@sequelize\/core\)은 최상위 ssl: false/);
   // node-postgres ignores a PGSSLMODE value it does not recognise and connects without TLS.
   assert.match(action36, /인식하지 못한 PGSSLMODE 값[^.]*TLS 없이 연결/);
   const controlsMd = readDoc('docs/controls.md');
   assert.ok(controlsMd.includes('| 36 | 전송 TLS와 인증서 검증 | 코드 검토 | ' + action36 + ' |'));
-  assert.match(controlsMd, /psql `COPY \.\.\. FROM stdin` 뒤의 데이터 블록\(`\\\.` 줄까지\)을 SQL 문장이 아닌 데이터로 보고 건너뛴다/);
+  // The rows of a COPY ... FROM stdin block are cut off from the statements around them and are
+  // still scanned: psql runs them as SQL when the COPY itself fails.
+  assert.match(controlsMd, /psql `COPY \.\.\. FROM stdin` 뒤의 데이터 블록\(`\\\.` 줄까지\)을 앞뒤 문장과 끊어 읽으므로/);
+  assert.match(controlsMd, /블록의 행은 건너뛰지 않고 그대로 문장 검사를 받는다/);
+  assert.doesNotMatch(controlsMd, /SQL 문장이 아닌 데이터로 보고 건너뛴다/);
   assert.match(readDoc('README.md'), /node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값/);
 });
