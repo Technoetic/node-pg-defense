@@ -1024,6 +1024,16 @@ test('R3-PAR-1: more open scopes, labels and loops, or class bodies than the lim
     'constructor: toString: ;',
     String.fromCharCode(92) + 'u0061: a: ;',
     'a: ' + String.fromCharCode(92) + 'u{61}: ;',
+    // When a function body, an arrow body or a class static block ends, the list around it is the
+    // current list again, with the names that were open in it.
+    'a:{()=>{};a:;}',
+    'a:{()=>{}}a:;',
+    'a:{()=>{}}break a;',
+    'a:{(function(){});a:;}',
+    'a:{x = class { static { b: ; } }; a:;}',
+    'a:{x = class { static { a: ; } }; break a;}',
+    // A label that is already open, as the 129th entry: acorn reports the duplicate.
+    'a:' + 'while(0)'.repeat(MAX_LABEL_DEPTH - 1) + 'a:;',
   ];
   for (const source of labelled) {
     for (const sourceType of ['module', 'script', 'commonjs']) {
@@ -1400,6 +1410,88 @@ test('R3G-1, R3G-2, R3G-3: patterns and holes that hold no name are counted, a l
     for (const sourceType of ['script', 'module']) {
       const parseOptions = { ...options, sourceType };
       assert.equal(verdict(parse, source, parseOptions), verdict(acorn.parse, source, parseOptions), sourceType + ': ' + source.slice(0, 16));
+    }
+  }
+});
+
+test('R3G-1: the step budget counts tokens, nodes, simple targets, patterns, holes and declarations, and a parse is refused exactly when that count goes over the budget', () => {
+  // The same events counted on the bundled parser.
+  let steps = 0;
+  const Counting = acorn.Parser.extend(
+    (Base) =>
+      class extends Base {
+        finishToken(type, value) {
+          steps += 1;
+          return super.finishToken(type, value);
+        }
+        finishNode(node, type) {
+          steps += 1;
+          return super.finishNode(node, type);
+        }
+        finishNodeAt(node, type, pos, loc) {
+          steps += 1;
+          return super.finishNodeAt(node, type, pos, loc);
+        }
+        checkLValSimple(expr, bindingType, checkClashes) {
+          steps += 1;
+          return super.checkLValSimple(expr, bindingType, checkClashes);
+        }
+        checkLValPattern(expr, bindingType, checkClashes) {
+          if (expr.type === 'ArrayPattern') steps += 1 + expr.elements.filter((element) => !element).length;
+          else if (expr.type === 'ObjectPattern') steps += 1;
+          return super.checkLValPattern(expr, bindingType, checkClashes);
+        }
+        declareName(name, bindingType, pos) {
+          steps += 1;
+          return super.declareName(name, bindingType, pos);
+        }
+      },
+  );
+  const budget = (source) => Math.max(65536, STEPS_PER_CHARACTER * source.length);
+  const count = (source, options) => {
+    steps = 0;
+    Counting.parse(source, options);
+    return steps;
+  };
+  const refused = (source, options) => {
+    try {
+      parse(source, options);
+      return false;
+    } catch (error) {
+      if (isParseLimit(error)) return true;
+      throw error;
+    }
+  };
+  // Nests of assignment patterns with a default on every level, with names, holes, empty object
+  // patterns or empty array patterns innermost, and the parameters of an arrow function.
+  const nest = (depth, element, width) => '['.repeat(depth) + element.repeat(width) + ']=0'.repeat(depth) + ';';
+  const shapes = {
+    names: (d) => nest(d, 'a,', 6),
+    holes: (d) => nest(d, ',', 12),
+    'empty objects': (d) => nest(d, '{},', 6),
+    'empty arrays': (d) => nest(d, '[],', 6),
+    // Arrow parameters: read as an expression first (the targets are checked again at every
+    // level), then declared once each.
+    'arrow parameters': (d) => 'x = (' + '['.repeat(d) + 'a,b,c,d,e,f,' + ']=0'.repeat(d) + ') => 0;',
+  };
+  for (const sourceType of ['module', 'script']) {
+    const options = { ecmaVersion: 'latest', sourceType };
+    for (const [label, shape] of Object.entries(shapes)) {
+      // The smallest depth whose count goes over the budget, then both sides of that edge.
+      let low = 1;
+      let high = 600;
+      assert.ok(count(shape(low), options) <= budget(shape(low)), label);
+      assert.ok(count(shape(high), options) > budget(shape(high)), label);
+      while (high - low > 1) {
+        const middle = Math.floor((low + high) / 2);
+        if (count(shape(middle), options) > budget(shape(middle))) high = middle;
+        else low = middle;
+      }
+      for (const depth of [low - 1, low, high, high + 1]) {
+        const source = shape(depth);
+        const over = count(source, options) > budget(source);
+        assert.equal(refused(source, options), over, sourceType + ', ' + label + ', depth ' + depth);
+      }
     }
   }
 });
