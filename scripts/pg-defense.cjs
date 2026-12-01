@@ -174,6 +174,18 @@ function runDefense(command, project) {
     }
     const result = analyzeSource(f.text, f.path);
     for (const r of result.findings) pushFinding(f.path, r.control, r.line, r.message);
+    // The scanner and the codemod analysis parse the file separately, and at the edge of the
+    // stack one can fail where the other succeeds. When the scanner could not read the tree of
+    // a file that is not empty, its tree rules did not run: unless the analysis already asks
+    // for a review of the file (it could not parse it either, or it is TypeScript or JSX), the
+    // file gets the manual-review finding whatever the other parse did.
+    if (
+      !jsSec.parsed &&
+      f.text !== '' &&
+      !result.findings.some((r) => /could not be parsed|require a project-aware review/.test(r.message))
+    ) {
+      pushFinding(f.path, '01', 1, 'The JavaScript source could not be parsed; review it manually.');
+    }
     if (!result.edits.length) continue;
     if (hasUnicodeHazard) {
       pushFinding(
@@ -212,6 +224,19 @@ function runDefense(command, project) {
       continue;
     }
     const replay = analyzeSource(after, f.path);
+    // The edited text is parsed again to check the edit. That parse can stop at a limit, at the
+    // step budget or at the stack where the parse of the original did not, because the edit
+    // adds a few tokens. The edit is then not planned and the file is left for a manual review;
+    // any other failure of the check is a fault of the edit and stops the run.
+    if (replay.parseLimit) {
+      pushFinding(
+        f.path,
+        '01',
+        result.edits[0].line,
+        'Automatic edit skipped because the edited source could not be checked within the parser limits; review it manually.',
+      );
+      continue;
+    }
     if (replay.edits.length || replay.findings.some((x) => /could not be parsed/.test(x.message)))
       throw Error('Edit validation failed for ' + f.path);
     changes.push({ path: f.path, before: f.text, after });
