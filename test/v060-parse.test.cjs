@@ -897,6 +897,76 @@ test('R3-PAR-1: more open scopes, labels and loops, or class bodies than the lim
     best[0] < 2.5 * best[1] + 50,
     'var declarations took ' + Math.round(best[0]) + ' ms inside the nested blocks and ' + Math.round(best[1]) + ' ms without them',
   );
+
+  // A labelled statement is checked against a set of the open label names instead of a scan of
+  // the open labels. The verdicts, the trees (label kinds decide what break and continue may
+  // name) and the errors are those of stock acorn.
+  const labelled = [
+    'a: a: ;',
+    'a: b: a: ;',
+    'a: { a: ; }',
+    'a: ; a: ;',
+    'a: { b: ; } b: ;',
+    'a: function f(){ a: ; }',
+    'a: (function(){ a: ; });',
+    'a: (() => { a: ; });',
+    'a: class C { static { a: ; } }',
+    'a: class C { m(){ a: ; } }',
+    'a: b: while (0) { continue a; }',
+    'a: b: { continue a; }',
+    'a: while (0) { b: { continue b; } }',
+    'a: b: for (;;) { break a; continue b; }',
+    'a: switch (0) { case 0: break a; }',
+    'a: switch (0) { case 0: continue a; }',
+    'a: b: switch (0) { default: break b; }',
+    'a: { break a; } break a;',
+    'a: while (0) { function f(){ break a; } }',
+    'a: while (0) { (() => { continue a; }); }',
+    'while (0) { a: { continue; } }',
+    'a: do b: for (;;) continue a; while (0);',
+    'x: y: z: x: ;',
+    'x: y: z: { x: ; }',
+    'yield: ;',
+    'await: ;',
+    'async: ;',
+    'let: ;',
+    'a: function* g(){ a: yield; }',
+    'a: if (1) b: ; else a: ;',
+    'a: if (1) b: ; else b: ;',
+    'a: try { a: ; } catch (e) { a: ; } finally { a: ; }',
+    'a: try { b: ; } catch (e) { b: ; } finally { b: ; }',
+    'a: with (x) a: ;',
+  ];
+  for (const source of labelled) {
+    for (const sourceType of ['module', 'script', 'commonjs']) {
+      const verdict = (parseFn) => {
+        try {
+          return JSON.stringify(parseFn(source, { ecmaVersion: 'latest', sourceType, locations: true }));
+        } catch (error) {
+          return error.constructor.name + ': ' + error.message + ' @' + error.pos + '/' + error.raisedAt;
+        }
+      };
+      assert.equal(verdict(parse), verdict(acorn.parse), sourceType + ': ' + source);
+    }
+  }
+  // Labelled statements under the largest number of labels that may be open cost about what the
+  // same statements cost with no label around them. (At this depth stock acorn stays within the
+  // factor too; the limit is what keeps it there, and the set keeps the cost level below it.)
+  const chain = 'abcdefghijklmnopqrstuvwxyz'.split('').join(':') + ':;';
+  const statements = chain.repeat(3 * 1024);
+  const underLabels = Array.from({ length: MAX_LABEL_DEPTH - 26 }, (_, i) => 'L' + i + ':').join('') + '{' + statements + '}';
+  const bestLabels = [Infinity, Infinity];
+  for (let round = 0; round < 3; round += 1) {
+    [underLabels, statements].forEach((source, i) => {
+      const [ms, failed] = timed(source);
+      assert.equal(failed, null);
+      bestLabels[i] = Math.min(bestLabels[i], ms);
+    });
+  }
+  assert.ok(
+    bestLabels[0] < 2.5 * bestLabels[1] + 50,
+    'labelled statements took ' + Math.round(bestLabels[0]) + ' ms under the open labels and ' + Math.round(bestLabels[1]) + ' ms without them',
+  );
 });
 
 // Runs in a child process: replaces the scanner by one that reports it could not parse, then
@@ -1149,6 +1219,19 @@ test('LIN-5: the scope internals that lib/js-parse.cjs relies on are those of th
   assert.ok(has('if (bindingType === BIND_LEXICAL) {'));
   assert.ok(has('} else if (bindingType === BIND_SIMPLE_CATCH) {'));
   assert.ok(has('} else if (bindingType === BIND_FUNCTION) {'));
+  // parseLabeledStatement is answered by the wrapper with a set for the duplicate check; these
+  // are the lines of acorn's method that it repeats.
+  assert.ok(has('pp$8.parseLabeledStatement = function(node, maybeName, expr, context) {'));
+  assert.ok(has('if (label.name === maybeName)'));
+  assert.ok(has("{ this.raise(expr.start, \"Label '\" + maybeName + \"' is already declared\");"));
+  assert.ok(has('var kind = this.type.isLoop ? "loop" : this.type === types$1._switch ? "switch" : null;'));
+  assert.ok(has('if (label$1.statementStart === node.start) {'));
+  assert.ok(has('label$1.statementStart = this.start;'));
+  assert.ok(has('label$1.kind = kind;'));
+  assert.ok(has('this.labels.push({name: maybeName, kind: kind, statementStart: this.start});'));
+  assert.ok(has('node.body = this.parseStatement(context ? context.indexOf("label") === -1 ? context + "label" : context : "label");'));
+  assert.ok(has('return this.finishNode(node, "LabeledStatement")'));
+  assert.ok(has('var loopLabel = {kind: "loop"}, switchLabel = {kind: "switch"};'));
   // The two stacks whose depth the wrapper limits besides the scope stack: one entry per open
   // class body, and one per open label, loop or switch statement of the current function body.
   assert.ok(has('this.privateNameStack.push(element);'));
