@@ -1496,6 +1496,52 @@ test('R3G-1: the step budget counts tokens, nodes, simple targets, patterns, hol
   }
 });
 
+test('R3I: the message of an error is tested for an exhausted stack as acorn tests it, in linear time', () => {
+  const LF = String.fromCharCode(10);
+  const CR = String.fromCharCode(13);
+  const options = { ecmaVersion: 'latest', locations: true };
+  const failure = (parseFn, source, sourceType) => {
+    try {
+      parseFn(source, { ...options, sourceType });
+    } catch (error) {
+      return [error.constructor.name, error.message, error.pos, error.raisedAt].join(' | ');
+    }
+    return 'parses';
+  };
+  // Names and labels that put the words stack, exceeded and overflow into a message in different
+  // orders, cases and company; acorn turns the message into its message for an exhausted stack
+  // only when a word stack comes first. The wrapper must give the same error for every one.
+  const names = [
+    'stack$overflow', 'Stack$Exceeded', '$stack$overflow$', 'overflow$stack', 'stack$', '$stack', 'stack$x$y$exceeded',
+    'stackoverflow', 'stack_overflow', 'stack$overflowed', 'stack$$overflow', 'xstack$overflow', 'stack0$overflow',
+    'exceeded$stack$overflow', 'STACK$OVERFLOW', 'too$much$recursion', '$stack$stack$exceeded',
+  ];
+  const sources = [];
+  for (const name of names) {
+    sources.push('let ' + name + ' = 1; let ' + name + ' = 2;');
+    sources.push(name + ': ' + name + ': ;');
+    sources.push('export { ' + name + ' };');
+  }
+  // String export names can hold line breaks, which end the line that the expression looks at.
+  for (const text of ['stack' + LF + 'overflow', 'stack overflow', 'stack' + CR + 'exceeded', 'a stack b' + LF + 'c overflow', 'stack' + String.fromCharCode(0x2028) + 'overflow', 'too much recursion']) {
+    sources.push('export { a as ' + JSON.stringify(text) + ' }; export { b as ' + JSON.stringify(text) + ' }; let a, b;');
+  }
+  for (const source of sources) {
+    for (const sourceType of ['module', 'script']) {
+      assert.equal(failure(parse, source, sourceType), failure(acorn.parse, source, sourceType), sourceType + ': ' + source.slice(0, 60));
+    }
+  }
+  // A long name made of the word stack: the bundled parser's test backtracks over the rest of the
+  // message for every word, so the time grows with the square of the length of the name.
+  const name = 'stack$'.repeat(64 * 1024) + 'x';
+  const source = 'let ' + name + ' = 1; let ' + name + ' = 2;';
+  const started = process.hrtime.bigint();
+  const message = failure(parse, source, 'module');
+  const ms = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(message.startsWith('SyntaxError | Identifier '), message.slice(0, 60));
+  assert.ok(ms < PARSE_BUDGET_MS, 'the parse took ' + Math.round(ms) + ' ms');
+});
+
 test('R3H-1: a syntax error that only quotes a name such as stack$overflow is not taken for an exhausted stack, so the script reading is still tried', () => {
   const LF = String.fromCharCode(10);
   const options = { ecmaVersion: 'latest', locations: true };
@@ -1936,7 +1982,6 @@ test('LIN-5: the scope internals that lib/js-parse.cjs relies on are those of th
   assert.ok(has('if (e instanceof Error && (' + stackTest + ' || ' + recursionTest + '))'));
   assert.equal(code.filter((line) => line.includes('this.catchStackOverflow(')).length, 2);
   const wrapperText = fs.readFileSync(path.join(root, 'lib', 'js-parse.cjs'), 'utf8');
-  assert.ok(wrapperText.includes('const STACK_MESSAGE = ' + stackTest.slice(0, stackTest.indexOf('.test(')) + ';'));
   assert.ok(wrapperText.includes('const RECURSION_MESSAGE = ' + recursionTest.slice(0, recursionTest.indexOf('.test(')) + ';'));
   // acorn assigns a new empty label list in three places and the old one back in two, and
   // otherwise only pushes, pops, measures and indexes the list: the wrapper's accessor sees
