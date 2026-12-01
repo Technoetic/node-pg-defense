@@ -11,7 +11,10 @@
 // Labels and loops (MAX_LABEL_DEPTH) and classes (MAX_CLASS_DEPTH) nest without a scope and have
 // their own. R3B-VAR-1: a var-style declaration is answered from a count kept per function body
 // instead of a walk through the open scopes. R3B-LIM-2: a JavaScript file the scanner could not
-// parse always gets the manual-review finding.
+// parse always gets the manual-review finding. R3D-1: one parse may take STEPS_PER_CHARACTER
+// steps for every character of its text, which bounds work that acorn repeats. R3D-2: the
+// closing brace of a unicode escape is not searched for again and again. R3D-3: the label limit
+// is checked where an entry is added to the label list, not for every statement.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -24,7 +27,7 @@ const jsParse = require('../lib/js-parse.cjs');
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 const { analyzeSource } = require('../lib/refactor.cjs');
 
-const { parse, MAX_SCOPE_DEPTH, MAX_LABEL_DEPTH, MAX_CLASS_DEPTH } = jsParse;
+const { parse, MAX_SCOPE_DEPTH, MAX_LABEL_DEPTH, MAX_CLASS_DEPTH, STEPS_PER_CHARACTER } = jsParse;
 const root = path.resolve(__dirname, '..');
 const jsParseModule = path.join(root, 'lib', 'js-parse.cjs');
 const jsScanModule = path.join(root, 'lib', 'js-scan.cjs');
@@ -712,6 +715,13 @@ test('R3-PAR-1: more open scopes, labels and loops, or class bodies than the lim
   const others = [
     ['labels', MAX_LABEL_DEPTH, labels, 'More than ' + MAX_LABEL_DEPTH + ' labels and loops are open at once'],
     ['loops', MAX_LABEL_DEPTH, (n) => 'while(0)'.repeat(n) + ';', 'More than ' + MAX_LABEL_DEPTH + ' labels and loops are open at once'],
+    ['do loops', MAX_LABEL_DEPTH, (n) => 'do '.repeat(n) + ';' + ' while(0);'.repeat(n), 'More than ' + MAX_LABEL_DEPTH + ' labels and loops are open at once'],
+    [
+      'labels and loops mixed',
+      MAX_LABEL_DEPTH,
+      (n) => Array.from({ length: n }, (_, i) => (i % 2 ? 'while(0)' : 'm' + i + ':')).join('') + ';',
+      'More than ' + MAX_LABEL_DEPTH + ' labels and loops are open at once',
+    ],
     [
       'labels in a nested function body',
       MAX_LABEL_DEPTH,
@@ -969,6 +979,113 @@ test('R3-PAR-1: more open scopes, labels and loops, or class bodies than the lim
   );
 });
 
+test('R3D-1, R3D-2: a parse that repeats work goes over the step budget, dense text that repeats nothing does not, and unclosed unicode escapes cost no search to the end of the text', () => {
+  assert.equal(STEPS_PER_CHARACTER, 16);
+  const options = { ecmaVersion: 'latest', sourceType: 'module', locations: true };
+  const same = (source, label) =>
+    assert.equal(JSON.stringify(parse(source, options)), JSON.stringify(acorn.parse(source, options)), label || source.slice(0, 40));
+
+  // The densest texts that repeat nothing take two to three steps per character.
+  const N = 96 * 1024;
+  const dense = [
+    ';'.repeat(N),
+    'a;'.repeat(N / 2),
+    'var ' + 'a,'.repeat(N / 2) + 'a;',
+    'var {' + 'a,'.repeat(N / 2) + 'a} = x;',
+    '[a]=1;'.repeat(N / 6),
+    't' + BT + BT + ';'.repeat(1) + ('t' + BT + BT + ';').repeat(N / 4),
+    'a:;'.repeat(N / 3),
+    'class C {' + 'a;'.repeat(N / 2) + '}',
+    ('[a,'.repeat(20) + 'b' + ']=1'.repeat(20) + ';').repeat(400),
+  ];
+  for (const source of dense) same(source);
+
+  // The reviewer input: assignment patterns nested level in level, with a default on every
+  // level. acorn checks the targets of an inner pattern again when every level around it is
+  // closed, so the work grows with depth times size while tokens and nodes do not.
+  const nested = (depth, width) => ('[' + 'x=0,'.repeat(width)).repeat(depth) + 'y' + ']=0'.repeat(depth) + ';';
+  same(nested(20, 8), 'nested patterns within the budget');
+  same(nested(100, 8), 'nested patterns within the budget');
+  for (const depth of [300, 600]) {
+    const source = nested(depth, 8);
+    assert.doesNotThrow(() => acorn.parse(source, options));
+    const started = process.hrtime.bigint();
+    assert.throws(
+      () => parse(source, options),
+      (error) =>
+        error instanceof SyntaxError &&
+        error.message.startsWith('The parse took more than ' + STEPS_PER_CHARACTER + ' steps per character') &&
+        Number.isInteger(error.pos),
+    );
+    const ms = Number(process.hrtime.bigint() - started) / 1e6;
+    assert.ok(ms < PARSE_BUDGET_MS, 'the refused parse took ' + Math.round(ms) + ' ms');
+  }
+  // A refused file is a file that does not parse for both callers.
+  const refused = 'const tls = { rejectUnauthorized: false };' + String.fromCharCode(10) + nested(300, 8);
+  const scanned = inspectJsSecurity(refused, 'src/nested.js');
+  assert.equal(scanned.parsed, false);
+  assert.ok(scanned.findings.some((f) => f.control === '36' && f.line === 1));
+  assert.ok(analyzeSource(refused, 'nested.js').findings.some((f) => f.message.includes('could not be parsed')));
+
+  // Unicode escapes with braces: the verdicts, positions and trees of stock acorn, in strings,
+  // templates, tagged templates and identifiers, with the closing brace near, far or missing.
+  const u = BS + 'u{';
+  const escapes = [
+    "'" + u + "41}'",
+    "'" + u + "000041}'",
+    "'" + u + "10FFFF}'",
+    "'" + u + "110000}'",
+    "'" + u + "}'",
+    "'" + u + "4g}'",
+    "'" + u + "41'",
+    "'" + u + "41'; x = {}",
+    "'" + u + "'",
+    BT + u + '41}' + BT,
+    BT + u + BT,
+    BT + u + '41' + BT + '; x = {}',
+    't' + BT + u + '41}' + BT,
+    't' + BT + u + BT,
+    't' + BT + u + 'zz}' + BT,
+    't' + BT + u + BT + '; x = {}',
+    't' + BT + u + BT + '; t' + BT + u + BT + '; x = {}; t' + BT + u + BT + ';',
+    't' + BT + u + '41' + BT + '; t' + BT + u + '42}' + BT + '; t' + BT + u + BT,
+    't' + BT + u + '${1}' + u + '41}${2}' + u + BT,
+    'a' + u + '62}c = 1;',
+    'var ' + u + '61};',
+    'var ' + u + '61;',
+    'x = { a: 1 }; t' + BT + u + BT + ';',
+  ];
+  for (const source of escapes) {
+    for (const sourceType of ['module', 'script']) {
+      const verdict = (parseFn) => {
+        try {
+          return JSON.stringify(parseFn(source, { ecmaVersion: 'latest', sourceType, locations: true }));
+        } catch (error) {
+          return error.constructor.name + ': ' + error.message + ' @' + error.pos + '/' + error.raisedAt;
+        }
+      };
+      assert.equal(verdict(parse), verdict(acorn.parse), sourceType + ': ' + source);
+    }
+  }
+  // Tagged templates with an unclosed escape and no closing brace anywhere behind them: stock
+  // acorn searches to the end of the text for each one. Best of two runs each, taken in turns.
+  const count = 96 * 1024;
+  const unclosed = ('t' + BT + u + BT + ';').repeat(count);
+  const closed = ('t' + BT + u + '41}' + BT + ';').repeat(count);
+  const best = [Infinity, Infinity];
+  for (let round = 0; round < 2; round += 1) {
+    [unclosed, closed].forEach((source, i) => {
+      const started = process.hrtime.bigint();
+      parse(source, options);
+      best[i] = Math.min(best[i], Number(process.hrtime.bigint() - started) / 1e6);
+    });
+  }
+  assert.ok(
+    best[0] < 3.5 * best[1] + 50,
+    'unclosed escapes took ' + Math.round(best[0]) + ' ms and closed ones ' + Math.round(best[1]) + ' ms',
+  );
+});
+
 // Runs in a child process: replaces the scanner by one that reports it could not parse, then
 // runs the check command of scripts/pg-defense.cjs on the project and prints the findings.
 // No double quote or backslash in here: the source of this function is passed on a command line.
@@ -1159,7 +1276,7 @@ test('LIN-5: one scope with many names, one export list, one regex of same-named
 });
 
 test('LIN-5: lib/js-parse.cjs is the only module under lib/ and scripts/ that loads or drives the parser', () => {
-  assert.deepEqual(Object.keys(jsParse), ['parse', 'MAX_SCOPE_DEPTH', 'MAX_LABEL_DEPTH', 'MAX_CLASS_DEPTH']);
+  assert.deepEqual(Object.keys(jsParse), ['parse', 'MAX_SCOPE_DEPTH', 'MAX_LABEL_DEPTH', 'MAX_CLASS_DEPTH', 'STEPS_PER_CHARACTER']);
   const loadsParser = /require\(\s{0,8}['"][^'"\n]{0,200}acorn[^'"\n]{0,200}['"]\s{0,8}\)/;
   const drivesParser = /\bacorn\s{0,8}\.\s{0,8}(?:parse|parseExpressionAt|tokenizer|Parser)\b/;
   const usesWrapper = /require\(\s{0,8}['"]\.\/js-parse\.cjs['"]\s{0,8}\)/;
@@ -1232,6 +1349,23 @@ test('LIN-5: the scope internals that lib/js-parse.cjs relies on are those of th
   assert.ok(has('node.body = this.parseStatement(context ? context.indexOf("label") === -1 ? context + "label" : context : "label");'));
   assert.ok(has('return this.finishNode(node, "LabeledStatement")'));
   assert.ok(has('var loopLabel = {kind: "loop"}, switchLabel = {kind: "switch"};'));
+  // The methods the wrapper counts steps in, and the \u{ search it repeats with a remembered
+  // answer. The four statements that put a loop or switch entry on the label list are the
+  // ones in which the wrapper checks the label limit.
+  assert.ok(has('pp.nextToken = function() {'));
+  assert.ok(has('pp$2.finishNode = function(node, type) {'));
+  assert.ok(has('pp$2.finishNodeAt = function(node, type, pos, loc) {'));
+  assert.ok(has('pp$7.checkLValSimple = function(expr, bindingType, checkClashes) {'));
+  assert.ok(has('var codePos = ++this.pos;'));
+  assert.ok(has('code = this.readHexChar(this.input.indexOf("}", this.pos) - this.pos);'));
+  assert.ok(has('if (code > 0x10FFFF) { this.invalidStringToken(codePos, "Code point out of bounds"); }'));
+  assert.equal(code.filter((line) => line.includes('this.input.indexOf("}"')).length, 1);
+  assert.ok(has('pp$8.parseDoStatement = function(node) {'));
+  assert.ok(has('pp$8.parseForStatement = function(node) {'));
+  assert.ok(has('pp$8.parseWhileStatement = function(node) {'));
+  assert.ok(has('pp$8.parseSwitchStatement = function(node) {'));
+  assert.equal(code.filter((line) => line.includes('this.labels.push(loopLabel);')).length, 3);
+  assert.equal(code.filter((line) => line.includes('this.labels.push(switchLabel);')).length, 1);
   // The two stacks whose depth the wrapper limits besides the scope stack: one entry per open
   // class body, and one per open label, loop or switch statement of the current function body.
   assert.ok(has('this.privateNameStack.push(element);'));
