@@ -1,0 +1,9 @@
+{
+  "name": "node-pg-defense-ts-coverage-fixture",
+  "private": true,
+  "description": "Development-only comparison of the shipped scanner and a TypeScript syntax parser",
+  "devDependencies": {
+    "@typescript-eslint/typescript-estree": "8.74.0",
+    "typescript": "6.0.3"
+  }
+}
