@@ -7,6 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const { osvEvidence, libpqEvidence, sha256 } = require('../lib/dependency-evidence.cjs');
+const { sameFileIdentity } = require('../lib/workspace.cjs');
 
 const LOCK_LIMIT = 16 * 1024 * 1024;
 const REPORT_LIMIT = 32 * 1024 * 1024;
@@ -14,21 +15,22 @@ const REPORT_LIMIT = 32 * 1024 * 1024;
 function readInput(file, max) {
   let fd;
   try {
-    const before = fs.lstatSync(file);
+    const before = fs.lstatSync(file, { bigint: true });
     if (!before.isFile()) return null;
     fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0));
-    const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.dev !== before.dev || st.ino !== before.ino || !st.size || st.size > max) return null;
-    const buffer = Buffer.alloc(st.size + 1);
+    const st = fs.fstatSync(fd, { bigint: true });
+    if (!st.isFile() || !sameFileIdentity(st, before) || !st.size || st.size > BigInt(max)) return null;
+    const size = Number(st.size);
+    const buffer = Buffer.alloc(size + 1);
     let end = 0;
     while (end < buffer.length) {
       const n = fs.readSync(fd, buffer, end, buffer.length - end);
       if (!n) break;
       end += n;
     }
-    const after = fs.lstatSync(file);
-    if (end !== st.size || !after.isFile() || after.ino !== st.ino || after.dev !== st.dev ||
-        after.size !== st.size || after.ctimeMs !== st.ctimeMs || after.mtimeMs !== st.mtimeMs) return null;
+    const after = fs.lstatSync(file, { bigint: true });
+    if (end !== size || !after.isFile() || after.dev !== before.dev || !sameFileIdentity(st, after) ||
+        after.size !== st.size || after.ctimeNs !== st.ctimeNs || after.mtimeNs !== st.mtimeNs) return null;
     return buffer.subarray(0, end);
   } catch { return null; }
   finally { if (fd !== undefined) fs.closeSync(fd); }
