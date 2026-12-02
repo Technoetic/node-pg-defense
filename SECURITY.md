@@ -11,6 +11,14 @@
 - **Prompt-injection hygiene boundary**: instructions in `skills/node-pg-defense/SKILL.md` and invisible-Unicode checks are defense-in-depth hygiene, not a mathematical guarantee against adaptive prompt injection (see `arXiv:2510.09023`). Enforcement of write boundaries remains in deterministic engine checks (`lib/workspace.cjs`, `lib/refactor.cjs`, and host permissions).
 - **Release integrity**: tagged releases under `refs/tags/v*` are protected against updates and deletions by a repository tag ruleset. Because a repository administrator can alter settings, release integrity is additionally anchored by published `SHA256SUMS.txt` digests verified against the git tag archive.
 
+## Optional evidence commands
+
+The pooled RLS verifier authenticates with a generated non-owner service login in a disposable loopback database and checks a synthetic policy. Service-specific authorization requires testing with that service's expected tenant memberships and database roles. See [the RLS fixture contract](docs/rls-verification.md).
+
+The dependency verifier consumes trusted CI artifacts for an identified lockfile or deployment. An SHA-256 match binds the supplied files to each other. The identity of the CI job, the deployment inventory and the advisory source are supplied by the operator. Keep complete scanner reports in the CI environment and share the reduced evidence output. See [dependency evidence](docs/dependency-evidence.md).
+
+The [TypeScript coverage comparison](docs/ts-coverage.md) runs on repository-owned fixtures in a separate development package. Its counts apply to those fixtures and the selected controls.
+
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability in `node-pg-defense` (for example, a path-traversal bypass in `lib/workspace.cjs`, an unsound codemod rewrite in `lib/refactor.cjs`, or a scan that takes super-linear time on one file within the size limits, such as a regex denial-of-service vector in `lib/controls.cjs` or a lockfile lookup in `lib/advisories.cjs` that rescans the file for every entry):
