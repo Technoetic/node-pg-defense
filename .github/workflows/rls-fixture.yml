@@ -8,6 +8,7 @@ on:
       - 'scripts/verify-postgres.cjs'
   push:
     branches: [main]
+    tags: ['v*']
     paths:
       - '.github/workflows/rls-fixture.yml'
       - 'scripts/verify-rls.cjs'

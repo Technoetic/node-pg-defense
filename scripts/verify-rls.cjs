@@ -17,8 +17,9 @@ async function createFixture(admin, name, password) {
   try {
     await admin.query(`CREATE ROLE ${name} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '${password}'`);
     await admin.query(`CREATE SCHEMA ${name}`);
-    await admin.query(`CREATE TABLE ${name}.items (tenant text PRIMARY KEY, revisions integer NOT NULL)`);
-    await admin.query(`INSERT INTO ${name}.items VALUES ('a', 0), ('b', 0)`);
+    await admin.query(`CREATE TABLE ${name}.items (
+      tenant text NOT NULL, revisions integer NOT NULL, slot integer NOT NULL, PRIMARY KEY (tenant, slot))`);
+    await admin.query(`INSERT INTO ${name}.items VALUES ('a', 0, 1), ('b', 0, 1)`);
     await admin.query(`ALTER TABLE ${name}.items ENABLE ROW LEVEL SECURITY`);
     await admin.query(`CREATE POLICY tenant_scope ON ${name}.items TO ${name}
       USING (tenant = current_setting('npd.tenant', true))
@@ -58,9 +59,11 @@ async function asTenant(pool, name, tenant, end, check) {
     await check(foreign.rowCount === 0, 'other tenant row cannot be updated');
 
     await client.query('SAVEPOINT write_policy');
+    const added = await client.query(`INSERT INTO ${name}.items VALUES ($1, 0, 2)`, [tenant]);
+    await check(added.rowCount === 1, 'own tenant row can be inserted');
     let denied = false;
     try {
-      await client.query(`INSERT INTO ${name}.items VALUES ($1, 0)`, ['unassigned']);
+      await client.query(`INSERT INTO ${name}.items VALUES ($1, 0, 2)`, [other]);
     } catch (error) {
       denied = error.code === '42501';
     }
@@ -83,7 +86,7 @@ async function verify(driver, connection) {
   let fixtureCreated = false;
   let pool;
   let assertions = 0;
-  const planned = 32; // Four tenant transactions x seven checks and two extra checks per boundary.
+  const planned = 36; // Four tenant transactions x eight checks and two extra checks per boundary.
   try {
     await admin.connect();
     await admin.query('SELECT public.plan($1::int)', [planned]);

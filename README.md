@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.6.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.6.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.7.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.7.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -25,7 +25,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.6.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.7.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
@@ -99,7 +99,7 @@ pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 
 </details>
 
-8번 분류 ‘서버 기능과 권한 상승 경로’(31–34번)와 9번 분류 ‘전송 암호화·인증·자격증명과 백업 경계’(35–38번)는 서버 파일·프로그램 실행 SQL, 서버 밖에 닿는 확장·절차 언어, 고위험 역할 속성, ALTER SYSTEM, 하드코딩 DB 자격증명(값 비노출, 패키지 루트나 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `.pgpass`·`pg_service.conf`/`.pg_service.conf`와 `package.json` 스크립트의 `PGPASSWORD` 포함), TLS 비활성화와 검증 우회(`rejectUnauthorized: false`·`sslmode=require` 약화, node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값 포함), `pg_hba.conf`/`postgresql.conf`/`postgresql.auto.conf`/`pgbouncer.ini` 인증·TLS 설정, 논리 복제 슬롯과 비신뢰 `psql` 덤프 메타명령의 줄을 검토 위치로 알려 줍니다. 또한 `package.json`에 고정한 정확한 버전, npm 잠금 파일(`package-lock.json`·`npm-shrinkwrap.json`)과 컨테이너 설정의 이미지 태그를 2023–2026 주요 PostgreSQL·PgBouncer·ORM CVE의 오프라인 패치 하한과 대조합니다. `pnpm-lock.yaml`·`yarn.lock`은 버전 단서로만 읽고 패치 하한과 대조하지 않으므로, pnpm·Yarn 프로젝트는 설치된 버전을 직접 대조하세요.
+8번 분류 ‘서버 기능과 권한 상승 경로’(31–34번)와 9번 분류 ‘전송 암호화·인증·자격증명과 백업 경계’(35–38번)는 서버 파일·프로그램 실행 SQL, 서버 밖에 닿는 확장·절차 언어, 고위험 역할 속성, ALTER SYSTEM, 하드코딩 DB 자격증명(값 비노출, 패키지 루트나 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `.pgpass`·`pg_service.conf`/`.pg_service.conf`와 `package.json` 스크립트의 `PGPASSWORD` 포함), TLS 비활성화와 검증 우회(`rejectUnauthorized: false`·`sslmode=require` 약화, node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값 포함), `pg_hba.conf`/`postgresql.conf`/`postgresql.auto.conf`/`pgbouncer.ini` 인증·TLS 설정, 논리 복제 슬롯과 비신뢰 `psql` 덤프 메타명령의 줄을 검토 위치로 알려 줍니다. 또한 `package.json`에 고정한 정확한 버전, npm 잠금 파일(`package-lock.json`·`npm-shrinkwrap.json`)과 컨테이너 설정의 이미지 태그를 2023–2026 주요 PostgreSQL·PgBouncer·ORM CVE의 오프라인 패치 하한과 대조합니다. `pnpm-lock.yaml`·`yarn.lock`은 버전 단서로만 읽고 패치 하한과 대조하지 않으므로, pnpm·Yarn 프로젝트는 별도 CI에서 [OSV-Scanner의 잠금 파일 검사 결과](docs/dependency-evidence.md)를 확인할 수 있습니다.
 
 | 처리 방식 | 적용할 수 있는 범위 |
 | --- | --- |
@@ -175,6 +175,12 @@ flowchart TB
 <a name="검증과-라이선스"></a>
 
 ## 🧪 검증과 라이선스
+
+| 확인할 질문 | 실행 안내 |
+| --- | --- |
+| 같은 풀 연결을 재사용해도 두 테넌트의 행이 격리되는가? | [일회용 PostgreSQL에서 커밋·롤백 뒤 역할별 읽기·쓰기 검사](docs/rls-verification.md) |
+| 배포할 pnpm·Yarn 잠금 파일을 실제로 검사했는가? 네이티브 libpq 공지는 이 배포본에 적용되는가? | [OSV-Scanner 결과와 배포본의 클라이언트 증거 확인](docs/dependency-evidence.md) |
+| 같은 동작의 JS·TypeScript 예제에서 어느 규칙까지 검사되는가? | [개발용 비교 파서로 분석 범위 측정](docs/ts-coverage.md) |
 
 ```sh
 node --test

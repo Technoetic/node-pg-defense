@@ -1,6 +1,17 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense (`v0.6.0`, 9개 분류·38개 통제)의 설계·검토 기준·복구 내구성·검증 절차가 참고한 공개 1차 문서, 오픈소스 프로젝트, 규격, 보안 공지 및 학술 논문이다. 이 목록은 참조 근거를 기록하며, 각 프로젝트의 코드 복사·런타임 의존성·벤치마크 재현을 뜻하지 않는다(내장 Acorn 파서의 출처와 라이선스는 [vendor/README.md](../vendor/README.md)에 별도로 기록한다).
+Node PG Defense (`v0.7.0`, 9개 분류·38개 통제)의 설계·검토 기준·복구 내구성·검증 절차가 참고한 공개 1차 문서, 오픈소스 프로젝트, 규격, 보안 공지 및 학술 논문이다. 이 목록은 참조 근거를 기록하며, 각 프로젝트의 코드 복사·런타임 의존성·벤치마크 재현을 뜻하지 않는다(내장 Acorn 파서의 출처와 라이선스는 [vendor/README.md](../vendor/README.md)에 별도로 기록한다).
+
+## v0.7.0 검증 설계 근거
+
+| 통제 | 공개 출처 | 적용 범위 |
+| --- | --- | --- |
+| 19, 26 | [Qapla, Mehta 외, USENIX Security 2017](https://www.usenix.org/conference/usenixsecurity17/technical-sessions/presentation/mehta) | 사용자와 행에 따른 접근 정책이 배경이다. 합성 시험에서는 테넌트별 기대 결과를 먼저 정하고 실제 조회·쓰기 결과와 대조한다. |
+| 24 | [Precise Interprocedural Dataflow Analysis via Graph Reachability, Reps 외, POPL 1995](https://doi.org/10.1145/199448.199462) | 함수 간 흐름 분석 연구를 배경으로 로컬 래퍼 한 단계의 SQL 본문·바인딩 인자 위치를 예제에서 검증한다. |
+| 19, 26 | [pgTAP](https://github.com/theory/pgtap) | PostgreSQL의 테스트 계획과 단언으로 테넌트 전환 전후의 접근 결과를 확인한다. |
+| 30 | [OSV-Scanner](https://github.com/google/osv-scanner) | 잠금 파일별 스캔 결과와 종료 상태를 함께 사용해 검사 완료·실패·권고 발견을 구분한다. |
+| 24 | [typescript-eslint](https://github.com/typescript-eslint/typescript-eslint) | 개발용 typescript-estree의 구문 트리에서 타입 표기를 제외하고 JS·TS 예제의 동등성을 확인한다. |
+| 30 | [PostgreSQL, CVE-2026-6477](https://www.postgresql.org/support/security/CVE-2026-6477/) · [KNVD 기록](https://knvd.krcert.or.kr/info/cve/detail?id=CVE-2026-6477) | 배포본에 연결된 네이티브 libpq와 대형 객체 API가 판단 대상이다. 배포판의 패치 근거를 함께 확인한다. |
 
 ## 논문 (Papers)
 
