@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.7.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.7.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.8.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.8.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -25,7 +25,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.7.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.8.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
@@ -112,7 +112,7 @@ pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 
 패키지의 실행·선택·피어 의존성에 표준 PostgreSQL 드라이버가 있거나 Prisma 데이터소스가 PostgreSQL로 지정돼 있어야 합니다. 중첩된 Node 패키지는 따로 점검합니다. 상위 워크스페이스나 드라이버 재정의로 `pg`의 출처를 확정하기 어려우면 에이전트가 검토합니다. TypeScript와 분석할 수 없는 소스는 보고서에 남깁니다.
 
-스캔 대상은 선택한 패키지의 JS·TS·SQL·Prisma 소스, 패키지·잠금 파일과 선별된 CI·DB 구성 파일입니다. 컨테이너 설정은 `Dockerfile`·`Dockerfile.<이름>`·`<이름>.Dockerfile`과 `compose.yml`·`docker-compose.yml`(`.yaml`과 `docker-compose.prod.yml` 같은 변형 포함)을 읽습니다. 커밋된 libpq 클라이언트 파일(`.pgpass`·`pg_service.conf`·`.pg_service.conf`)은 패키지 루트와 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에서만 읽습니다. 점으로 시작하는 디렉터리에서는 `.github/workflows`·`.github/codeql`·`.semgrep`의 YAML·JSON 파일만 읽고, `.devcontainer/`·`.config/` 같은 그 밖의 점 디렉터리 안 파일은 읽지 않으며 건너뛴 파일 목록에도 넣지 않습니다. Git 작업 트리에서는 Git의 무시 규칙을 따르고, 링크·빌드 결과·의존성 디렉터리는 건너뜁니다. 개별 파일이 4 MiB를 넘으면 건너뜁니다. JavaScript 파일은 내장 Acorn 파서(`vendor/acorn.cjs`, 수정하지 않음)를 `lib/js-parse.cjs`를 거쳐 읽습니다. 이 모듈은 한 범위의 선언 수, 정규식 리터럴 하나의 같은 이름 그룹 수, 문법 오류 메시지가 인용하는 이름의 길이의 제곱으로 분석 시간이 늘지 않게 파서를 실행 중에 확장합니다. 그 과정에서 정규식 리터럴의 패턴을 검증하지 않으므로, 잘못된 정규식 패턴만 문제인 파일도 분석과 자동 변환 대상이 됩니다. 숫자와 구분자(`_`)를 합쳐 1,024자를 넘는 BigInt 리터럴은 같은 규칙으로 읽되 값으로 변환하지 않습니다. 동시에 열린 범위(함수·블록 등, 최상위 범위 포함)나 한 함수 본문·클래스 정적 블록·파일 최상위 안에서 동시에 열린 라벨·반복문·`switch`가 128개를 넘거나 동시에 열린 클래스 본문이 32개를 넘는 파일, 그리고 파싱 한 번에 글자당 16단계(토큰 읽기·노드 완성·대입 대상과 패턴 검사·배열 패턴의 빈 자리·선언을 한 단계로 셈, 보통 코드는 1단계 미만이고 짧은 파일에도 65,536단계까지는 허용)를 넘게 쓰는 파일은 파싱하지 않고(모듈로 읽다가 이렇게 중단된 파일을 스크립트로 다시 읽지도 않습니다), 파싱할 수 없는 다른 파일처럼 수동 검토 대상으로 표시한 뒤 줄 단위 검사만 적용합니다. 자동 변환 결과를 다시 검사하는 파싱이 이 한도에 걸리면 그 변환은 하지 않고 수동 검토 대상으로 표시합니다. 전체 스캔 예산 64 MiB 또는 대상 15,000파일을 넘으면 더 작은 패키지를 선택하세요. 런타임을 재정의하는 다른 모듈과 실제 배포 권한은 별도로 확인합니다.
+스캔 대상은 선택한 패키지의 JS·TS·SQL·Prisma 소스, 패키지·잠금 파일과 선별된 CI·DB 구성 파일입니다. 컨테이너 설정은 `Dockerfile`·`Dockerfile.<이름>`·`<이름>.Dockerfile`과 `compose.yml`·`docker-compose.yml`(`.yaml`과 `docker-compose.prod.yml` 같은 변형 포함)을 읽습니다. 커밋된 libpq 클라이언트 파일(`.pgpass`·`pg_service.conf`·`.pg_service.conf`)은 패키지 루트와 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에서만 읽습니다. 점으로 시작하는 디렉터리에서는 `.github/workflows`·`.github/codeql`·`.semgrep`의 YAML·JSON 파일만 읽고, `.devcontainer/`·`.config/` 같은 그 밖의 점 디렉터리 안 파일은 읽지 않으며 건너뛴 파일 목록에도 넣지 않습니다. Git 작업 트리에서는 Git의 무시 규칙을 따르고, 링크·빌드 결과·의존성 디렉터리는 건너뜁니다. 개별 파일이 4 MiB를 넘으면 건너뜁니다. JavaScript 파일은 내장 Acorn 파서(`vendor/acorn.cjs`, 수정하지 않음)를 `lib/js-parse.cjs`를 거쳐 읽습니다. 이 모듈은 한 범위의 선언 수, 정규식 리터럴 하나의 같은 이름 그룹 수, 문법 오류 메시지가 인용하는 이름의 길이의 제곱으로 분석 시간이 늘지 않게 파서를 실행 중에 확장합니다. 그 과정에서 정규식 리터럴의 패턴을 검증하지 않으므로, 잘못된 정규식 패턴만 문제인 파일도 분석과 자동 변환 대상이 됩니다. 숫자와 구분자(`_`)를 합쳐 1,024자를 넘는 BigInt 리터럴은 같은 규칙으로 읽되 값으로 변환하지 않습니다. 동시에 열린 범위(함수·블록 등, 최상위 범위 포함)나 한 함수 본문·클래스 정적 블록·파일 최상위 안에서 동시에 열린 라벨·반복문·`switch`가 128개를 넘거나 동시에 열린 클래스 본문이 32개를 넘는 파일, 그리고 파싱 한 번에 글자당 16단계(토큰 읽기·노드 완성·대입 대상과 패턴 검사·배열 패턴의 빈 자리·선언을 한 단계로 셈, 보통 코드는 1단계 미만이고 짧은 파일에도 65,536단계까지는 허용)를 넘게 쓰는 파일은 파싱하지 않고(모듈로 읽다가 이렇게 중단된 파일을 스크립트로 다시 읽지도 않습니다), 파싱할 수 없는 다른 파일처럼 수동 검토 대상으로 표시한 뒤 제한된 보조 검사를 적용합니다. 자동 변환 결과를 다시 검사하는 파싱이 이 한도에 걸리면 그 변환은 하지 않고 수동 검토 대상으로 표시합니다. 전체 스캔 예산 64 MiB 또는 대상 15,000파일을 넘으면 더 작은 패키지를 선택하세요. 런타임을 재정의하는 다른 모듈과 실제 배포 권한은 별도로 확인합니다.
 
 </details>
 
@@ -178,9 +178,9 @@ flowchart TB
 
 | 확인할 질문 | 실행 안내 |
 | --- | --- |
-| 같은 풀 연결을 재사용해도 두 테넌트의 행이 격리되는가? | [일회용 PostgreSQL에서 커밋·롤백 뒤 역할별 읽기·쓰기 검사](docs/rls-verification.md) |
+| 같은 풀 연결을 재사용해도 두 테넌트의 행이 격리되는가? | [일회용 PostgreSQL에서 A와 B 각각의 커밋 뒤 다음 요청의 문맥·행 확인](docs/rls-verification.md) |
 | 배포할 pnpm·Yarn 잠금 파일을 실제로 검사했는가? 네이티브 libpq 공지는 이 배포본에 적용되는가? | [OSV-Scanner 결과와 배포본의 클라이언트 증거 확인](docs/dependency-evidence.md) |
-| 같은 동작의 JS·TypeScript 예제에서 어느 규칙까지 검사되는가? | [개발용 비교 파서로 분석 범위 측정](docs/ts-coverage.md) |
+| 같은 동작의 JS·TypeScript 예제에서 어느 규칙까지 검사되는가? | [기존 사례와 별도로 정한 변형에서 버전별 탐지·오탐·수동 검토 결과 대조](docs/ts-coverage.md) |
 
 ```sh
 node --test

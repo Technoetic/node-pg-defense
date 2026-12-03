@@ -273,6 +273,82 @@ test('R1: other drivers\' URLs with a camelCase sslMode key stay quiet in the an
   );
 });
 
+test('TypeScript fallback locates the literal TLS option in a direct Pool or Client configuration', () => {
+  const source = [
+    'function create(): unknown { return new Pool({',
+    "  host: 'db.example.invalid', // verified fixture host",
+    '  ssl: false',
+    '}); }',
+    'const client: Client = new Client({',
+    '  ssl: false,',
+    "  application_name: 'fixture'",
+    '});',
+  ].join('\r\n');
+  const report = inspectJsSecurity(source, 'src/db.ts');
+  assert.equal(report.parsed, false);
+  assert.deepEqual(report.findings.filter((f) => f.control === '36').map((f) => f.line), [3, 6]);
+});
+
+test('TypeScript fallback reports TLS property lines separated by Unicode line and paragraph separators', () => {
+  const source = 'const a: Pool = new Pool(\n{\u2028 ssl: false });\n' +
+    'const b = new Client(\n{\u2029 ssl: false });';
+  const report = inspectJsSecurity(source, 'src/db.ts');
+  assert.equal(report.parsed, false);
+  assert.deepEqual(report.findings.filter((f) => f.control === '36').map((f) => f.line), [3, 6]);
+});
+
+test('TypeScript fallback confines Pool TLS evidence to the object used by that constructor', () => {
+  const fixtures = [
+    'new Pool({ ssl: true });\nconst other = { ssl: false };',
+    'new Pool({ metadata: {\n ssl: false } });',
+    'new Pool(makeOptions({\n ssl: false }));',
+    'new Reporter({\n ssl: false\n});',
+    'new Client({\n ssl: false || secure });',
+    'new Client({\n ssl: false, ssl: true });',
+    'new Client({\n ssl: false, ...options });',
+    "new Client({\n ssl: false,\n connectionString: 'postgres://db.example.invalid/app?sslmode=verify-full' });",
+    "new Client({\n ssl: false, connectionString: readUri() });",
+    'new Client({\n ssl: false } as PoolConfig);',
+    'new Client({\n ssl: false, ' + 'property: 1, '.repeat(1500) + '});',
+    'const template = `new Pool({\n ssl: false\n})`;',
+    '/* sample: new Pool({\n ssl: false\n}) */',
+    'new Pool({\n description: "ssl: false" });',
+  ];
+  for (const fixture of fixtures) {
+    assert.deepEqual(hits('const port: number = 5432;\n' + fixture, '36', 'src/db.ts'), [], fixture);
+  }
+});
+
+test('TypeScript fallback reads Pool options after a decorator and past long ordinary property values', () => {
+  const source = [
+    '@tracked class Config {}',
+    'const a: Pool = new Pool({ ssl: false });',
+    'const b = new Client({',
+    "  application_name: '" + 'x'.repeat(8192) + "',",
+    '  ssl: false,',
+    '});',
+  ].join('\n');
+  const report = inspectJsSecurity(source, 'src/db.ts');
+  assert.equal(report.parsed, false);
+  assert.deepEqual(report.findings.filter((f) => f.control === '36').map((f) => f.line), [2, 5]);
+});
+
+test('TypeScript fallback keeps existing direct single-line Pool markers when TypeScript syntax or size requires review', () => {
+  const source = [
+    'const a: Pool = new Pool({ ssl: false, connectionString: readUri() });',
+    'const b = new Pool({ ssl: false, ' + 'property: 1, '.repeat(1500) + '});',
+    'const c = new Pool({ ssl: false } as PoolConfig);',
+    'const d = new Pool({ ssl: false } satisfies PoolConfig);',
+    'const e = new Pool({ ssl: false as const });',
+    'const f = new Pool({ ...defaults, ssl: false });',
+    'const g = new Reporter({ client: new Client({ ssl: false }) });',
+    'const partial = new Client({ ssl: false,',
+  ].join('\n');
+  const report = inspectJsSecurity(source, 'src/db.ts');
+  assert.equal(report.parsed, false);
+  assert.deepEqual(report.findings.filter((f) => f.control === '36').map((f) => f.line), [1, 2, 3, 4, 5, 6, 7, 8]);
+});
+
 test('TypeScript fallback applies the PGSSLMODE, ssl: false and URI rules line by line', () => {
   const ts = [
     "import { Pool } from 'pg';",
