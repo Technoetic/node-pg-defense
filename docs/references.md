@@ -1,6 +1,14 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense (`v0.7.0`, 9개 분류·38개 통제)의 설계·검토 기준·복구 내구성·검증 절차가 참고한 공개 1차 문서, 오픈소스 프로젝트, 규격, 보안 공지 및 학술 논문이다. 이 목록은 참조 근거를 기록하며, 각 프로젝트의 코드 복사·런타임 의존성·벤치마크 재현을 뜻하지 않는다(내장 Acorn 파서의 출처와 라이선스는 [vendor/README.md](../vendor/README.md)에 별도로 기록한다).
+Node PG Defense (`v0.8.0`, 9개 분류·38개 통제)의 설계·검토 기준·복구 내구성·검증 절차가 참고한 공개 1차 문서, 오픈소스 프로젝트, 규격, 보안 공지 및 학술 논문이다. 이 목록은 참조 근거를 기록하며, 각 프로젝트의 코드 복사·런타임 의존성·벤치마크 재현을 뜻하지 않는다(내장 Acorn 파서의 출처와 라이선스는 [vendor/README.md](../vendor/README.md)에 별도로 기록한다).
+
+## v0.8.0 검증 설계 근거
+
+| 적용 범위 | 공개 출처 | 시험에 적용한 점 |
+|---|---|---|
+| 36 · JS·TS 비교 | [Regan 외, Continuous Memory Machines, arXiv:2610.07907v1](https://arxiv.org/abs/2610.07907v1) · [SakanaAI 평가 코드, 2bdb6a4](https://github.com/SakanaAI/continuous-memory-machines/blob/2bdb6a4d9720aa5014cdb13fc9edcea701952fc7/analysis/README.md#L41-L48) | 논문은 학습 범위 밖의 입력 길이에서도 같은 과제를 평가한다. 플러그인에서는 기존 예제와 별도로 정한 표기 변형의 결과를 나눠 보고한다. |
+| 36 · 회귀 추적 | [SakanaAI, Differentiable Plastic Recurrent Neural Networks, bbd20a0](https://github.com/SakanaAI/plastic-rnns/blob/bbd20a0cefab40398e27b8118ecd2ed92d5729c0/analysis/sequential_split_mnist/evaluate_transfer_metrics.py#L225-L269) | 같은 사례를 전후에 다시 평가하는 방식을 차용해 구버전과 현 버전의 판정 변화를 예제별로 대조한다. |
+| 19, 26 · 연결 풀 재사용 | [Eon Systems, How the Eon Team Produced a Virtual Embodied Fly](https://eon.systems/updates/embodied-brain-emulation) | 한 동작의 결과를 다음 관찰에 반영하는 실험 구성에서 착안했다. 한 테넌트가 커밋한 뒤 다른 테넌트가 같은 연결을 받았을 때 시작 문맥과 실제 행을 확인한다. PostgreSQL 정책의 검증 근거는 아래의 pgTAP와 합성 데이터 시험이다. |
 
 ## v0.7.0 검증 설계 근거
 

@@ -56,7 +56,7 @@
 | 37 | 호스트 인증과 비밀번호 해시 | 외부 증거 | pg_hba.conf와 pgbouncer.ini에서 trust·password·md5 인증과 광역 CIDR(0.0.0.0/0, ::/0) 허용을 제거하고 hostssl + scram-sha-256 또는 cert로 제한한다. postgresql.conf·postgresql.auto.conf의 password_encryption은 scram-sha-256으로 고정한다. | 배포 서버의 pg_hba_file_rules와 SHOW password_encryption을 조회해 trust·md5 규칙 0건과 기존 MD5 해시 역할의 비밀번호 재설정을 확인한다. |
 | 38 | 논리 복제 슬롯과 비신뢰 덤프 메타명령 | 코드 검토 | 논리 디코딩 슬롯 생성·호출과 REPLICATION 권한을 승인된 복제 역할로만 제한하고 PostgreSQL 18.6·17.11·16.15 이상(CVE-2026-6471)을 유지한다. 비신뢰 출처의 SQL 덤프는 실행 코드로 간주하고 \unrestrict·\! 같은 psql 메타명령을 차단하며 패치된 pg_dump·psql(CVE-2025-8714/8715, CVE-2026-18408)을 사용한다. | 비복제 런타임 역할의 논리 슬롯 생성이 거절되는지와 복원 절차에서 비신뢰 평문 덤프를 슈퍼유저 psql로 직접 실행하지 않는지 점검한다. |
 
-19·26번의 [풀 연결 재사용 시험](rls-verification.md)은 합성 정책을 사용한다. 서비스 정책은 해당 서비스의 역할과 기대 결과를 넣어 별도로 검사한다. 24번의 [JS·TS 비교 시험](ts-coverage.md)은 예제별 분석 범위를 보여 준다. 30번의 [잠금 파일과 libpq 증거 검사](dependency-evidence.md)는 별도 보고서를 생성한다.
+19·26번의 [풀 연결 재사용 시험](rls-verification.md)은 합성 정책을 사용한다. 서비스 정책은 해당 서비스의 역할과 기대 결과를 넣어 별도로 검사한다. [JS·TS 비교 시험](ts-coverage.md)은 24번의 래퍼 인자 위치를 검증하고, 36번의 TLS 옵션을 포함한 고정 예제에서 버전별 탐지와 수동 검토 결과를 대조한다. 30번의 [잠금 파일과 libpq 증거 검사](dependency-evidence.md)는 별도 보고서를 생성한다.
 
 ## 분류별 번호
 

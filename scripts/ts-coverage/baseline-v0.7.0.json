@@ -1,0 +1,52 @@
+{
+  "version": "v0.7.0",
+  "commit": "c2a6b304ae60d1629e981224971e4c40ff57df89",
+  "observations": {
+    "corpusSha256": "646ce680c49c74367f055cb363f60893806331d2d9475d8e0f6e2497b7b87297",
+    "cases": [
+      "same-line-tls",
+      "multiline-tls",
+      "verified-tls",
+      "fixed-binding",
+      "extension-only",
+      "client-multiline",
+      "pool-with-comment",
+      "client-tls-enabled",
+      "pool-certificate-check",
+      "unrelated-options"
+    ],
+    "flagged": {
+      "js": [
+        "same-line-tls",
+        "multiline-tls",
+        "extension-only",
+        "client-multiline",
+        "pool-with-comment"
+      ],
+      "ts": [
+        "same-line-tls",
+        "extension-only"
+      ]
+    },
+    "review": {
+      "js": [],
+      "ts": [
+        "same-line-tls",
+        "multiline-tls",
+        "verified-tls",
+        "fixed-binding",
+        "extension-only",
+        "client-multiline",
+        "pool-with-comment",
+        "client-tls-enabled",
+        "pool-certificate-check",
+        "unrelated-options"
+      ]
+    },
+    "incomplete": {
+      "analysis": "line-fallback",
+      "flagged": false,
+      "review": true
+    }
+  }
+}

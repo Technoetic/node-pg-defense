@@ -86,7 +86,7 @@ async function verify(driver, connection) {
   let fixtureCreated = false;
   let pool;
   let assertions = 0;
-  const planned = 36; // Four tenant transactions x eight checks and two extra checks per boundary.
+  const planned = 54; // Six tenant transactions x eight checks, plus two checks for each pair.
   try {
     await admin.connect();
     await admin.query('SELECT public.plan($1::int)', [planned]);
@@ -100,14 +100,23 @@ async function verify(driver, connection) {
     pool = new Pool({ ...connection, user: name, password, max: 1, application_name: 'npd-rls-service' });
     let idleError;
     pool.on('error', (error) => { idleError = error; });
-    for (const boundary of ['COMMIT', 'ROLLBACK']) {
-      const first = await asTenant(pool, name, 'a', boundary, check);
-      const second = await asTenant(pool, name, 'b', 'ROLLBACK', check);
-      await check(first === second, 'pool handed both tenants the same PostgreSQL backend');
-      const { rows } = await admin.query(`SELECT tenant, revisions FROM ${name}.items ORDER BY tenant`);
-      // A commits once across both runs. Every B update is rolled back.
-      await check(rows.length === 2 && rows[0].tenant === 'a' && rows[0].revisions === 1 &&
-        rows[1].tenant === 'b' && rows[1].revisions === 0, 'only the committed own-row change persisted');
+    // The admin's expected revisions accumulate across these pairs. Every second checkout rolls back.
+    const pairs = [
+      { first: 'a', end: 'COMMIT', second: 'b', expectedA: 1, expectedB: 0 },
+      { first: 'a', end: 'ROLLBACK', second: 'b', expectedA: 1, expectedB: 0 },
+      { first: 'b', end: 'COMMIT', second: 'a', expectedA: 1, expectedB: 1 },
+    ];
+    for (const { first, end, second, expectedA, expectedB } of pairs) {
+      const firstPid = await asTenant(pool, name, first, end, check);
+      const secondPid = await asTenant(pool, name, second, 'ROLLBACK', check);
+      const label = `${first} ${end} then ${second} ROLLBACK`;
+      await check(Number.isInteger(firstPid) && firstPid > 0 && firstPid === secondPid,
+        `${label}: both tenants used the same PostgreSQL backend`);
+      const { rows } = await admin.query(`SELECT tenant, slot, revisions FROM ${name}.items ORDER BY tenant, slot`);
+      await check(rows.length === 2 &&
+        rows[0].tenant === 'a' && rows[0].slot === 1 && rows[0].revisions === expectedA &&
+        rows[1].tenant === 'b' && rows[1].slot === 1 && rows[1].revisions === expectedB,
+        `${label}: only the committed own-row changes persisted`);
     }
     if (idleError) throw idleError;
     const finish = await admin.query('SELECT * FROM public.finish()');

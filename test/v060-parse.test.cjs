@@ -1969,6 +1969,7 @@ test('LIN-5: lib/js-parse.cjs is the only module under lib/ and scripts/ that lo
   assert.deepEqual(Object.keys(jsParse), [
     'parse',
     'isParseLimit',
+    'tokensForReview',
     'MAX_SCOPE_DEPTH',
     'MAX_LABEL_DEPTH',
     'MAX_CLASS_DEPTH',
