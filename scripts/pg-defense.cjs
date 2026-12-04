@@ -8,6 +8,7 @@ const { extractSqlStatements, inspectSqlSecurity } = require('../lib/sql-scan.cj
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 const { inspectConfigSecurity } = require('../lib/config-scan.cjs');
 const { inspectAdvisories } = require('../lib/advisories.cjs');
+const { inspectPqcSecurity } = require('../lib/pqc-scan.cjs');
 const { scanProject, atomicApply, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
 
 const usage =
@@ -158,6 +159,9 @@ function runDefense(command, project) {
     for (const cfg of inspectConfigSecurity(f.text, f.path)) {
       pushFinding(cfg.file, cfg.control, cfg.line, cfg.message, cfg.detail);
     }
+    for (const pqc of inspectPqcSecurity(f.text, f.path)) {
+      pushFinding(pqc.file, pqc.control, pqc.line, pqc.message, pqc.detail);
+    }
     if (/\.(?:sql|prisma)$/i.test(f.path)) {
       const cleanSql = stripInvisibleUnicode(f.text);
       const sqlStatements = extractSqlStatements(cleanSql);
@@ -294,7 +298,7 @@ function format(report) {
   for (const sk of report.skipped)
     lines.push('skipped ' + sk.file + ' [' + (sk.reasonCode || 'unreadable') + '] — ' + sk.reason);
   if (report.transaction) lines.push('Local change set ' + report.transaction);
-  lines.push('Use --json for evidence, next actions and verification for all 38 controls.');
+  lines.push('Use --json for evidence, next actions and verification for all 46 controls.');
   return lines.join('\n');
 }
 function main(argv) {

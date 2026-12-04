@@ -130,7 +130,7 @@ test('CLI runs cleanly from an unrelated current working directory (relocated-CW
   });
   assert.equal(res.status, 0, res.stderr);
   const data = JSON.parse(res.stdout);
-  assert.equal(data.controls.length, 38);
+  assert.equal(data.controls.length, 46);
   assert.equal(data.summary.plannedEdits, 1);
   assert.equal(fs.existsSync(path.join(foreignCwd, '.node-pg-defense')), false);
 });
@@ -155,7 +155,7 @@ test('verify-postgres fixture rewrites all 3 queries idempotently and rejects un
   }
 });
 
-test('none of the 38 controls echo source literals into report JSON (zero-leakage sweep)', () => {
+test('none of the 46 controls echo source literals into report JSON (zero-leakage sweep)', () => {
   const examples = [
     ['01', 'db.ts', 'client.query(text)'],
     ['02', 'db.ts', 'const options = {name: "report", text: sql};'],
@@ -195,8 +195,16 @@ test('none of the 38 controls echo source literals into report JSON (zero-leakag
     ['36', 'db.js', 'const tlsOpts = { rejectUnauthorized: false };'],
     ['37', 'pg_hba.conf', 'host all all 10.0.0.0/8 md5'],
     ['38', 'repl.sql', "SELECT * FROM pg_create_logical_replication_slot('s1', 'pgoutput');"],
+    ['39', 'postgresql.conf', "ssl_groups = 'X25519MLKEM768:SecP256r1MLKEM768'"],
+    ['40', 'db.ts', 'const cfg = { channel_binding: "require" };'],
+    ['41', 'kem.ts', 'const out = crypto.encapsulate(recipientPub);'],
+    ['42', 'schema.sql', 'CREATE TABLE crypto_key_envelopes (kem_ct BYTEA STORAGE EXTERNAL);'],
+    ['43', 'auth.ts', "const jwk = { kty: 'AKP', alg: 'ML-DSA-65' };"],
+    ['44', 'kms.ts', "const cmd = new EncapsulateCommand({ KeyId: id, EncapsulationAlgorithm: 'ML_KEM' });"],
+    ['45', 'worker.ts', 'const threads = process.env.UV_THREADPOOL_SIZE;'],
+    ['46', 'openssl.cnf', 'default_properties = fips=yes'],
   ];
-  assert.equal(examples.length, 38);
+  assert.equal(examples.length, 46);
   for (const [id, file, line] of examples) {
     const marker = 'SYNTHETIC_CANARY_TOKEN_' + id;
     const text = file.endsWith('.json')

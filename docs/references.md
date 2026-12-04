@@ -1,6 +1,21 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense (`v0.8.0`, 9개 분류·38개 통제)의 설계·검토 기준·복구 내구성·검증 절차가 참고한 공개 1차 문서, 오픈소스 프로젝트, 규격, 보안 공지 및 학술 논문이다. 이 목록은 참조 근거를 기록하며, 각 프로젝트의 코드 복사·런타임 의존성·벤치마크 재현을 뜻하지 않는다(내장 Acorn 파서의 출처와 라이선스는 [vendor/README.md](../vendor/README.md)에 별도로 기록한다).
+Node PG Defense (`v0.9.0`, 10개 분류·46개 통제)의 설계·검토 기준·복구 내구성·검증 절차가 참고한 공개 1차 문서, 오픈소스 프로젝트, 규격, 보안 공지 및 학술 논문이다. 이 목록은 참조 근거를 기록하며, 각 프로젝트의 코드 복사·런타임 의존성·벤치마크 재현을 뜻하지 않는다(내장 Acorn 파서의 출처와 라이선스는 [vendor/README.md](../vendor/README.md)에 별도로 기록한다).
+
+## v0.9.0 포스트퀀텀 암호(PQC) 표준·규격 및 보안 근거
+
+| 적용 범위 | 공개 출처 | 적용 요지 |
+| --- | --- | --- |
+| 39–46 | [NIST FIPS 203 (ML-KEM)](https://csrc.nist.gov/publications/detail/fips/203/final) · [FIPS 204 (ML-DSA)](https://csrc.nist.gov/publications/detail/fips/204/final) · [FIPS 205 (SLH-DSA)](https://csrc.nist.gov/publications/detail/fips/205/final) | 확정 PQC 알고리즘 규격, 바이트 크기, Pure 모드(`null`), `context` 도메인 분리(<=255 B), 암묵적 거부 및 시드 전용 키 인코딩(`lib/pqc-scan.cjs`, `scripts/verify-pqc.cjs`) |
+| 41, 44 | [NIST SP 800-227 (Recommendations for KEMs)](https://csrc.nist.gov/publications/detail/sp/800-227/final) | IND-CCA 보존 하이브리드 KEM 컴바이너(`ct`·`ek`·`domain_sep` 바인딩), 키 확인(AEAD) 및 중간 비밀 파기(`Buffer.fill(0)`) |
+| 46 | [NIST IR 8547 Final (2026-10-27)](https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf) · [NIST CSWP 39 (Crypto Agility)](https://csrc.nist.gov/publications/detail/cswp/39/final) | 양자 취약 공개키 2030년 폐지 예고·2035년 금지, TLS 하이브리드 우선 전환 및 CBOM·암호 민첩성 설계 기준 |
+| 39–40, 43 | [IETF RFC 9954](https://www.rfc-editor.org/info/rfc9954) · [RFC 10024](https://www.rfc-editor.org/info/rfc10024) · [RFC 9881](https://www.rfc-editor.org/info/rfc9881) · [RFC 9935](https://www.rfc-editor.org/info/rfc9935) · [RFC 9964](https://www.rfc-editor.org/info/rfc9964) · [RFC 10073](https://www.rfc-editor.org/info/rfc10073) | TLS 1.3 하이브리드 그룹(`X25519MLKEM768`·`SecP256r1MLKEM768`·`SecP384r1MLKEM1024`), ML-DSA/ML-KEM/복합 X.509 식별자 및 JOSE/COSE `AKP` PQ-JWT 규격 |
+| 39, 41, 43, 45 | [Node.js Crypto API](https://nodejs.org/api/crypto.html) · [Node.js TLS API](https://nodejs.org/api/tls.html) · [v24.7.0](https://nodejs.org/en/blog/release/v24.7.0) · [v24.8.0](https://nodejs.org/en/blog/release/v24.8.0) | 네이티브 `encapsulate`/`decapsulate`, `raw-seed`/`raw-public`(`asymmetricKeyType`), `sign(null, { context })`, `ecdhCurve` 및 `socket.getEphemeralKeyInfo()` 검증 기준 |
+| 39, 42, 46 | [PostgreSQL SSL Configuration (`ssl_groups`)](https://www.postgresql.org/docs/current/runtime-config-connection.html) · [pgcrypto 문서](https://www.postgresql.org/docs/current/pgcrypto.html) · [CVE-2026-2005 분석](https://www.zeroday.cloud/blog/postgresql-cve-2026-2005-deep-dive) | PostgreSQL 18/19 `ssl_groups`·`ssl_tls13_ciphers`, `pgcrypto` 배제 근거, TOAST `STORAGE EXTERNAL` 및 B-tree 2,704 B 우회 코어 `sha256(bytea)` 인덱스 |
+| 40 | [pgJDBC 42.7.12 Security Release (`CVE-2026-54291`)](https://www.postgresql.org/about/news/postgresql-jdbc-42712-security-release-3340/) · [Amazon RDS for PostgreSQL PQC 발표](https://aws.amazon.com/about-aws/whats-new/2026/09/postgresql-post-quantum-tls-key-exchange/) | `SCRAM-SHA-256-PLUS` 채널 바인딩과 Ed25519/ML-DSA 서버 인증서의 호환성 함정 및 DB 프록시(PgBouncer·Cloud SQL Auth Proxy `v2.15.2+`·RDS Proxy) 양쪽 홉 점검 |
+| 44 | [AWS KMS ML-KEM GA (2026-10)](https://aws.amazon.com/about-aws/whats-new/2026/10/kms-ml-kem-post-quantum/) · [Encapsulate API](https://docs.aws.amazon.com/kms/latest/APIReference/API_Encapsulate.html) · [Decapsulate API](https://docs.aws.amazon.com/kms/latest/APIReference/API_Decapsulate.html) | 공식 파라미터(`EncapsulationAlgorithm: 'ML_KEM'`, `SharedSecretCiphertextBlob`) 및 FIPS 203 암묵적 거부(Implicit Rejection) 대응 AEAD 키 확인 |
+| 46 | [OpenSSL FIPS Provider 3.5.9 (CMVP #5586)](https://openssl-corporation.org/blog/fips-provider-3-5-9-validated-post-quantum-included.html) · [CMVP #5586 Security Policy PDF](https://csrc.nist.gov/CSRC/media/projects/cryptographic-module-validation-program/documents/security-policies/140sp5586.pdf) · [OpenSSL 3.5 Releases](https://github.com/openssl/openssl/releases) · [NIST ACVP-Server](https://github.com/usnistgov/ACVP-Server) | FIPS 140-3 검증 모듈(3.5.9 `#5586`)과 OpenSSL 3.5.10 패치 경계 구분 및 ACVP JSON 벡터 검증 하네스 |
+| 46 | [국가사이버안보센터(NCSC)](https://www.ncsc.go.kr/) · [양자내성암호 전환 포털](https://www.pqcmp.kr/) · [KpqC 연구단](https://www.kpqc.or.kr/) | 대한민국 국정원·국보연 전환 가이드북 초안(핵심 시스템 2031년·2036년 고전 공개키 단독 금지) 및 KpqC 4종(`SMAUG-T`·`NTRU+`·`HAETAE`·`AIMer`) 암호 민첩성 수용 기준 |
 
 ## v0.8.0 검증 설계 근거
 

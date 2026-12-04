@@ -241,8 +241,8 @@ test('atomicApply and restoreLatest append content-free crash-safe events.jsonl 
 test('check-doc-parity catches phantom doc flags, missing controls, and validates audit reports fail-closed', (t) => {
   const live = runParityChecks(root);
   assert.equal(live.status, 'pass', JSON.stringify(live, null, 2));
-  assert.equal(checkControlCatalogueParity(root).controlsChecked, 38);
-  assert.equal(checkControlCatalogueParity(root).categoriesChecked, 9);
+  assert.equal(checkControlCatalogueParity(root).controlsChecked, 46);
+  assert.equal(checkControlCatalogueParity(root).categoriesChecked, 10);
   assert.equal(checkErrorCodeParity(root).ok, true);
   assert.equal(checkSecurityClaimsParity(root).ok, true);
 
@@ -254,6 +254,7 @@ test('check-doc-parity catches phantom doc flags, missing controls, and validate
   fs.writeFileSync(path.join(fake, 'scripts', 'pg-defense.cjs'), "const x = ['--project', '--json'];\n");
   fs.writeFileSync(path.join(fake, 'scripts', 'install.cjs'), "const x = ['--host', '--project', '--start-agent'];\n");
   fs.writeFileSync(path.join(fake, 'scripts', 'verify-postgres.cjs'), "const x = ['--disposable', '--pg-module'];\n");
+  fs.writeFileSync(path.join(fake, 'scripts', 'verify-pqc.cjs'), "const x = ['--runtime', '--json'];\n");
   fs.writeFileSync(path.join(fake, 'scripts', 'check-doc-parity.cjs'), "const x = ['--root', '--audit-report', '--json'];\n");
   fs.writeFileSync(
     path.join(fake, 'README.md'),

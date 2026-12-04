@@ -1997,7 +1997,7 @@ test('LIN-5: lib/js-parse.cjs is the only module under lib/ and scripts/ that lo
   assert.deepEqual(others, []);
   // scripts/check-doc-parity.cjs names vendor/acorn.cjs as a path it expects in SECURITY.md; it
   // neither loads nor calls the parser.
-  assert.deepEqual(viaWrapper, ['lib/js-scan.cjs', 'lib/refactor.cjs']);
+  assert.deepEqual(viaWrapper, ['lib/js-scan.cjs', 'lib/pqc-scan.cjs', 'lib/refactor.cjs']);
 });
 
 test('LIN-5: the scope internals that lib/js-parse.cjs relies on are those of the bundled acorn', () => {
