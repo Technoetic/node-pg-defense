@@ -1,0 +1,48 @@
+{
+  "vsId": 42,
+  "algorithm": "ML-KEM",
+  "mode": "encapDecap",
+  "revision": "FIPS203",
+  "isSample": true,
+  "testGroups": [
+    {
+      "tgId": 4,
+      "tests": [
+        {
+          "tcId": 76,
+          "k": "F09D5760C772973A8416EF530725D295ED038CC3A7F5688AFEA8DB20A0DE577B"
+        },
+        {
+          "tcId": 77,
+          "k": "2F2BC284CB4083B4BD5F2D1F36545F12051BDD64BE76DC91A7D0AA578DF80275"
+        }
+      ]
+    },
+    {
+      "tgId": 5,
+      "tests": [
+        {
+          "tcId": 86,
+          "k": "B7B86CECD1B330E902FA7F1B444D128AD918270B188C8444D84FFA2C0D72B936"
+        },
+        {
+          "tcId": 87,
+          "k": "41560743CDE4C33804BC96A9FFB50B03FC52C5FC86240E975951496234733037"
+        }
+      ]
+    },
+    {
+      "tgId": 6,
+      "tests": [
+        {
+          "tcId": 96,
+          "k": "91506F4450236174DCB806F20CFF58CF9682FCAFA08A86C49757763ECF9A5483"
+        },
+        {
+          "tcId": 97,
+          "k": "5FB73BD81AC6B226B45D6D11F2C16E43CD072BA39F7CEE52A3BF409FD17A839C"
+        }
+      ]
+    }
+  ]
+}

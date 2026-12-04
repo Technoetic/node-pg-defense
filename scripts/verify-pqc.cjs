@@ -15,20 +15,29 @@ const { spawnSync } = require('node:child_process');
 const { promisify } = require('node:util');
 const { scanProject } = require('../lib/workspace.cjs');
 const { buildCbom } = require('../lib/pqc-scan.cjs');
+const { runCctvKat } = require('../lib/cctv-kat.cjs');
+const { runXwingKat } = require('../lib/xwing-kat.cjs');
+const { collectPqcRuntimeEvidence } = require('../lib/pqc-runtime-evidence.cjs');
+const { importExpandedMlKemPrivateKey } = require('../lib/mlkem-kat.cjs');
 
 const SCHEMA = 'node-pg-defense/pqc-verification/v1';
 const MAX_ACVP_BYTES = 16 * 1024 * 1024;
 const USAGE =
-  'node scripts/verify-pqc.cjs [--runtime] [--require-native] [--loopback-tls] [--openssl <path>] [--acvp-prompt <prompt.json> --acvp-expected <expected.json>] [--cbom --project <package-directory>] [--json]';
+  'node scripts/verify-pqc.cjs [--runtime] [--kat] [--require-native] [--loopback-tls] [--openssl <path>] [--acvp-prompt <prompt.json> --acvp-expected <expected.json>] [--cbom --project <package-directory>] [--json]';
 
 const generateKeyPairAsync = promisify(crypto.generateKeyPair);
 const signAsync = promisify(crypto.sign);
 const verifyAsync = promisify(crypto.verify);
 const DOMAIN_SEP = Buffer.from('NODE-PG-DEFENSE-HYBRID-KEM-v1|ML-KEM-768+X25519|SHA3-256', 'utf8');
 const AUDIT_CONTEXT = Buffer.from('node-pg-defense-merkle-v1', 'utf8');
-const ACVP_ML_DSA_PARAMS = new Set(['ml-dsa-44', 'ml-dsa-65', 'ml-dsa-87']);
-const ACVP_ML_KEM_PARAMS = new Set(['ml-kem-512', 'ml-kem-768', 'ml-kem-1024']);
-const HEX_BYTES_RE = /^(?:[0-9a-fA-F]{2})*$/;
+const ACVP_ML_DSA_SIZES = new Map([
+  ['ml-dsa-44', { publicKey: 1312, signature: 2420 }],
+  ['ml-dsa-65', { publicKey: 1952, signature: 3309 }],
+  ['ml-dsa-87', { publicKey: 2592, signature: 4627 }],
+]);
+const ACVP_ML_KEM_CIPHERTEXT_BYTES = new Map([
+  ['ml-kem-512', 768], ['ml-kem-768', 1088], ['ml-kem-1024', 1568],
+]);
 const WORKSPACE_SAFE_ERROR_CODES = new Set([
   'INVALID_PROJECT',
   'INVALID_MANIFEST',
@@ -45,8 +54,9 @@ function safeError(message) {
   return err;
 }
 
-function isValidHex(value) {
-  return typeof value === 'string' && HEX_BYTES_RE.test(value);
+function isValidHex(value, bytes) {
+  return typeof value === 'string' && value.length % 2 === 0 &&
+    (bytes === undefined || value.length === 2 * bytes) && !/[^0-9a-f]/i.test(value);
 }
 
 class ZeroizingDekCache {
@@ -127,7 +137,7 @@ function combineSp800227({ kMlkem, kX25519, cMlkem, cX25519Eph, ekMlkem, ekX2551
 function parseOptions(argv) {
   const out = Object.create(null);
   const valueKeys = new Set(['--openssl', '--acvp-prompt', '--acvp-expected', '--project']);
-  const flagKeys = new Set(['--runtime', '--require-native', '--loopback-tls', '--cbom', '--json']);
+  const flagKeys = new Set(['--runtime', '--kat', '--require-native', '--loopback-tls', '--cbom', '--json']);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
     if (typeof key !== 'string' || !key.startsWith('--') || Object.hasOwn(out, key)) {
@@ -179,8 +189,7 @@ async function runRuntimeVerification() {
     fipsMode = null;
   }
   const base = {
-    node: process.versions.node,
-    openssl: process.versions.openssl || null,
+    ...collectPqcRuntimeEvidence(),
     fipsActive: fipsMode === 1,
     pqcNativeSupported: probeNativePqcSupport(),
   };
@@ -642,153 +651,163 @@ function readBoundedJson(filePath) {
   }
 }
 
+function indexAcvpGroups(groups) {
+  const indexed = new Map();
+  for (const [position, group] of groups.entries()) {
+    if (!group || !Array.isArray(group.tests) || !group.tests.length) {
+      throw safeError('Invalid or empty ACVP test group');
+    }
+    // Legacy fixtures omit tgId on both sides and use matching group positions.
+    let id = 'position-' + position;
+    if (Object.hasOwn(group, 'tgId')) {
+      if (!Number.isSafeInteger(group.tgId) || group.tgId < 1) throw safeError('Invalid ACVP group identifier');
+      id = group.tgId;
+    }
+    if (indexed.has(id)) throw safeError('Duplicate ACVP group identifier');
+    const cases = new Map();
+    for (const tc of group.tests) {
+      if (!tc || !Number.isSafeInteger(tc.tcId) || tc.tcId < 1) throw safeError('Invalid ACVP case identifier');
+      if (cases.has(tc.tcId)) throw safeError('Duplicate ACVP case identifier in group');
+      cases.set(tc.tcId, tc);
+    }
+    indexed.set(id, { group, cases });
+  }
+  return indexed;
+}
+
+function verifyMlDsaCase(group, tc, expected, paramSet) {
+  const sizes = ACVP_ML_DSA_SIZES.get(paramSet);
+  const pk = Object.hasOwn(tc, 'pk') ? tc.pk : group.pk;
+  if (typeof expected.testPassed !== 'boolean' || !isValidHex(pk, sizes.publicKey) ||
+      !isValidHex(tc.signature, sizes.signature) || !isValidHex(tc.message) ||
+      (tc.context !== undefined && (!isValidHex(tc.context) || tc.context.length > 510))) {
+    return false;
+  }
+  try {
+    const key = crypto.createPublicKey({ key: Buffer.from(pk, 'hex'), format: 'raw-public', asymmetricKeyType: paramSet });
+    const verified = crypto.verify(null, Buffer.from(tc.message, 'hex'), {
+      key, context: tc.context ? Buffer.from(tc.context, 'hex') : undefined,
+    }, Buffer.from(tc.signature, 'hex'));
+    return verified === expected.testPassed;
+  } catch {
+    // A malformed key or unavailable provider cannot substantiate a negative test.
+    return false;
+  }
+}
+
+function verifyMlKemCase(group, tc, expected, paramSet) {
+  const keySource = Object.hasOwn(tc, 'dk') || Object.hasOwn(tc, 'dkSeed') ? tc : group;
+  const expanded = Object.hasOwn(keySource, 'dk');
+  if (expanded === Object.hasOwn(keySource, 'dkSeed')) return false;
+  const keyHex = expanded ? keySource.dk : keySource.dkSeed;
+  if (!isValidHex(keyHex, expanded ? undefined : 64) ||
+      !isValidHex(tc.c, ACVP_ML_KEM_CIPHERTEXT_BYTES.get(paramSet)) || !isValidHex(expected.k, 32)) {
+    return false;
+  }
+  const keyBytes = Buffer.from(keyHex, 'hex');
+  const expectedSecret = Buffer.from(expected.k, 'hex');
+  let recovered;
+  try {
+    const key = expanded ? importExpandedMlKemPrivateKey(paramSet, keyBytes)
+      : crypto.createPrivateKey({ key: keyBytes, format: 'raw-seed', asymmetricKeyType: paramSet });
+    recovered = crypto.decapsulate(key, Buffer.from(tc.c, 'hex'));
+    return recovered.equals(expectedSecret);
+  } catch {
+    return false;
+  } finally {
+    keyBytes.fill(0);
+    expectedSecret.fill(0);
+    if (recovered) recovered.fill(0);
+  }
+}
+
 function runAcvpVerification(promptPath, expectedPath) {
   const prompt = readBoundedJson(promptPath);
   const expected = readBoundedJson(expectedPath);
-  if (!prompt || typeof prompt !== 'object' || Array.isArray(prompt) || !Array.isArray(prompt.testGroups)) {
-    throw safeError('Invalid ACVP prompt structure');
-  }
-  if (!expected || typeof expected !== 'object' || Array.isArray(expected) || !Array.isArray(expected.testGroups)) {
-    throw safeError('Invalid ACVP expected-results structure');
+  if (!prompt || !Array.isArray(prompt.testGroups) || !expected || !Array.isArray(expected.testGroups)) {
+    throw safeError('Invalid ACVP vector-set structure');
   }
   const rawAlg = typeof prompt.algorithm === 'string' ? prompt.algorithm.trim() : '';
   const rawMode = typeof prompt.mode === 'string' ? prompt.mode.trim() : '';
-  const isMlDsaSigVer = /^ML-DSA$/i.test(rawAlg) && /^sigVer$/i.test(rawMode);
-  const isMlKemEncapDecap = /^ML-KEM$/i.test(rawAlg) && /^encapDecap$/i.test(rawMode);
-  if (!isMlDsaSigVer && !isMlKemEncapDecap) {
+  const isMlDsa = /^ML-DSA$/i.test(rawAlg) && /^sigVer$/i.test(rawMode);
+  const isMlKem = /^ML-KEM$/i.test(rawAlg) && /^encapDecap$/i.test(rawMode);
+  if (!isMlDsa && !isMlKem) {
     throw safeError('Unsupported ACVP vector algorithm/mode; supported: ML-DSA sigVer and ML-KEM encapDecap');
   }
-  const normalizedAlgorithm = isMlDsaSigVer ? 'ML-DSA' : 'ML-KEM';
-
-  if (!probeNativePqcSupport()) {
-    return {
-      status: 'unsupported-runtime',
-      algorithm: normalizedAlgorithm,
-      checked: 0,
-      passed: 0,
-      mismatches: 0,
-    };
+  for (const field of ['vsId', 'algorithm', 'mode', 'revision']) {
+    if (Object.hasOwn(expected, field) && expected[field] !== prompt[field]) {
+      throw safeError('ACVP vector-set metadata does not match');
+    }
   }
 
-  const expMap = new Map();
-  for (const g of expected.testGroups) {
-    if (!g || !Array.isArray(g.tests)) continue;
-    for (const t of g.tests) {
-      if (t && Number.isInteger(t.tcId)) expMap.set(t.tcId, t);
+  const groups = indexAcvpGroups(prompt.testGroups);
+  const results = indexAcvpGroups(expected.testGroups);
+  if (groups.size !== results.size) throw safeError('ACVP result groups do not match the prompt');
+  let total = 0;
+  for (const [id, { cases }] of groups) {
+    const result = results.get(id);
+    if (!result || cases.size !== result.cases.size) throw safeError('ACVP result group or case count does not match');
+    for (const tcId of cases.keys()) {
+      if (!result.cases.has(tcId)) throw safeError('ACVP result case does not match its prompt group');
     }
+    total += cases.size;
+  }
+
+  const algorithm = isMlDsa ? 'ML-DSA' : 'ML-KEM';
+  if (!probeNativePqcSupport()) {
+    return { status: 'unsupported-runtime', algorithm, total, checked: 0, passed: 0, mismatches: 0, skipped: total, skippedGroups: groups.size };
   }
 
   let checked = 0;
   let passed = 0;
-  let mismatches = 0;
   let skippedGroups = 0;
-
-  if (isMlDsaSigVer) {
-    for (const group of prompt.testGroups) {
-      if (!group || !Array.isArray(group.tests)) continue;
-      if (group.signatureInterface && group.signatureInterface !== 'external') {
-        skippedGroups++;
-        continue;
-      }
-      if (group.preHash && group.preHash !== 'pure') {
-        skippedGroups++;
-        continue;
-      }
-      if (group.externalMu === true) {
-        skippedGroups++;
-        continue;
-      }
-      const paramSet = typeof group.parameterSet === 'string' ? group.parameterSet.toLowerCase() : '';
-      if (!ACVP_ML_DSA_PARAMS.has(paramSet)) {
-        throw safeError('Unsupported ML-DSA parameterSet in ACVP prompt');
-      }
-      for (const tc of group.tests) {
-        if (!tc || !Number.isInteger(tc.tcId)) continue;
-        const exp = expMap.get(tc.tcId);
-        if (!exp || typeof exp.testPassed !== 'boolean') continue;
-        const pkHex = typeof tc.pk === 'string' ? tc.pk : (typeof group.pk === 'string' ? group.pk : null);
-        let ok = false;
-        if (
-          isValidHex(pkHex) &&
-          isValidHex(tc.message) &&
-          isValidHex(tc.signature) &&
-          (tc.context === undefined || isValidHex(tc.context))
-        ) {
-          try {
-            const pub = crypto.createPublicKey({
-              key: Buffer.from(pkHex, 'hex'),
-              format: 'raw-public',
-              asymmetricKeyType: paramSet,
-            });
-            ok = crypto.verify(
-              null,
-              Buffer.from(tc.message, 'hex'),
-              { key: pub, context: tc.context ? Buffer.from(tc.context, 'hex') : undefined },
-              Buffer.from(tc.signature, 'hex'),
-            );
-          } catch {
-            ok = false;
-          }
-        }
-        checked++;
-        if (ok === exp.testPassed) passed++;
-        else mismatches++;
-      }
+  for (const [id, { group, cases }] of groups) {
+    const supported = isMlDsa
+      ? (group.signatureInterface === undefined || group.signatureInterface === 'external') &&
+        (group.preHash === undefined || group.preHash === 'pure') &&
+        (group.externalMu === undefined || group.externalMu === false)
+      : group.function === undefined || group.function === 'decapsulation';
+    if (!supported) {
+      skippedGroups++;
+      continue;
     }
-  } else {
-    for (const group of prompt.testGroups) {
-      if (!group || !Array.isArray(group.tests)) continue;
-      if (group.function && group.function !== 'decapsulation') {
-        skippedGroups++;
-        continue;
-      }
-      const paramSet = typeof group.parameterSet === 'string' ? group.parameterSet.toLowerCase() : '';
-      if (!ACVP_ML_KEM_PARAMS.has(paramSet)) {
-        throw safeError('Unsupported ML-KEM parameterSet in ACVP prompt');
-      }
-      for (const tc of group.tests) {
-        if (!tc || !Number.isInteger(tc.tcId)) continue;
-        const exp = expMap.get(tc.tcId);
-        if (!exp) continue;
-        const hasSeedField = Object.hasOwn(tc, 'dkSeed') || Object.hasOwn(group, 'dkSeed');
-        if (!hasSeedField) continue;
-        const seedHex = Object.hasOwn(tc, 'dkSeed') ? tc.dkSeed : group.dkSeed;
-        if (!isValidHex(seedHex) || !isValidHex(tc.c) || !isValidHex(exp.k)) {
-          checked++;
-          mismatches++;
-          continue;
-        }
-        let ok = false;
-        const seedBuf = Buffer.from(seedHex, 'hex');
-        let recovered = null;
-        try {
-          const priv = crypto.createPrivateKey({
-            key: seedBuf,
-            format: 'raw-seed',
-            asymmetricKeyType: paramSet,
-          });
-          recovered = crypto.decapsulate(priv, Buffer.from(tc.c, 'hex'));
-          ok = recovered.equals(Buffer.from(exp.k, 'hex'));
-        } catch {
-          ok = false;
-        } finally {
-          seedBuf.fill(0);
-          if (recovered) recovered.fill(0);
-        }
-        checked++;
-        if (ok) passed++;
-        else mismatches++;
-      }
+    const paramSet = typeof group.parameterSet === 'string' ? group.parameterSet.toLowerCase() : '';
+    const supportedSizes = isMlDsa ? ACVP_ML_DSA_SIZES : ACVP_ML_KEM_CIPHERTEXT_BYTES;
+    if (!supportedSizes.has(paramSet)) throw safeError('Unsupported parameterSet in ACVP prompt');
+    const verifyCase = isMlDsa ? verifyMlDsaCase : verifyMlKemCase;
+    const paired = results.get(id).cases;
+    for (const [tcId, tc] of cases) {
+      checked++;
+      if (verifyCase(group, tc, paired.get(tcId), paramSet)) passed++;
     }
   }
+  const skipped = total - checked;
+  const mismatches = checked - passed;
+  let status = 'fail';
+  if (checked > 0 && mismatches === 0) status = skipped ? 'partial' : 'pass';
+  return { status, algorithm, total, checked, passed, mismatches, skipped, skippedGroups };
+}
 
+function runBundledKnownAnswers() {
+  const dir = path.join(__dirname, '..', 'test', 'fixtures', 'mlkem-acvp');
+  const nist = runAcvpVerification(path.join(dir, 'prompt.json'), path.join(dir, 'expectedResults.json'));
+  const cctvAndWycheproof = runCctvKat();
+  const xwing = runXwingKat();
+  const suites = [nist, cctvAndWycheproof, xwing];
+  let status = 'pass';
+  if (nist.algorithm !== 'ML-KEM' || nist.total !== 6 || cctvAndWycheproof.total !== 6 || xwing.total !== 3 ||
+      suites.some((suite) => !['pass', 'unsupported-runtime'].includes(suite.status) ||
+        (suite.status === 'pass' && (suite.checked !== suite.total || suite.passed !== suite.total)))) {
+    status = 'fail';
+  } else if (suites.some((suite) => suite.status === 'unsupported-runtime')) {
+    status = 'unsupported-runtime';
+  }
   return {
-    status: checked > 0 && mismatches === 0 ? 'pass' : 'fail',
-    algorithm: normalizedAlgorithm,
-    checked,
-    passed,
-    mismatches,
-    skippedGroups,
+    status,
+    total: suites.reduce((n, suite) => n + suite.total, 0),
+    checked: suites.reduce((n, suite) => n + suite.checked, 0),
+    passed: suites.reduce((n, suite) => n + suite.passed, 0),
+    nist, cctvAndWycheproof, xwing,
   };
 }
 
@@ -807,7 +826,7 @@ async function main(argv) {
   }
   try {
     const opts = parseOptions(argv);
-    const runDefault = !opts['--runtime'] && !opts['--loopback-tls'] && !opts['--acvp-prompt'] && !opts['--cbom'];
+    const runDefault = !opts['--runtime'] && !opts['--kat'] && !opts['--loopback-tls'] && !opts['--acvp-prompt'] && !opts['--cbom'];
     const report = { schema: SCHEMA, status: 'pass' };
     let verificationFailed = false;
     let unsupportedNative = false;
@@ -828,8 +847,13 @@ async function main(argv) {
     }
     if (opts['--acvp-prompt']) {
       report.acvp = runAcvpVerification(opts['--acvp-prompt'], opts['--acvp-expected']);
-      if (report.acvp.status === 'fail') verificationFailed = true;
+      if (['fail', 'partial'].includes(report.acvp.status)) verificationFailed = true;
       if (opts['--require-native'] && report.acvp.status === 'unsupported-runtime') unsupportedNative = true;
+    }
+    if (opts['--kat']) {
+      report.kat = runBundledKnownAnswers();
+      if (report.kat.status === 'unsupported-runtime') unsupportedNative = true;
+      if (report.kat.status === 'fail') verificationFailed = true;
     }
     if (opts['--cbom']) {
       const scanned = scanProject(path.resolve(opts['--project']));
@@ -844,7 +868,8 @@ async function main(argv) {
       const parts = [`[${report.status.toUpperCase()}]`];
       if (report.runtime) parts.push(`runtime=${report.runtime.status} (node=${report.runtime.node}, openssl=${report.runtime.openssl})`);
       if (report.loopbackTls) parts.push(`loopbackTls=${report.loopbackTls.status}`);
-      if (report.acvp) parts.push(`acvp=${report.acvp.status} (${report.acvp.passed}/${report.acvp.checked})`);
+      if (report.acvp) parts.push(`acvp=${report.acvp.status} (passed=${report.acvp.passed}, checked=${report.acvp.checked}, skipped=${report.acvp.skipped ?? 0})`);
+      if (report.kat) parts.push(`kat=${report.kat.status} (${report.kat.passed}/${report.kat.total})`);
       if (report.cbom) parts.push(`cbomFiles=${report.cbom.scannedFiles} pqcFindings=${report.cbom.pqcFindingsCount}`);
       console.log(parts.join(' | '));
     }

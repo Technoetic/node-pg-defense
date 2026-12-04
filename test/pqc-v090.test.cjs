@@ -535,10 +535,12 @@ test('F-03/F-05/F-06/F-12 regression: verify-pqc.cjs zero-leakage errors, fail-c
       }),
     );
     const dsaRes = runAcvpVerification(dsaP, dsaE);
-    assert.equal(dsaRes.status, 'pass');
+    // The malformed public key cannot establish the expected negative signature verdict.
+    assert.equal(dsaRes.status, 'fail');
     assert.equal(dsaRes.algorithm, 'ML-DSA');
     assert.equal(dsaRes.checked, 2);
-    assert.equal(dsaRes.passed, 2);
+    assert.equal(dsaRes.passed, 1);
+    assert.equal(dsaRes.mismatches, 1);
     assert.equal(dsaRes.skippedGroups, 1);
 
     // Seed-form ML-KEM-768 ACVP vector test
