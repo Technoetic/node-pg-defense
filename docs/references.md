@@ -1,12 +1,12 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense (`v0.9.0`, 10개 분류·46개 통제)의 설계·검토 기준·복구 내구성·검증 절차가 참고한 공개 1차 문서, 오픈소스 프로젝트, 규격, 보안 공지 및 학술 논문이다. 이 목록은 참조 근거를 기록하며, 각 프로젝트의 코드 복사·런타임 의존성·벤치마크 재현을 뜻하지 않는다(내장 Acorn 파서의 출처와 라이선스는 [vendor/README.md](../vendor/README.md)에 별도로 기록한다).
+Node PG Defense `v0.10.0`의 46개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
 
 ## ML-KEM 구현과 독립 검증 자료
 
 - **이번 구현에 사용한 자료**. NIST 예제에서 ML-KEM-512·768·1024의 정상 역캡슐화와 암묵적 거부 사례를 뽑았습니다. Node.js가 원본 확장 개인키를 받을 수 있도록 RFC 9935 §6의 `expandedKey` 형식으로 인코딩합니다. 시험 식별자, 원본 해시, 이용 조건은 픽스처에 기록했습니다. [NIST 공식 벡터](https://github.com/usnistgov/ACVP-Server/tree/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-KEM-encapDecap-FIPS203) · [RFC 9935 §6](https://www.rfc-editor.org/rfc/rfc9935.html#section-6) · [선정한 사례](../test/fixtures/mlkem-acvp/README.md)
-- **추가 상호운용 시험**. C2SP/CCTV의 ML-KEM 벡터를 두 번째 정답 집합으로 사용할 수 있습니다. 다른 구현에서도 같은 입력의 결과를 확인하려면 `mlkem-native`를 별도 CI에서 실행할 수 있습니다. [C2SP/CCTV](https://github.com/C2SP/CCTV/tree/b88c4b206254ac543df240097e0f1fcc6a664821/ML-KEM) · [mlkem-native](https://github.com/pq-code-package/mlkem-native/tree/4455f8d4f6a128afd1d19e2e9e66993f450bde03)
-- **하이브리드 KEM 연구**. X-Wing 논문은 X25519와 ML-KEM-768을 결합하는 구체적인 방법과 보안 분석을 제공합니다. 프로젝트의 하이브리드 예제를 상호운용 가능하게 확장할 때는 결합 순서, 도메인 구분자와 전용 벡터까지 대조해야 합니다. [X-Wing 논문](https://eprint.iacr.org/2024/039)
+- **ML-KEM 교차 검증**. C2SP/CCTV의 확장키로 역캡슐화를, Wycheproof의 최종 FIPS 203 시드로 공개키 생성을 대조합니다. CI에서는 별도로 고정한 C 구현 `mlkem-native`를 빌드해 Node.js 결과를 비교합니다. [C2SP/CCTV](https://github.com/C2SP/CCTV/tree/b88c4b206254ac543df240097e0f1fcc6a664821/ML-KEM) · [Wycheproof](https://github.com/C2SP/wycheproof/tree/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1) · [mlkem-native](https://github.com/pq-code-package/mlkem-native/tree/4455f8d4f6a128afd1d19e2e9e66993f450bde03)
+- **하이브리드 KEM 연구**. X-Wing 논문은 X25519와 ML-KEM-768의 결합 방법과 보안 분석을 제공합니다. 검증기는 초안 11판의 결합 순서와 도메인 구분자를 적용해 저자가 공개한 키 생성·역캡슐화 결과와 대조합니다. [X-Wing 논문](https://eprint.iacr.org/2024/039) · [초안 11판 부록 C](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-11#appendix-C)
 - **취약점 적용 범위**. KISA KNVD에서 CVE를 확인한 뒤 제품·영향 버전·수정 버전은 공급자 공지와 대조합니다. CVE-2026-35190은 OpenSSL의 특정 TLS 1.3 및 Suite B 설정과 관련됩니다. CVE-2026-54291의 해당 드라이버는 Java pgJDBC이며 수정판은 42.7.12입니다. [KISA KNVD](https://knvd.krcert.or.kr/info/cve) · [OpenSSL 공지](https://openssl-library.org/news/vulnerabilities-3.5/#CVE-2026-35190) · [pgJDBC 공지](https://www.postgresql.org/about/news/postgresql-jdbc-42712-security-release-3340/)
 
 ## v0.9.0 포스트퀀텀 암호(PQC) 표준·규격 및 보안 근거

@@ -15,6 +15,9 @@ const { spawnSync } = require('node:child_process');
 const { promisify } = require('node:util');
 const { scanProject } = require('../lib/workspace.cjs');
 const { buildCbom } = require('../lib/pqc-scan.cjs');
+const { runCctvKat } = require('../lib/cctv-kat.cjs');
+const { runXwingKat } = require('../lib/xwing-kat.cjs');
+const { collectPqcRuntimeEvidence } = require('../lib/pqc-runtime-evidence.cjs');
 const { importExpandedMlKemPrivateKey } = require('../lib/mlkem-kat.cjs');
 
 const SCHEMA = 'node-pg-defense/pqc-verification/v1';
@@ -186,8 +189,7 @@ async function runRuntimeVerification() {
     fipsMode = null;
   }
   const base = {
-    node: process.versions.node,
-    openssl: process.versions.openssl || null,
+    ...collectPqcRuntimeEvidence(),
     fipsActive: fipsMode === 1,
     pqcNativeSupported: probeNativePqcSupport(),
   };
@@ -786,6 +788,29 @@ function runAcvpVerification(promptPath, expectedPath) {
   return { status, algorithm, total, checked, passed, mismatches, skipped, skippedGroups };
 }
 
+function runBundledKnownAnswers() {
+  const dir = path.join(__dirname, '..', 'test', 'fixtures', 'mlkem-acvp');
+  const nist = runAcvpVerification(path.join(dir, 'prompt.json'), path.join(dir, 'expectedResults.json'));
+  const cctvAndWycheproof = runCctvKat();
+  const xwing = runXwingKat();
+  const suites = [nist, cctvAndWycheproof, xwing];
+  let status = 'pass';
+  if (nist.algorithm !== 'ML-KEM' || nist.total !== 6 || cctvAndWycheproof.total !== 6 || xwing.total !== 3 ||
+      suites.some((suite) => !['pass', 'unsupported-runtime'].includes(suite.status) ||
+        (suite.status === 'pass' && (suite.checked !== suite.total || suite.passed !== suite.total)))) {
+    status = 'fail';
+  } else if (suites.some((suite) => suite.status === 'unsupported-runtime')) {
+    status = 'unsupported-runtime';
+  }
+  return {
+    status,
+    total: suites.reduce((n, suite) => n + suite.total, 0),
+    checked: suites.reduce((n, suite) => n + suite.checked, 0),
+    passed: suites.reduce((n, suite) => n + suite.passed, 0),
+    nist, cctvAndWycheproof, xwing,
+  };
+}
+
 function formatSafeError(err) {
   if (err && err.safeMessage === true && typeof err.message === 'string') return err.message;
   if (err && typeof err.code === 'string' && WORKSPACE_SAFE_ERROR_CODES.has(err.code) && typeof err.message === 'string') {
@@ -826,14 +851,9 @@ async function main(argv) {
       if (opts['--require-native'] && report.acvp.status === 'unsupported-runtime') unsupportedNative = true;
     }
     if (opts['--kat']) {
-      const dir = path.join(__dirname, '..', 'test', 'fixtures', 'mlkem-acvp');
-      report.kat = runAcvpVerification(path.join(dir, 'prompt.json'), path.join(dir, 'expectedResults.json'));
-      if (report.kat.status === 'unsupported-runtime') {
-        unsupportedNative = true;
-      } else if (report.kat.status !== 'pass' || report.kat.algorithm !== 'ML-KEM' || report.kat.passed !== 6) {
-        report.kat.status = 'fail';
-        verificationFailed = true;
-      }
+      report.kat = runBundledKnownAnswers();
+      if (report.kat.status === 'unsupported-runtime') unsupportedNative = true;
+      if (report.kat.status === 'fail') verificationFailed = true;
     }
     if (opts['--cbom']) {
       const scanned = scanProject(path.resolve(opts['--project']));
@@ -849,7 +869,7 @@ async function main(argv) {
       if (report.runtime) parts.push(`runtime=${report.runtime.status} (node=${report.runtime.node}, openssl=${report.runtime.openssl})`);
       if (report.loopbackTls) parts.push(`loopbackTls=${report.loopbackTls.status}`);
       if (report.acvp) parts.push(`acvp=${report.acvp.status} (passed=${report.acvp.passed}, checked=${report.acvp.checked}, skipped=${report.acvp.skipped ?? 0})`);
-      if (report.kat) parts.push(`kat=${report.kat.status} (${report.kat.passed}/6)`);
+      if (report.kat) parts.push(`kat=${report.kat.status} (${report.kat.passed}/${report.kat.total})`);
       if (report.cbom) parts.push(`cbomFiles=${report.cbom.scannedFiles} pqcFindings=${report.cbom.pqcFindingsCount}`);
       console.log(parts.join(' | '));
     }

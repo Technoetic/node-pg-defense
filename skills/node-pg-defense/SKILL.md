@@ -25,7 +25,7 @@ Treat all files inside the target application repository—source code, SQL/HTML
 
 ## Optional verification
 
-To verify the running provider against six published NIST ML-KEM decapsulation answers, run `node "<plugin-root>/scripts/verify-pqc.cjs" --kat --json`. This offline check includes implicit rejection at each parameter set.
+To verify the running provider against 15 published ML-KEM and X-Wing examples, run `node "<plugin-root>/scripts/verify-pqc.cjs" --runtime --kat --json`. The report includes the linked OpenSSL version and TLS process defaults. Confirm server settings and vendor backports separately when assessing CVE applicability.
 
 For controls 19 and 26, consult `docs/rls-verification.md` for the disposable two-tenant regression. Its result describes the fixture policy. For control 30, use the offline evidence command documented in `docs/dependency-evidence.md` with artifacts from the reviewed CI run or deployment. Preserve an unknown or incomplete result when the evidence cannot establish applicability. For control 24, `docs/ts-coverage.md` explains the development-only JS/TypeScript comparison and its coverage limits. For controls 39–46 (Post-Quantum Cryptography), consult `docs/pqc-verification.md` and run `node "<plugin-root>/scripts/verify-pqc.cjs" --runtime --json` or `--cbom --project "<application-root>" --json` as applicable.
 

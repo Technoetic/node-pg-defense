@@ -33,6 +33,29 @@ jobs:
         run: node scripts/verify-pqc.cjs --kat --json
       - name: Bidirectional doc-vs-code parity gate
         run: node scripts/check-doc-parity.cjs --json
+  mlkem-reference:
+    name: Independent ML-KEM reference
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: plugin
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: pq-code-package/mlkem-native
+          ref: 4455f8d4f6a128afd1d19e2e9e66993f450bde03
+          path: reference
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: make -C reference -j2 acvp OPT=0
+      - run: node plugin/scripts/crosscheck-mlkem.cjs reference/test/build
   postgres:
     permissions:
       contents: read

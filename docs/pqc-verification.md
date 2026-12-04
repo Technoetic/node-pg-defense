@@ -22,7 +22,7 @@ node scripts/verify-pqc.cjs --acvp-prompt "prompt.json" --acvp-expected "expecte
 # 5) 프로젝트 오프라인 PQC CBOM(암호화 자재 명세서) 요약 생성
 node scripts/verify-pqc.cjs --cbom --project "../my-service" --json
 
-# 6) 저장소에 포함된 NIST ML-KEM 시험 6건을 현재 런타임에서 대조
+# 6) 동봉한 NIST·C2SP·Wycheproof·X-Wing 정답 15건을 현재 런타임에서 대조
 node scripts/verify-pqc.cjs --kat --json
 ```
 
@@ -33,14 +33,18 @@ node scripts/verify-pqc.cjs --kat --json
 | `--loopback-tls` | 임시 ECDSA P-384 자체 서명 인증서로 `127.0.0.1` 루프백 TLS 1.3 서버를 열어 RFC 10024 하이브리드 3종 협상, 고전 `X25519` 단독 거절, OpenSSL 3.5 `:` 대 `/` HRR 동작, `TLS_AES_256_GCM_SHA384` 단독 강제를 실증합니다. `openssl` CLI가 없으면 안전하게 `skipped`를 반환합니다. |
 | `--openssl <path>` | `--loopback-tls`에서 임시 인증서 생성에 사용할 `openssl` 실행 파일의 **절대 경로**를 명시합니다(존재하지 않거나 실행할 수 없는 경로는 오류로 중단). |
 | `--acvp-prompt <file>` · `--acvp-expected <file>` | NIST ACVP JSON 문제와 기대 결과(각각 최대 16 MiB)를 대조합니다. ML-DSA는 외부 메시지를 받는 pure 서명 검증을, ML-KEM은 512·768·1024 역캡슐화를 지원합니다. ML-KEM 공식 벡터의 확장 개인키 `dk`와 기존 시험용 64바이트 `dkSeed`를 읽습니다. |
-| `--kat` | 동봉한 NIST ML-KEM 시험 6건의 공유 비밀을 바이트 단위로 대조합니다. 여섯 건 모두 일치하면 종료 코드 0, 검증 실패는 1, 네이티브 ML-KEM 미지원은 2입니다. |
+| `--kat` | ML-KEM 및 X-Wing 시험 15건을 출처별로 대조합니다. 전부 일치하면 종료 코드 0, 검증 실패는 1, 필요한 네이티브 연산 미지원은 2입니다. |
 | `--cbom --project <dir>` | 지정한 Node.js + PostgreSQL 패키지의 소스·SQL·인프라 설정을 읽기 전용으로 스캔해 `node-pg-defense/pqc-cbom/v1` JSON 요약을 출력합니다. |
 | `--json` | 기계 판독용 JSON 형식으로 결과를 출력합니다. |
 | `--help` | 지원 옵션과 사용법을 출력합니다. |
 
 ### 시험 결과 해석
 
-`--kat`은 세 매개변수 세트마다 정상 암호문 하나와 암묵적 거부 사례 하나를 검사합니다. 암묵적 거부 사례에서도 역캡슐화는 32바이트를 반환합니다. 그 값이 NIST가 해당 입력에 지정한 값과 일치해야 통과합니다. 실행 시에는 시험 수와 판정만 출력합니다. [시험 데이터와 출처](../test/fixtures/mlkem-acvp/)
+- **NIST 6건**. ML-KEM-512·768·1024 각각에서 정상 암호문과 암묵적 거부 암호문의 32바이트 공유 비밀을 확인합니다. 독립 CI는 고정한 `mlkem-native` 커밋을 `make acvp OPT=0`으로 빌드하고 같은 여섯 입력을 C 구현과 Node.js에 넣어 NIST 기대값까지 대조합니다. [NIST 사례와 원본 해시](../test/fixtures/mlkem-acvp/README.md) · [CI 교차 검증 코드](../scripts/crosscheck-mlkem.cjs)
+- **C2SP/CCTV 3건과 Wycheproof 3건**. CCTV의 공개 중간값은 초안 키 생성에서 유래하므로 확장키를 사용한 역캡슐화만 그 자료에 근거해 검사합니다. 최종 FIPS 203의 시드 기반 공개키 생성은 Wycheproof 자료로 따로 검사합니다. [벡터 출처 및 시험 범위](../vendor/cctv-mlkem/README.md)
+- **X-Wing 3건**. Internet-Draft 11 부록 C의 시드로 생성한 공개키와, 주어진 암호문에서 복원한 공유 비밀을 검증합니다. 이 시험의 범위는 초안의 키 생성과 역캡슐화입니다. TLS 그룹 협상은 별도 `--loopback-tls` 시험에서 확인합니다. [X-Wing 원본 및 검증 범위](../vendor/xwing-vectors/README.md)
+
+`--runtime`의 `runtime.tls`는 현재 Node.js 프로세스의 TLS 최소·최대 기본 버전과 그룹 선택 방식을 표시합니다. `runtime.advisory`는 내장 OpenSSL 버전을 CVE-2026-35190 공지 범위와 비교합니다. 실제 서버의 Suite B 인증서 플래그와 공급자 백포트는 프로세스 기본값으로 확인할 수 없어 `unknown`으로 표시합니다. [OpenSSL 공지](https://openssl-library.org/news/vulnerabilities-3.5/#CVE-2026-35190)
 
 외부 ACVP 파일을 지정하면 지원하는 시험과 기대 결과가 대응해야 합니다. 누락되거나 중복된 식별자, 기대값 불일치, 지원 그룹과 건너뛴 그룹이 섞인 경우에는 CI가 성공하지 않습니다. 전체 공식 파일에는 캡슐화 등 다른 연산도 들어 있으므로 역캡슐화만 검증하려면 문제와 기대 결과에서 동일한 그룹을 선택합니다.
 

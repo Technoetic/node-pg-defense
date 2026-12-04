@@ -9,7 +9,7 @@ const test = require('node:test');
 
 const cli = path.resolve(__dirname, '../scripts/verify-pqc.cjs');
 
-test('the offline ML-KEM gate finds its six bundled NIST cases from outside the checkout', () => {
+test('the offline PQC gate finds all four corpora from outside the checkout', () => {
   const result = spawnSync(process.execPath, [cli, '--kat', '--json'], {
     cwd: os.tmpdir(),
     encoding: 'utf8',
@@ -24,10 +24,12 @@ test('the offline ML-KEM gate finds its six bundled NIST cases from outside the 
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.equal(report.status, 'pass');
   assert.equal(report.kat.status, 'pass');
-  assert.equal(report.kat.algorithm, 'ML-KEM');
-  assert.equal(report.kat.passed, 6);
-  assert.equal(report.kat.checked, 6);
-  assert.equal(report.kat.skippedGroups, 0);
+  assert.equal(report.kat.total, 15);
+  assert.equal(report.kat.passed, 15);
+  assert.equal(report.kat.checked, 15);
+  assert.equal(report.kat.nist.passed, 6);
+  assert.equal(report.kat.cctvAndWycheproof.passed, 6);
+  assert.equal(report.kat.xwing.passed, 3);
   assert.equal(report.runtime, undefined);
   assert.doesNotMatch(result.stdout, /[0-9a-f]{64}/i);
 });

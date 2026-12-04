@@ -21,7 +21,7 @@ The [TypeScript coverage comparison](docs/ts-coverage.md) runs on repository-own
 
 The optional PQC verifier (`scripts/verify-pqc.cjs`) runs local-only runtime checks (`node:crypto` FIPS 203/204/205, SP 800-227 hybrid combiner, zeroizing DEK cache, SHA-384 Merkle batch signing), ephemeral `127.0.0.1` loopback TLS 1.3 checks, bounded (<= 16 MiB) NIST ACVP JSON vector checks, and offline content-free CBOM generation without contacting external networks or databases. See [PQC verification contract](docs/pqc-verification.md).
 
-The offline `--kat` gate in `scripts/verify-pqc.cjs` verifies six public NIST ML-KEM decapsulation cases. `lib/mlkem-kat.cjs` imports expanded test keys into the native provider. The result covers the bundled vectors on the running Node.js build. FIPS 140-3 validation applies separately to a specific module and operating environment.
+The offline `--kat` gate in `scripts/verify-pqc.cjs` verifies 15 public examples. `lib/mlkem-kat.cjs` imports expanded NIST test keys into the native provider. `lib/cctv-kat.cjs` compares CCTV decapsulation and Wycheproof key generation, and `lib/xwing-kat.cjs` checks draft-11 X-Wing public keys and shared secrets. A separate CI job compares six public NIST cases with a pinned C implementation. `lib/pqc-runtime-evidence.cjs` reports the linked OpenSSL version and local TLS defaults. Server configuration, vendor backports and FIPS 140-3 module validation require separate deployment evidence.
 
 ## Reporting a Vulnerability
 
