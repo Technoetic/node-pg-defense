@@ -31,9 +31,9 @@ Before reporting any candidate finding, attempt to refute it:
 
 Once a bug class is confirmed in one path, hunt all sibling paths (`variant_hunt_paths`) across:
 
-- Parallel scanners (`lib/js-scan.cjs`, `lib/sql-scan.cjs`, `lib/config-scan.cjs`, `lib/advisories.cjs`, `lib/controls.cjs`, `lib/unicode.cjs`) and the parser entry point (`lib/js-parse.cjs`) used by `lib/js-scan.cjs`, through it by `lib/controls.cjs`, and by the codemod analysis in `lib/refactor.cjs`.
+- Parallel scanners (`lib/js-scan.cjs`, `lib/sql-scan.cjs`, `lib/config-scan.cjs`, `lib/advisories.cjs`, `lib/pqc-scan.cjs`, `lib/controls.cjs`, `lib/unicode.cjs`) and the parser entry point (`lib/js-parse.cjs`) used by `lib/js-scan.cjs`, `lib/pqc-scan.cjs`, through `lib/controls.cjs`, and by the codemod analysis in `lib/refactor.cjs`.
 - Parallel mutation and recovery paths (`atomicApply`, `restoreLatest`, `replaceFile`, `appendLineDurable`, `recoverTrailingLine`).
-- All host entrypoints (`scripts/pg-defense.cjs`, `scripts/install.cjs`, `scripts/install-host.cjs`, `scripts/verify-postgres.cjs`).
+- All host entrypoints (`scripts/pg-defense.cjs`, `scripts/install.cjs`, `scripts/install-host.cjs`, `scripts/verify-postgres.cjs`, `scripts/verify-pqc.cjs`).
 
 ## 4. Bidirectional Claims ↔ Code Verification
 
@@ -41,7 +41,7 @@ Enforced mechanically by `node scripts/check-doc-parity.cjs` and `test/integrity
 
 - **CLI flags (`README.md` / `SKILL.md` / `docs/*.md` ↔ `scripts/*.cjs`)**: zero phantom documented flags and zero undocumented public CLI flags.
 - **Emitted error codes (`lib/workspace.cjs` & `scripts/pg-defense.cjs` ↔ `NEXT_LEGAL_STEPS`)**: every emitted CLI error code (`INVALID_OPTIONS`, `INVALID_PROJECT`, `INVALID_MANIFEST`, `MISSING_PG_EVIDENCE`, `FILE_LIMIT_EXCEEDED`, `BUDGET_EXCEEDED`, `GIT_REQUIRED`, `LOCK_PRESENT`, `UNFINISHED_CHANGESET`, `CONFLICT_CHANGED`, `BACKUP_INTEGRITY`, `INVALID_JOURNAL`, `UNSAFE_STATE_DIR`, `UNSAFE_PATH`, `DUPLICATE_TARGET`, `OVERSIZED_EDIT`, `INVALID_APPEND_LINE`) has deterministic recovery guidance, and `SKIP_REASONS` (`symlink`, `not_regular_file`, `oversized`, `binary`, `invalid_utf8`, `unreadable`) stay aligned.
-- **38-control catalogue (`lib/controls.cjs` ↔ `docs/controls.md`)**: every control ID (`01`–`38`), title, and category (`1`–`9`) matches bidirectionally.
+- **46-control catalogue (`lib/controls.cjs` ↔ `docs/controls.md`)**: every control ID (`01`–`46`), title, and category (`1`–`10`) matches bidirectionally.
 - **`SECURITY.md` claims ↔ code & tests**: every cited repo file exists and every core defense module has test coverage.
 
 ## 5. Three-State Coverage Matrix

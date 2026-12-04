@@ -14,6 +14,7 @@ const CLI_SCRIPTS = Object.freeze({
   'pg-defense.cjs': 'scripts/pg-defense.cjs',
   'install.cjs': 'scripts/install.cjs',
   'verify-postgres.cjs': 'scripts/verify-postgres.cjs',
+  'verify-pqc.cjs': 'scripts/verify-pqc.cjs',
   'check-doc-parity.cjs': 'scripts/check-doc-parity.cjs',
 });
 
@@ -35,8 +36,10 @@ const REQUIRED_SECURITY_MODULES = Object.freeze([
   'lib/sql-scan.cjs',
   'lib/config-scan.cjs',
   'lib/advisories.cjs',
+  'lib/pqc-scan.cjs',
   'vendor/acorn.cjs',
   'skills/node-pg-defense/SKILL.md',
+  'scripts/verify-pqc.cjs',
   'scripts/check-doc-parity.cjs',
 ]);
 
@@ -248,9 +251,10 @@ function checkErrorCodeParity(root) {
 function checkControlCatalogueParity(root) {
   const controls = assessControls([]);
   const controlsMd = readText(path.join(root, 'docs', 'controls.md'));
+  const [controlsSection, categoriesSection = ''] = controlsMd.split(/^##\s+분류별 번호/m);
   const docRows = new Map();
-  for (const line of controlsMd.split(/\r?\n/)) {
-    const m = line.match(/^\|\s*(\d{2})\s*\|\s*([^|]+?)\s*\|/);
+  for (const line of controlsSection.split(/\r?\n/)) {
+    const m = line.match(/^\|\s*(\d{2})\s*\|\s*([^|]+?)\s*\|\s*(?:제한적 자동 수정|코드 검토|외부 증거)\s*\|/);
     if (m) docRows.set(m[1], m[2].trim());
   }
 
@@ -267,7 +271,7 @@ function checkControlCatalogueParity(root) {
   const extraInDoc = [...docRows.keys()].filter((id) => !codeIds.has(id)).sort();
 
   const docCategories = new Map();
-  for (const line of controlsMd.split(/\r?\n/)) {
+  for (const line of categoriesSection.split(/\r?\n/)) {
     const m = line.match(/^\|\s*(\d+)\s*\|\s*([^|]+?)\s*\|\s*\d{2}[–-]\d{2}\s*\|\s*(\d+)\s*\|/);
     if (m) docCategories.set(Number(m[1]), { name: m[2].trim(), count: Number(m[3]) });
   }
@@ -372,14 +376,15 @@ function checkBadgeParity(root) {
   const pkg = JSON.parse(readText(path.join(root, 'package.json')));
   const releaseBadge = readText(path.join(root, 'docs', 'art', 'badge-release.svg'));
   const controlsSvg = readText(path.join(root, 'docs', 'art', 'controls-by-category.svg'));
+  const expectedControls = String(assessControls([]).length);
   const issues = [];
   if (!releaseBadge.includes('v' + pkg.version)) {
     issues.push('badge_release_version_mismatch');
   }
-  if (!controlsSvg.includes('38')) {
-    issues.push('controls_svg_missing_38');
+  if (!controlsSvg.includes(expectedControls)) {
+    issues.push('controls_svg_missing_' + expectedControls);
   }
-  return { ok: issues.length === 0, version: pkg.version, issues };
+  return { ok: issues.length === 0, version: pkg.version, expectedControls: Number(expectedControls), issues };
 }
 
 function isNonEmptyString(val) {

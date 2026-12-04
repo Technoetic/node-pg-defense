@@ -1,46 +1,50 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="510" height="462" viewBox="0 0 510 462" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="510" height="504" viewBox="0 0 510 504" role="img" aria-labelledby="title desc">
   <title id="title">분류별 점검 항목</title>
-  <desc id="desc">SQL 값 바인딩 01–03번 3개, 안전한 데이터 접근 API 04–06번 3개, 입력 검증 07–09번 3개, 동적 SQL 처리 10–16번 7개, DB 권한과 피해 범위 17–21번 5개, 배포 전 검증 22–26번 5개, 운영 탐지와 유지관리 27–30번 4개, 서버 기능과 권한 상승 경로 31–34번 4개, 전송 암호화·인증·자격증명과 백업 경계 35–38번 4개. 총 38개.</desc>
-  <rect width="510" height="462" rx="12" fill="#101B25" stroke="#354A56" stroke-width="1.5" />
+  <desc id="desc">SQL 값 바인딩 01–03번 3개, 안전한 데이터 접근 API 04–06번 3개, 입력 검증 07–09번 3개, 동적 SQL 처리 10–16번 7개, DB 권한과 피해 범위 17–21번 5개, 배포 전 검증 22–26번 5개, 운영 탐지와 유지관리 27–30번 4개, 서버 기능과 권한 상승 경로 31–34번 4개, 전송 암호화·인증·자격증명과 백업 경계 35–38번 4개, 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 39–46번 8개. 총 46개.</desc>
+  <rect width="510" height="504" rx="12" fill="#101B25" stroke="#354A56" stroke-width="1.5" />
   <rect x="0" y="0" width="510" height="3" rx="2" fill="#64EAD0" />
   <text x="21" y="40" fill="#F8FAFC" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="24" font-weight="700">분류별 점검 항목</text>
-  <text x="486" y="39" text-anchor="end" fill="#89F1D8" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="16" font-weight="700">총 38개</text>
+  <text x="486" y="39" text-anchor="end" fill="#89F1D8" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="16" font-weight="700">총 46개</text>
   <text x="86" y="101" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="18" font-weight="550">SQL 값 바인딩</text>
   <rect x="308" y="90" width="150.00" height="9" rx="4.5" fill="#263945" />
-  <rect x="308" y="90" width="64.29" height="9" rx="4.5" fill="#64EAD0" />
+  <rect x="308" y="90" width="56.25" height="9" rx="4.5" fill="#64EAD0" />
   <text x="487" y="101" fill="#D4F9EF" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="19" font-weight="700" text-anchor="end">3</text>
   <text x="86" y="143" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="18" font-weight="550">안전한 데이터 접근 API</text>
   <rect x="308" y="132" width="150.00" height="9" rx="4.5" fill="#263945" />
-  <rect x="308" y="132" width="64.29" height="9" rx="4.5" fill="#64EAD0" />
+  <rect x="308" y="132" width="56.25" height="9" rx="4.5" fill="#64EAD0" />
   <text x="487" y="143" fill="#D4F9EF" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="19" font-weight="700" text-anchor="end">3</text>
   <text x="86" y="185" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="18" font-weight="550">입력 검증</text>
   <rect x="308" y="174" width="150.00" height="9" rx="4.5" fill="#263945" />
-  <rect x="308" y="174" width="64.29" height="9" rx="4.5" fill="#64EAD0" />
+  <rect x="308" y="174" width="56.25" height="9" rx="4.5" fill="#64EAD0" />
   <text x="487" y="185" fill="#D4F9EF" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="19" font-weight="700" text-anchor="end">3</text>
   <text x="86" y="227" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="18" font-weight="550">동적 SQL 처리</text>
   <rect x="308" y="216" width="150.00" height="9" rx="4.5" fill="#263945" />
-  <rect x="308" y="216" width="150.00" height="9" rx="4.5" fill="#64EAD0" />
+  <rect x="308" y="216" width="131.25" height="9" rx="4.5" fill="#64EAD0" />
   <text x="487" y="227" fill="#D4F9EF" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="19" font-weight="700" text-anchor="end">7</text>
   <text x="86" y="269" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="18" font-weight="550">DB 권한과 피해 범위</text>
   <rect x="308" y="258" width="150.00" height="9" rx="4.5" fill="#263945" />
-  <rect x="308" y="258" width="107.14" height="9" rx="4.5" fill="#64EAD0" />
+  <rect x="308" y="258" width="93.75" height="9" rx="4.5" fill="#64EAD0" />
   <text x="487" y="269" fill="#D4F9EF" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="19" font-weight="700" text-anchor="end">5</text>
   <text x="86" y="311" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="18" font-weight="550">배포 전 검증</text>
   <rect x="308" y="300" width="150.00" height="9" rx="4.5" fill="#263945" />
-  <rect x="308" y="300" width="107.14" height="9" rx="4.5" fill="#64EAD0" />
+  <rect x="308" y="300" width="93.75" height="9" rx="4.5" fill="#64EAD0" />
   <text x="487" y="311" fill="#D4F9EF" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="19" font-weight="700" text-anchor="end">5</text>
   <text x="86" y="353" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="18" font-weight="550">운영 탐지와 유지관리</text>
   <rect x="308" y="342" width="150.00" height="9" rx="4.5" fill="#263945" />
-  <rect x="308" y="342" width="85.71" height="9" rx="4.5" fill="#64EAD0" />
+  <rect x="308" y="342" width="75.00" height="9" rx="4.5" fill="#64EAD0" />
   <text x="487" y="353" fill="#D4F9EF" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="19" font-weight="700" text-anchor="end">4</text>
   <text x="86" y="395" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="18" font-weight="550" textLength="206" lengthAdjust="spacingAndGlyphs">서버 기능과 권한 상승 경로</text>
   <rect x="308" y="384" width="150.00" height="9" rx="4.5" fill="#263945" />
-  <rect x="308" y="384" width="85.71" height="9" rx="4.5" fill="#64EAD0" />
+  <rect x="308" y="384" width="75.00" height="9" rx="4.5" fill="#64EAD0" />
   <text x="487" y="395" fill="#D4F9EF" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="19" font-weight="700" text-anchor="end">4</text>
   <text x="86" y="437" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="16" font-weight="550" textLength="208" lengthAdjust="spacingAndGlyphs">전송·인증·자격증명과 백업 경계</text>
   <rect x="308" y="426" width="150.00" height="9" rx="4.5" fill="#263945" />
-  <rect x="308" y="426" width="85.71" height="9" rx="4.5" fill="#64EAD0" />
+  <rect x="308" y="426" width="75.00" height="9" rx="4.5" fill="#64EAD0" />
   <text x="487" y="437" fill="#D4F9EF" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="19" font-weight="700" text-anchor="end">4</text>
+  <text x="86" y="479" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="16" font-weight="550" textLength="208" lengthAdjust="spacingAndGlyphs">PQC 전환과 암호 민첩성</text>
+  <rect x="308" y="468" width="150.00" height="9" rx="4.5" fill="#263945" />
+  <rect x="308" y="468" width="150.00" height="9" rx="4.5" fill="#38BDF8" />
+  <text x="487" y="479" fill="#BAE6FD" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="19" font-weight="700" text-anchor="end">8</text>
   <text x="21" y="67" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="13" font-weight="620" fill="#A2BCC9">번호</text>
   <text x="86" y="67" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="13" font-weight="620" fill="#A2BCC9">분류</text>
   <text x="308" y="67" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="13" font-weight="620" fill="#A2BCC9">항목 수</text>
@@ -61,4 +65,6 @@
   <text x="21" y="394" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="15" font-weight="500" fill="#B0C7D3">31–34</text>
   <path d="M21 409h466" stroke="#263642" fill="none" />
   <text x="21" y="436" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="15" font-weight="500" fill="#B0C7D3">35–38</text>
+  <path d="M21 451h466" stroke="#263642" fill="none" />
+  <text x="21" y="478" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="15" font-weight="500" fill="#7DD3FC">39–46</text>
 </svg>
