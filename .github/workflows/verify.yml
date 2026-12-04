@@ -28,6 +28,9 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: node --test
+      - name: Verify bundled NIST ML-KEM decapsulation vectors
+        if: matrix.node == '24'
+        run: node scripts/verify-pqc.cjs --kat --json
       - name: Bidirectional doc-vs-code parity gate
         run: node scripts/check-doc-parity.cjs --json
   postgres:

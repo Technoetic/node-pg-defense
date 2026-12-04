@@ -37,6 +37,7 @@ const REQUIRED_SECURITY_MODULES = Object.freeze([
   'lib/config-scan.cjs',
   'lib/advisories.cjs',
   'lib/pqc-scan.cjs',
+  'lib/mlkem-kat.cjs',
   'vendor/acorn.cjs',
   'skills/node-pg-defense/SKILL.md',
   'scripts/verify-pqc.cjs',

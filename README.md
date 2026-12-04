@@ -183,6 +183,12 @@ flowchart TB
 | 같은 동작의 JS·TypeScript 예제에서 어느 규칙까지 검사되는가? | [기존 사례와 별도로 정한 변형에서 버전별 탐지·오탐·수동 검토 결과 대조](docs/ts-coverage.md) |
 | Node.js 런타임·루프백 TLS 1.3·ACVP 벡터·오프라인 PQC CBOM은 충족되는가? | [FIPS 203–205·SP 800-227·RFC 10024 루프백 TLS·ACVP·CBOM 검증](docs/pqc-verification.md) |
 
+현재 Node.js에서 ML-KEM이 NIST와 같은 공유 비밀을 복원하는지 확인하려면 다음 명령을 실행합니다. ML-KEM-512·768·1024 각각에 대해 정상 암호문과 암묵적 거부 암호문을 하나씩 검사합니다. 공개 시험 데이터가 저장소에 포함되어 있어 오프라인 CI에서도 실행할 수 있습니다.
+
+```sh
+node scripts/verify-pqc.cjs --kat --json
+```
+
 ```sh
 node --test
 node scripts/check-doc-parity.cjs --json
