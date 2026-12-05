@@ -671,3 +671,67 @@ test('Round 2 audit regressions: lexical AEAD scopes, Identifier chains, nested 
   // Double trailing dot is not canonicalized by WHATWG URL
   assert.deepEqual(inspectJsSecurity("new Pool({ host: '127.0.0.1..' });", 'src/double-dot.js').findings, []);
 });
+
+test('Round 3 audit regressions: semicolonless TS inTypeAnnot ASI, generic/typed-return helper shadowing, and interpolated TS template host no-FP', () => {
+  // R3-F01 (1): semicolonless TS (semi: false) with uninitialized `let cachedKey: Buffer` must NOT blind subsequent AEAD checks
+  const semiFalseTs = [
+    'let cachedKey: Buffer',
+    'export function encryptWeak(k: Buffer, aad: Buffer, pt: Buffer) {',
+    "  return crypto.createCipheriv('aes-128-gcm', k, Buffer.alloc(12), { authTagLength: 4 }).setAAD(aad).update(pt)",
+    '}',
+    'export function decryptUnauth(k: Buffer, iv: Buffer, aad: Buffer, tag: Buffer, ct: Buffer) {',
+    "  return crypto.createDecipheriv('aes-256-gcm', k, iv).setAAD(aad).setAuthTag(tag).update(ct)",
+    '}',
+    'export function gcmSivZero(k: Buffer, iv: Buffer) {',
+    "  return crypto.createCipheriv('aes-256-gcm-siv', k, iv).setAAD(Buffer.alloc(0))",
+    '}',
+  ].join('\n');
+  const sfF = inspectPqcSecurity(semiFalseTs, 'src/semi-false.ts');
+  assert.ok(sfF.some((f) => f.control === '42' && /static or all-zero IV/.test(f.message)), 'semi-false static IV');
+  assert.ok(sfF.some((f) => f.control === '42' && /authTagLength below 16/.test(f.message)), 'semi-false short tag');
+  assert.ok(sfF.some((f) => f.control === '42' && /without final\(\)/.test(f.message)), 'semi-false no final');
+  assert.ok(sfF.some((f) => f.control === '42' && /zero-length AAD/.test(f.message)), 'semi-false empty AAD');
+
+  // R3-F01 (2): semicolonless `let cachedKey: Buffer` followed by `const d = createDecipheriv(...)` must bind `d`, not `cachedKey`
+  const semiFalseRebind = [
+    'let cachedKey: Buffer',
+    "const d = crypto.createDecipheriv('aes-256-gcm', k, iv)",
+    'd.setAAD(aad)',
+    'd.setAuthTag(tag)',
+    'const pt = d.update(ct)',
+  ].join('\n');
+  assert.ok(
+    inspectPqcSecurity(semiFalseRebind, 'src/semi-false-rebind.ts').some((f) => f.control === '42' && /without final\(\)/.test(f.message)),
+  );
+
+  // R3-F01 (3): nested TS typed arrow, inline-object-return function, and generic function shadowing parameter `d`
+  for (const helper of [
+    'const h = (d: any): Buffer => { return d.final(); };',
+    'function h(d: any): { ok: Buffer } { return { ok: d.final() }; }',
+    'function h<T>(d: any): T { return d.final(); }',
+  ]) {
+    const src = [
+      'export function run(k: Buffer, iv: Buffer, aad: Buffer, tag: Buffer, ct: Buffer) {',
+      "  const d = crypto.createDecipheriv('aes-256-gcm', k, iv);",
+      '  d.setAAD(aad); d.setAuthTag(tag);',
+      '  const pt = d.update(ct);',
+      '  ' + helper,
+      '  return pt;',
+      '}',
+    ].join('\n');
+    assert.ok(
+      inspectPqcSecurity(src, 'src/shadow-helper.ts').some((f) => f.control === '42' && /without final\(\)/.test(f.message)),
+      helper,
+    );
+  }
+
+  // R3-F02: interpolated TS template-literal hosts must NOT false-positive as non-canonical IPv4
+  for (const tpl of [
+    'const p: Pool = new Pool({ host: `10.0.1.${shard}` });',
+    'const p: Pool = new Pool({\n  host: `127.0.0.${n}`,\n});',
+    'const p: Pool = new Pool({\n  host: `192.168.${subnet}.${host}`,\n});',
+    'const p: Pool = new Pool({\n  host: `0.${region}.db.internal`,\n});',
+  ]) {
+    assert.deepEqual(inspectJsSecurity(tpl, 'src/interp-host.ts').findings, [], tpl);
+  }
+});
