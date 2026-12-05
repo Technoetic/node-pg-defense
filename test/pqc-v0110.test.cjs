@@ -734,4 +734,29 @@ test('Round 3 audit regressions: semicolonless TS inTypeAnnot ASI, generic/typed
   ]) {
     assert.deepEqual(inspectJsSecurity(tpl, 'src/interp-host.ts').findings, [], tpl);
   }
+
+  // R4-F01: closing `>` in generic return types (`Promise<Buffer>`) and uninitialized generic declarations must NOT act as type continuation
+  const genericReturnShadow = [
+    'export function run(k: Buffer, iv: Buffer, aad: Buffer, tag: Buffer, ct: Buffer) {',
+    "  const d = crypto.createDecipheriv('aes-256-gcm', k, iv);",
+    '  d.setAAD(aad); d.setAuthTag(tag);',
+    '  const pt = d.update(ct);',
+    '  async function h(d: any): Promise<Buffer> { return d.final(); }',
+    '  return pt;',
+    '}',
+  ].join('\n');
+  assert.ok(
+    inspectPqcSecurity(genericReturnShadow, 'src/generic-ret-shadow.ts').some((f) => f.control === '42' && /without final\(\)/.test(f.message)),
+    'R4-F01 generic return shadow',
+  );
+
+  const genericDeclSemiFalse = [
+    "const c = crypto.createCipheriv('aes-256-gcm-siv', k, iv)",
+    'let cached: Promise<Buffer>',
+    'c.setAAD(Buffer.alloc(0))',
+  ].join('\n');
+  assert.ok(
+    inspectPqcSecurity(genericDeclSemiFalse, 'src/generic-decl-semi-false.ts').some((f) => f.control === '42' && /zero-length AAD/.test(f.message)),
+    'R4-F01 generic decl semi-false',
+  );
 });
