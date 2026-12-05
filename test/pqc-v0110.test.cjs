@@ -437,3 +437,110 @@ test('C4: loopback TLS verifies ML-DSA-65 X.509 cert + RFC 9266 tls-exporter + U
     assert.equal(tlsRes.mlDsa65Certificate.status, 'skipped');
   }
 });
+
+test('Audit regressions: TS nested commas/multiline AEAD, per-binding GCM-SIV/decipher, decimal-first IPv4, TS NUL/multiline hosts, lowercase default & openssl.cnf Groups', () => {
+  // F1: TS nested comma in key arg does NOT FP static IV; deriveKey(a, b) + Buffer.alloc(12) and multiline TS ARE caught.
+  const tsCleanComma = "const keyHex: string = k;\nconst c = crypto.createCipheriv('aes-256-gcm', Buffer.from(keyHex, 'hex'), crypto.randomBytes(12));\nc.setAAD(aad);";
+  assert.deepEqual(inspectPqcSecurity(tsCleanComma, 'src/clean-comma.ts'), []);
+
+  const tsBadComma = "const a: string = 'x';\nconst c = crypto.createCipheriv('aes-256-gcm', deriveKey(a, b), Buffer.alloc(12));\nc.setAAD(aad);";
+  assert.ok(inspectPqcSecurity(tsBadComma, 'src/bad-comma.ts').some((f) => f.control === '42' && /static or all-zero IV/.test(f.message)));
+
+  const tsMultiline = [
+    'const key: Buffer = getKey();',
+    'const c = crypto.createCipheriv(',
+    "  'aes-256-gcm',",
+    '  key,',
+    '  Buffer.alloc(12),',
+    '  { authTagLength: 4 },',
+    ');',
+    'c.setAAD(aad);',
+  ].join('\n');
+  const mlF = inspectPqcSecurity(tsMultiline, 'src/multiline.ts');
+  assert.ok(mlF.some((f) => f.control === '42' && /static or all-zero IV/.test(f.message)));
+  assert.ok(mlF.some((f) => f.control === '42' && /authTagLength below 16/.test(f.message)));
+
+  // F2: template-literal algorithm, unrelated .final() cannot mask missing AEAD final(), clean encrypt+decrypt GCM-SIV produces 0 FPs,
+  // clean decrypt + piped cipher + hash.update produces 0 FPs, and setAAD("'") is clean while allocUnsafe(0)/Buffer.from('', 'utf8')/Uint8Array.of() are caught.
+  for (const [ext, decl] of [['.js', 'const'], ['.ts', 'const tagLen: number = 16; const']]) {
+    const tplNoFinal = `${decl} d = crypto.createDecipheriv(\`aes-256-gcm\`, key, iv);\nd.setAAD(aad); d.setAuthTag(tag);\nconst pt = d.update(ct);\nconst legacy = crypto.createDecipheriv('aes-256-cbc', k2, iv2); legacy.final();`;
+    assert.ok(
+      inspectPqcSecurity(tplNoFinal, 'tpl' + ext).some((f) => f.control === '42' && /without final\(\)/.test(f.message)),
+      'tplNoFinal ' + ext,
+    );
+
+    const cleanGcmSivPair = [
+      `${decl} c = crypto.createCipheriv('aes-256-gcm-siv', key, iv);`,
+      'c.setAAD(aad);',
+      'const ct = Buffer.concat([c.update(pt), c.final()]);',
+      'const tag = c.getAuthTag();',
+      "const d = crypto.createDecipheriv('aes-256-gcm-siv', key, iv);",
+      'd.setAAD(aad);',
+      'd.setAuthTag(tag);',
+      'const out = Buffer.concat([d.update(ct), d.final()]);',
+    ].join('\n');
+    assert.deepEqual(inspectPqcSecurity(cleanGcmSivPair, 'siv-clean' + ext), [], 'cleanGcmSivPair ' + ext);
+
+    const cleanPipeAndHash = [
+      `${decl} c = crypto.createCipheriv('aes-256-gcm', key, crypto.randomBytes(12));`,
+      'c.setAAD(aad); src.pipe(c).pipe(dst);',
+      "const h = crypto.createHash('sha384').update(aad).digest();",
+      "const d = crypto.createDecipheriv('aes-256-gcm', key, iv);",
+      'd.setAAD(aad); d.setAuthTag(tag);',
+      'const out = Buffer.concat([d.update(ct), d.final()]);',
+    ].join('\n');
+    assert.deepEqual(inspectPqcSecurity(cleanPipeAndHash, 'pipe-clean' + ext), [], 'cleanPipeAndHash ' + ext);
+
+    const quoteAadClean = `${decl} c = crypto.createCipheriv('aes-256-gcm-siv', key, iv); c.setAAD("'");`;
+    assert.deepEqual(inspectPqcSecurity(quoteAadClean, 'quote-aad' + ext), [], 'quoteAadClean ' + ext);
+
+    for (const emptyExpr of ["Buffer.from('', 'utf8')", 'Buffer.allocUnsafe(0)', 'Uint8Array.of()', 'Uint8Array.from([])']) {
+      const emptySrc = `${decl} c = crypto.createCipheriv('aes-256-gcm-siv', key, iv); c.setAAD(${emptyExpr});`;
+      assert.ok(
+        inspectPqcSecurity(emptySrc, 'empty-siv' + ext).some((f) => f.control === '42' && /zero-length AAD/.test(f.message)),
+        `${emptyExpr} ${ext}`,
+      );
+    }
+  }
+
+  // F3: decimal-first non-canonical IPv4 and shorthand/integer IPv4 in JS & TS
+  for (const badIp of ['127.0.0.0x1', '127.0x000001', '127.0.01', '127.0.0.0177', '127.1', '2130706433']) {
+    assert.ok(
+      inspectJsSecurity(`new Pool({ host: '${badIp}' });`, 'src/ip.js').findings.some((f) => f.control === '36' && /CVE-2026-106069/.test(f.message)),
+      'js ' + badIp,
+    );
+    assert.ok(
+      inspectJsSecurity(`const p: Pool = new Pool({ host: '${badIp}' });`, 'src/ip.ts').findings.some((f) => f.control === '36' && /CVE-2026-106069/.test(f.message)),
+      'ts ' + badIp,
+    );
+  }
+
+  // F4: TS NUL escapes (\u0000/\x00/\0), portless/pathless octal/hex URIs, multiline Pool, new pg.Pool, second URI on one line
+  const tsHostCases = [
+    ["const p: Pool = new Pool({ host: 'db.internal\\u0000.evil' });", /CVE-2026-105482/],
+    ["const p: Pool = new Pool({ host: 'db.internal\\x00.evil' });", /CVE-2026-105482/],
+    ["const u: string = 'postgresql://db.internal\\u0000.evil/db';", /CVE-2026-105482/],
+    ["const u: string = 'postgresql://0177.0.0.1';", /CVE-2026-106069/],
+    ["const u: string = 'postgresql://0x7f000001';", /CVE-2026-106069/],
+    ["const p: Pool = new Pool({\n  host: '0177.0.0.1',\n});", /CVE-2026-106069/],
+    ["const p: Pool = new pg.Pool({ host: '0177.0.0.1' });", /CVE-2026-106069/],
+    ["const a: string = 'postgresql://127.0.0.1/a'; const b: string = 'postgresql://0177.0.0.1/b';", /CVE-2026-106069/],
+  ];
+  for (const [src, re] of tsHostCases) {
+    assert.ok(
+      inspectJsSecurity(src, 'src/ts-host.ts').findings.some((f) => f.control === '36' && re.test(f.message)),
+      src,
+    );
+  }
+
+  // F5: lowercase/mixed-case default and openssl.cnf Groups = ...DEFAULT
+  assert.ok(
+    inspectPqcSecurity("ssl_groups = 'X25519MLKEM768:default'\n", 'postgresql.conf').some((f) => f.control === '39' && /CVE-2026-2673/.test(f.message)),
+  );
+  assert.ok(
+    inspectPqcSecurity("const t = { ecdhCurve: 'X25519MLKEM768:Default' };", 'src/t.js').some((f) => f.control === '39' && /CVE-2026-2673/.test(f.message)),
+  );
+  assert.ok(
+    inspectPqcSecurity("[ssl_sect]\nGroups = X25519MLKEM768:DEFAULT\n", 'openssl.cnf').some((f) => f.control === '39' && /CVE-2026-2673/.test(f.message)),
+  );
+});
