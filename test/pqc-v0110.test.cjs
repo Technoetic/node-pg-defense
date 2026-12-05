@@ -544,3 +544,130 @@ test('Audit regressions: TS nested commas/multiline AEAD, per-binding GCM-SIV/de
     inspectPqcSecurity("[ssl_sect]\nGroups = X25519MLKEM768:DEFAULT\n", 'openssl.cnf').some((f) => f.control === '39' && /CVE-2026-2673/.test(f.message)),
   );
 });
+
+test('Round 2 audit regressions: lexical AEAD scopes, Identifier chains, nested TS calls, TS inline object type, multiline TS template host, trailing-dot & padded IPv4', () => {
+  // R2-F01 (1): Identifier-rooted chain in function a() missing final() must NOT be masked by function b() reusing local `d`
+  for (const [ext, typeAnn] of [['.js', ''], ['.ts', ': Buffer']]) {
+    const chainedFn = [
+      `function a(k${typeAnn}, iv${typeAnn}, aad${typeAnn}, tag${typeAnn}, ct${typeAnn}) {`,
+      "  const d = crypto.createDecipheriv('aes-256-gcm', k, iv);",
+      '  return d.setAAD(aad).setAuthTag(tag).update(ct);',
+      '}',
+      `function b(k${typeAnn}, iv${typeAnn}, aad${typeAnn}, tag${typeAnn}, ct${typeAnn}) {`,
+      "  const d = crypto.createDecipheriv('aes-256-gcm', k, iv);",
+      '  d.setAAD(aad); d.setAuthTag(tag);',
+      '  return Buffer.concat([d.update(ct), d.final()]);',
+      '}',
+    ].join('\n');
+    const res = inspectPqcSecurity(chainedFn, 'r2-chain-fn' + ext);
+    assert.ok(res.some((f) => f.control === '42' && f.line === 2 && /without final\(\)/.test(f.message)), 'chainedFn ' + ext);
+
+    // R2-F01 (2): Two clean aes-256-gcm-siv functions both chaining d.setAuthTag(tag).setAAD(aad) must NOT FP MSG_GCMSIV_MULTI_AAD
+    const twoCleanSiv = [
+      `function a(k${typeAnn}, iv${typeAnn}, aad${typeAnn}, tag${typeAnn}, ct${typeAnn}) {`,
+      "  const d = crypto.createDecipheriv('aes-256-gcm-siv', k, iv);",
+      '  d.setAuthTag(tag).setAAD(aad);',
+      '  return Buffer.concat([d.update(ct), d.final()]);',
+      '}',
+      `function b(k${typeAnn}, iv${typeAnn}, aad${typeAnn}, tag${typeAnn}, ct${typeAnn}) {`,
+      "  const d = crypto.createDecipheriv('aes-256-gcm-siv', k, iv);",
+      '  d.setAuthTag(tag).setAAD(aad);',
+      '  return Buffer.concat([d.update(ct), d.final()]);',
+      '}',
+    ].join('\n');
+    assert.deepEqual(inspectPqcSecurity(twoCleanSiv, 'r2-siv-pair' + ext), [], 'twoCleanSiv ' + ext);
+
+    // R2-F01 (3): Clean streaming decipher in a() + createHash('sha384') bound to `d` in b() must NOT FP MSG_AEAD_NO_FINAL
+    const streamPlusHash = [
+      `function a(k${typeAnn}, iv${typeAnn}, aad${typeAnn}, tag${typeAnn}) {`,
+      "  const d = crypto.createDecipheriv('aes-256-gcm', k, iv);",
+      '  d.setAAD(aad); d.setAuthTag(tag);',
+      '  rs.pipe(d).pipe(ws);',
+      '}',
+      `function b(x${typeAnn}) {`,
+      "  const d = crypto.createHash('sha384');",
+      '  return d.update(x).digest();',
+      '}',
+    ].join('\n');
+    assert.deepEqual(inspectPqcSecurity(streamPlusHash, 'r2-stream-hash' + ext), [], 'streamPlusHash ' + ext);
+
+    // R2-F01 (4): Unauthenticated d.update(ct) in a() followed by unrelated function other(d) { return d.final(); } or d = getStream(); d.final() MUST still be caught
+    const paramShadowFn = [
+      `function a(k${typeAnn}, iv${typeAnn}, aad${typeAnn}, tag${typeAnn}, ct${typeAnn}) {`,
+      "  const d = crypto.createDecipheriv('aes-256-gcm', k, iv);",
+      '  d.setAAD(aad); d.setAuthTag(tag);',
+      '  return d.update(ct);',
+      '}',
+      `function other(d${typeAnn ? ': any' : ''}) { return d.final(); }`,
+    ].join('\n');
+    assert.ok(
+      inspectPqcSecurity(paramShadowFn, 'r2-param-shadow' + ext).some((f) => f.control === '42' && /without final\(\)/.test(f.message)),
+      'paramShadowFn ' + ext,
+    );
+
+    const rebindStreamFn = [
+      `let d${typeAnn ? ': any' : ''} = crypto.createDecipheriv('aes-256-gcm', k, iv);`,
+      'd.setAAD(aad); d.setAuthTag(tag);',
+      'const pt = d.update(ct);',
+      'd = getStream();',
+      'd.final();',
+    ].join('\n');
+    assert.ok(
+      inspectPqcSecurity(rebindStreamFn, 'r2-rebind' + ext).some((f) => f.control === '42' && /without final\(\)/.test(f.message)),
+      'rebindStreamFn ' + ext,
+    );
+
+    // R2-F01 (5): Nested call c.update(d.update(ct)) missing d.final() MUST be caught in BOTH .js and .ts
+    const nestedUpdate = [
+      `function reencrypt(k1${typeAnn}, k2${typeAnn}, iv1${typeAnn}, iv2${typeAnn}, aad${typeAnn}, tag${typeAnn}, ct${typeAnn}) {`,
+      "  const c = crypto.createCipheriv('aes-256-gcm', k1, iv1); c.setAAD(aad);",
+      "  const d = crypto.createDecipheriv('aes-256-gcm', k2, iv2); d.setAAD(aad); d.setAuthTag(tag);",
+      '  const out = Buffer.concat([c.update(d.update(ct)), c.final()]);',
+      '  return out;',
+      '}',
+    ].join('\n');
+    assert.ok(
+      inspectPqcSecurity(nestedUpdate, 'r2-nested' + ext).some((f) => f.control === '42' && /without final\(\)/.test(f.message)),
+      'nestedUpdate ' + ext,
+    );
+  }
+
+  // R2-F01 (6): TS inline object type annotation on decipher declaration
+  const tsInlineObjType = [
+    'const d: { setAAD(b: Buffer): void; setAuthTag(b: Buffer): void; update(b: Buffer): Buffer } = crypto.createDecipheriv(\'aes-256-gcm\', k, iv);',
+    'd.setAAD(aad); d.setAuthTag(tag);',
+    'const pt = d.update(ct);',
+  ].join('\n');
+  assert.ok(
+    inspectPqcSecurity(tsInlineObjType, 'r2-inline-type.ts').some((f) => f.control === '42' && /without final\(\)/.test(f.message)),
+  );
+
+  // R2-F02: multiline TS backtick template-literal hosts
+  const tsTplOctal = "const p: Pool = new Pool({\n  host: `0177.0.0.1`,\n});";
+  assert.ok(inspectJsSecurity(tsTplOctal, 'src/tpl-octal.ts').findings.some((f) => f.control === '36' && /CVE-2026-106069/.test(f.message)));
+  const tsTplNul = "const p: Pool = new Pool({\n  host: `db.internal\\u0000.evil`,\n});";
+  assert.ok(inspectJsSecurity(tsTplNul, 'src/tpl-nul.ts').findings.some((f) => f.control === '36' && /CVE-2026-105482/.test(f.message)));
+
+  // R2-F03: trailing-dot and leading-zero padded numeric IPv4
+  for (const ip of [
+    '0177.0.0.1.',
+    '0x7f000001.',
+    '127.0.0.1.',
+    '0x7f.0.0.1.',
+    '2130706433.',
+    '0177.1.',
+    '0x000000007f000001',
+    '00000000000177.0.0.1',
+  ]) {
+    assert.ok(
+      inspectJsSecurity(`new Pool({ host: '${ip}' });`, 'src/trail.js').findings.some((f) => f.control === '36' && /CVE-2026-106069/.test(f.message)),
+      'host ' + ip,
+    );
+    assert.ok(
+      inspectJsSecurity(`const u = 'postgresql://${ip}/db?sslmode=verify-full';`, 'src/trail-uri.js').findings.some((f) => f.control === '36' && /CVE-2026-106069/.test(f.message)),
+      'uri ' + ip,
+    );
+  }
+  // Double trailing dot is not canonicalized by WHATWG URL
+  assert.deepEqual(inspectJsSecurity("new Pool({ host: '127.0.0.1..' });", 'src/double-dot.js').findings, []);
+});
