@@ -16,35 +16,38 @@ node scripts/verify-pqc.cjs --runtime --require-native --json
 node scripts/verify-pqc.cjs --loopback-tls --json
 node scripts/verify-pqc.cjs --loopback-tls --openssl "/usr/bin/openssl" --json
 
-# 4) NIST ACVP JSON 테스트 벡터 검증 (ML-DSA sigVer pure-external / ML-KEM 역캡슐화)
+# 4) NIST ACVP JSON 테스트 벡터 검증 (ML-DSA sigVer / SLH-DSA sigVer pure-external / ML-KEM 역캡슐화)
 node scripts/verify-pqc.cjs --acvp-prompt "prompt.json" --acvp-expected "expectedResults.json" --json
 
 # 5) 프로젝트 오프라인 PQC CBOM(암호화 자재 명세서) 요약 생성
 node scripts/verify-pqc.cjs --cbom --project "../my-service" --json
 
-# 6) 동봉한 NIST·C2SP·Wycheproof·X-Wing 정답 15건을 현재 런타임에서 대조
+# 6) 동봉한 NIST·C2SP·Wycheproof·X-Wing·HPKE 정답 36건을 현재 런타임에서 대조
 node scripts/verify-pqc.cjs --kat --json
 ```
 
 | 옵션 | 설명 |
 | --- | --- |
-| `--runtime` | 현재 Node.js/OpenSSL 런타임의 `ML-KEM-768`, SP 800-227 하이브리드 컴바이너, `ML-DSA-65`, `SLH-DSA-SHA2-128s`, `ZeroizingDekCache`, SHA-384 머클 배치 서명을 검증합니다. 옵션을 생략하면 기본 실행됩니다. |
+| `--runtime` | 현재 Node.js/OpenSSL 런타임의 `ML-KEM-768`, SP 800-227 하이브리드 컴바이너, **CTX 키 커밋 AEAD**(잘못된 키·변조 태그·변조 AAD 거절), `ML-DSA-65`, `SLH-DSA-SHA2-128s`, `ZeroizingDekCache`, SHA-384 머클 배치 서명과 OpenSSL·Node.js 2026년 패치 범위(`advisoryBaselineAsOf`)를 검증합니다. 옵션을 생략하면 기본 실행됩니다. |
 | `--require-native` | 네이티브 PQC API가 없는 구버전 Node.js(예: 22.x)에서 `unsupported-runtime` 대신 종료 코드 `2`로 실패합니다(실제 검증 실패·인자 오류는 종료 코드 `1`). |
-| `--loopback-tls` | 임시 ECDSA P-384 자체 서명 인증서로 `127.0.0.1` 루프백 TLS 1.3 서버를 열어 RFC 10024 하이브리드 3종 협상, 고전 `X25519` 단독 거절, OpenSSL 3.5 `:` 대 `/` HRR 동작, `TLS_AES_256_GCM_SHA384` 단독 강제를 실증합니다. `openssl` CLI가 없으면 안전하게 `skipped`를 반환합니다. |
+| `--loopback-tls` | 임시 ECDSA P-384 및 (OpenSSL 3.5+ CLI 지원 시) 네이티브 `ML-DSA-65` X.509(`RFC 9881`) 자체 서명 인증서로 `127.0.0.1` 루프백 TLS 1.3 서버를 열어 RFC 10024 하이브리드 3종 협상, 고전 `X25519` 단독 거절, OpenSSL 3.5 `:` 대 `/` HRR 동작, `DEFAULT` 튜플 평탄화 프로브(`CVE-2026-2673`), `TLS_AES_256_GCM_SHA384` 단독 강제, `RFC 9266` `tls-exporter` 클라이언트·서버 일치 및 `draft-ietf-uta-pqc-app` 인증서 MTU 단편화 진단을 실증합니다. `openssl` CLI가 없으면 안전하게 `skipped`를 반환합니다. |
 | `--openssl <path>` | `--loopback-tls`에서 임시 인증서 생성에 사용할 `openssl` 실행 파일의 **절대 경로**를 명시합니다(존재하지 않거나 실행할 수 없는 경로는 오류로 중단). |
-| `--acvp-prompt <file>` · `--acvp-expected <file>` | NIST ACVP JSON 문제와 기대 결과(각각 최대 16 MiB)를 대조합니다. ML-DSA는 외부 메시지를 받는 pure 서명 검증을, ML-KEM은 512·768·1024 역캡슐화를 지원합니다. ML-KEM 공식 벡터의 확장 개인키 `dk`와 기존 시험용 64바이트 `dkSeed`를 읽습니다. |
-| `--kat` | ML-KEM 및 X-Wing 시험 15건을 출처별로 대조합니다. 전부 일치하면 종료 코드 0, 검증 실패는 1, 필요한 네이티브 연산 미지원은 2입니다. |
+| `--acvp-prompt <file>` · `--acvp-expected <file>` | NIST ACVP JSON 문제와 기대 결과(각각 최대 16 MiB)를 대조합니다. `ML-DSA` 및 `SLH-DSA`(12개 FIPS 205 파라미터 세트 전체)는 외부 메시지를 받는 pure 서명 검증을, `ML-KEM`은 512·768·1024 역캡슐화를 지원합니다. ML-KEM 공식 벡터의 확장 개인키 `dk`와 기존 시험용 64바이트 `dkSeed`를 읽습니다. |
+| `--kat` | 7개 코퍼스의 ML-KEM·ML-DSA·SLH-DSA·X-Wing·HPKE-ML-KEM 시험 36건(정상 및 변조 음성 대조 포함)을 출처별로 대조합니다. 전부 일치하면 종료 코드 0, 검증 실패는 1, 필요한 네이티브 연산 미지원은 2입니다. |
 | `--cbom --project <dir>` | 지정한 Node.js + PostgreSQL 패키지의 소스·SQL·인프라 설정을 읽기 전용으로 스캔해 `node-pg-defense/pqc-cbom/v1` JSON 요약을 출력합니다. |
 | `--json` | 기계 판독용 JSON 형식으로 결과를 출력합니다. |
 | `--help` | 지원 옵션과 사용법을 출력합니다. |
 
 ### 시험 결과 해석
 
-- **NIST 6건**. ML-KEM-512·768·1024 각각에서 정상 암호문과 암묵적 거부 암호문의 32바이트 공유 비밀을 확인합니다. 독립 CI는 고정한 `mlkem-native` 커밋을 `make acvp OPT=0`으로 빌드하고 같은 여섯 입력을 C 구현과 Node.js에 넣어 NIST 기대값까지 대조합니다. [NIST 사례와 원본 해시](../test/fixtures/mlkem-acvp/README.md) · [CI 교차 검증 코드](../scripts/crosscheck-mlkem.cjs)
-- **C2SP/CCTV 3건과 Wycheproof 3건**. CCTV의 공개 중간값은 초안 키 생성에서 유래하므로 확장키를 사용한 역캡슐화만 그 자료에 근거해 검사합니다. 최종 FIPS 203의 시드 기반 공개키 생성은 Wycheproof 자료로 따로 검사합니다. [벡터 출처 및 시험 범위](../vendor/cctv-mlkem/README.md)
+- **NIST ML-KEM 6건**. ML-KEM-512·768·1024 각각에서 정상 암호문과 암묵적 거부 암호문의 32바이트 공유 비밀을 확인합니다. 독립 CI는 고정한 `mlkem-native` 커밋을 `make acvp OPT=0`으로 빌드하고 같은 여섯 입력을 C 구현과 Node.js에 넣어 NIST 기대값까지 대조합니다. [NIST ML-KEM 사례와 원본 해시](../test/fixtures/mlkem-acvp/README.md) · [CI 교차 검증 코드](../scripts/crosscheck-mlkem.cjs)
+- **C2SP/CCTV 3건과 Wycheproof ML-KEM 3건**. CCTV의 공개 중간값은 초안 키 생성에서 유래하므로 확장키를 사용한 역캡슐화만 그 자료에 근거해 검사합니다. 최종 FIPS 203의 시드 기반 공개키 생성은 Wycheproof 자료로 따로 검사합니다. [벡터 출처 및 시험 범위](../vendor/cctv-mlkem/README.md)
 - **X-Wing 3건**. Internet-Draft 11 부록 C의 시드로 생성한 공개키와, 주어진 암호문에서 복원한 공유 비밀을 검증합니다. 이 시험의 범위는 초안의 키 생성과 역캡슐화입니다. TLS 그룹 협상은 별도 `--loopback-tls` 시험에서 확인합니다. [X-Wing 원본 및 검증 범위](../vendor/xwing-vectors/README.md)
+- **NIST ML-DSA 6건과 Wycheproof ML-DSA 6건**. FIPS 204 `ML-DSA-44`·`65`·`87` 각각에서 정상 서명(컨텍스트 바인딩 포함)과 정형 변조 서명 음성 대조(`ModifiedSignature` 등)의 실패-폐쇄 거절을 검증합니다. 독립 CI는 고정한 `mldsa-native` 커밋을 `make acvp OPT=0`으로 빌드해 Node.js·C·NIST 3자 일치를 대조합니다. [NIST ML-DSA 사례](../test/fixtures/mldsa-acvp/README.md) · [Wycheproof ML-DSA/HPKE 사례](../vendor/wycheproof-pqc/README.md) · [ML-DSA CI 교차 검증 코드](../scripts/crosscheck-mldsa.cjs)
+- **NIST SLH-DSA 4건**. FIPS 205 양대 해시 계열(`SLH-DSA-SHA2-128s`·`SLH-DSA-SHAKE-128s`)의 정상 서명 및 정형 음성 대조를 검증합니다. [NIST SLH-DSA 사례](../test/fixtures/slhdsa-acvp/README.md)
+- **Wycheproof HPKE-ML-KEM-768 5건**. RFC 9180 + `draft-ietf-hpke-pq`(`ML-KEM-768` + `HKDF-SHA256` + `ChaCha20Poly1305`) 기본 모드 복호화에서 정상 복호화, FIPS 203 암묵적 거부 비밀 기반 봉인(`ImplicitRejection`), 그리고 변조된 `enc`·Poly1305 태그·AAD 음성 대조 거절을 검증합니다. [Wycheproof HPKE 사례](../vendor/wycheproof-pqc/README.md)
 
-`--runtime`의 `runtime.tls`는 현재 Node.js 프로세스의 TLS 최소·최대 기본 버전과 그룹 선택 방식을 표시합니다. `runtime.advisory`는 내장 OpenSSL 버전을 CVE-2026-35190 공지 범위와 비교합니다. 실제 서버의 Suite B 인증서 플래그와 공급자 백포트는 프로세스 기본값으로 확인할 수 없어 `unknown`으로 표시합니다. [OpenSSL 공지](https://openssl-library.org/news/vulnerabilities-3.5/#CVE-2026-35190)
+`--runtime`의 `runtime.tls`는 현재 Node.js 프로세스의 TLS 최소·최대 기본 버전과 그룹 선택 방식을 표시합니다. `runtime.advisoryBaselineAsOf`는 내장 공지 기준일을 기록하며, `runtime.advisories`는 내장 OpenSSL 버전을 5개 2026년 공지(`CVE-2026-2673`·`CVE-2026-34182`·`CVE-2026-88823`·`CVE-2026-35190`·`CVE-2026-120665`)와 대조합니다(기존 `runtime.advisory` 호환 필드 유지). `runtime.nodeAdvisories`는 `process.versions.node`를 2026년 10–11월 OpenJS/KISA KNVD 보안 패치 하한(`22.23.5`·`24.22.3`·`26.13.1`)과 비교합니다. 실제 서버 설정과 공급자 백포트는 프로세스 기본값으로 확인할 수 없어 `unknown`으로 표시합니다. [OpenSSL 공지](https://openssl-library.org/news/vulnerabilities-3.5/) · [Node.js 2026-11 보안 공지](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases)
 
 외부 ACVP 파일을 지정하면 지원하는 시험과 기대 결과가 대응해야 합니다. 누락되거나 중복된 식별자, 기대값 불일치, 지원 그룹과 건너뛴 그룹이 섞인 경우에는 CI가 성공하지 않습니다. 전체 공식 파일에는 캡슐화 등 다른 연산도 들어 있으므로 역캡슐화만 검증하려면 문제와 기대 결과에서 동일한 그룹을 선택합니다.
 
@@ -61,10 +64,10 @@ node scripts/verify-pqc.cjs --kat --json
 
 ## 3. 정적 분석이 잡아내는 주요 PQC 오류 패턴 (`lib/pqc-scan.cjs`)
 
-- **통제 39 (전송 하이브리드 TLS 1.3):** 실험적 `X25519Kyber768Draft00`·`Kyber*` 그룹, PostgreSQL 18에서 삭제된 `ssl_ecdh_curve`, 고전 전용 `ssl_groups`/`ecdhCurve`/`ecdh_curves`, PQC 그룹과 `< TLSv1.3` 혼용, 128비트 `TLS_AES_128_GCM_SHA256`, `node-postgres`의 `connectionString` SSL 쿼리가 `ssl: { ecdhCurve, minVersion }` 객체를 조용히 덮어쓰는 함정.
-- **통제 40 (채널 바인딩·인증서·DB 프록시):** 구형 `enableChannelBinding` 옵션, `SCRAM-SHA-256-PLUS`와 ML-DSA/Ed25519 서버 인증서 병용 함정(`CVE-2026-54291` 유형), `pgbouncer.ini`의 비-`tlsv1.3` 프로토콜, `cloud-sql-proxy` `v2.15.2`/`v1.37.6` 미만 이미지.
+- **통제 39 (전송 하이브리드 TLS 1.3):** 실험적 `X25519Kyber768Draft00`·`Kyber*` 그룹, PostgreSQL 18에서 삭제된 `ssl_ecdh_curve`, 고전 전용 `ssl_groups`/`ecdhCurve`/`ecdh_curves`, PQC 그룹에 OpenSSL `DEFAULT` 키워드 혼용(`CVE-2026-2673` 튜플 평탄화 다운그레이드), PQC 그룹과 `< TLSv1.3` 혼용, 128비트 `TLS_AES_128_GCM_SHA256`, `node-postgres`의 `connectionString` SSL 쿼리가 `ssl: { ecdhCurve, minVersion }` 객체를 조용히 덮어쓰는 함정.
+- **통제 40 (채널 바인딩·인증서·DB 프록시):** 구형 `enableChannelBinding` 옵션, `SCRAM-SHA-256-PLUS`·`RFC 5929` `tls-server-end-point`와 ML-DSA/Ed25519 서버 인증서 병용 함정(`CVE-2026-54291` 유형 → `RFC 9266` `tls-exporter` 또는 ECDSA P-384 전환기 인증서 권고), `pgbouncer.ini`의 비-`tlsv1.3` 프로토콜, `cloud-sql-proxy` `v2.15.2`/`v1.37.6` 미만 이미지.
 - **통제 41 (앱 KEM·SP 800-227·제로화):** `encapsulate`/`decapsulate` 공유 비밀의 KDF 없는 직결 또는 `.fill(0)` 제로화 누락, `raw-public`/`raw-seed` 키 복원 시 `asymmetricKeyType` 대신 `type` 오용, 미확정 초안(`FN-DSA`/`Falcon`/`HQC`/`Dilithium`/`SPHINCS+`) 및 멀티테넌트 서버의 `@noble/post-quantum`·`oqs-provider`·`liboqs` 의존.
-- **통제 42 (저장 봉투 암호화·PostgreSQL 엔진)**. `pgcrypto` 사용, PQC `BYTEA` 컬럼의 `STORAGE EXTERNAL` 누락, Base64 문자 저장, PQC 서명·공개키 직접 B-tree 인덱스, CBC 등 인증 기능이 없는 암호와 `aes-256-gcm`의 `setAAD()` 누락을 점검합니다. AES-128-GCM·CCM은 인증 암호이며, 이 프로젝트의 저장 암호화 정책은 AES-256-GCM을 요구합니다.
+- **통제 42 (저장 봉투 암호화·AEAD 안전성·PostgreSQL 엔진):** `pgcrypto` 사용, PQC `BYTEA` 컬럼의 `STORAGE EXTERNAL` 누락, Base64 문자 저장, PQC 서명·공개키 직접 B-tree 인덱스, CBC 등 비-AEAD 암호, `aes-256-gcm`의 `setAAD()` 누락, 16바이트 미만 짧은 `authTagLength`(NIST SP 800-38D / `CVE-2026-34182` 유형), 정적/영(0) AEAD IV 리터럴, `createDecipheriv`의 `final()` 또는 `setAuthTag()` 누락, 그리고 `aes-*-gcm-siv`의 빈/다중 `setAAD()` 호출(`CVE-2026-88823`)을 점검합니다. AES-128-GCM·CCM은 인증 암호이며, 이 프로젝트의 저장 암호화 정책은 AES-256-GCM을 요구합니다.
 - **통제 43 (전자서명·PQ-JWT·쿠키/헤더):** Pure `ML-DSA`/`SLH-DSA`에 해시 알고리즘 인자 전달(`null` 필수), `context` 누락 또는 255 B 초과, `ML-DSA` PQ-JWT의 쿠키 저장(4,096 B 초과), `jwtVerify`의 `algorithms` 화이트리스트 누락, Nginx `large_client_header_buffers` 16k 미만.
 - **통제 44 (KMS·Vault·HSM·백업 보존):** AWS KMS ML-KEM 잘못된 파라미터명(`KeyEncapsulationAlgorithm` → `EncapsulationAlgorithm: 'ML_KEM'`, `CiphertextBlob` → `SharedSecretCiphertextBlob`), `DecapsulateCommand`의 FIPS 203 암묵적 거부(AEAD 키 확인 누락), `ScheduleKeyDeletionCommand`와 최장 백업·WAL(PITR) 보존 기간 결합.
 - **통제 45 (이벤트 루프·DEK 캐시):** 메인 스레드 동기 `generateKeyPairSync('ml-kem-*'|'ml-dsa-*'|'slh-dsa-*')` 및 동기 `SLH-DSA` 서명 호출(이벤트 루프 정지 위험).

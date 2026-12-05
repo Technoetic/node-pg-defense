@@ -1,0 +1,35 @@
+{
+  "vsId": 53,
+  "algorithm": "SLH-DSA",
+  "mode": "sigVer",
+  "revision": "FIPS205",
+  "isSample": true,
+  "testGroups": [
+    {
+      "tgId": 19,
+      "tests": [
+        {
+          "tcId": 258,
+          "testPassed": true
+        },
+        {
+          "tcId": 256,
+          "testPassed": false
+        }
+      ]
+    },
+    {
+      "tgId": 25,
+      "tests": [
+        {
+          "tcId": 337,
+          "testPassed": true
+        },
+        {
+          "tcId": 347,
+          "testPassed": false
+        }
+      ]
+    }
+  ]
+}

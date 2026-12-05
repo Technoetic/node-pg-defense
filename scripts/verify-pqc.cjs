@@ -17,6 +17,8 @@ const { scanProject } = require('../lib/workspace.cjs');
 const { buildCbom } = require('../lib/pqc-scan.cjs');
 const { runCctvKat } = require('../lib/cctv-kat.cjs');
 const { runXwingKat } = require('../lib/xwing-kat.cjs');
+const { runWycheproofMlDsaKat } = require('../lib/mldsa-kat.cjs');
+const { runHpkeMlKemKat } = require('../lib/hpke-kat.cjs');
 const { collectPqcRuntimeEvidence } = require('../lib/pqc-runtime-evidence.cjs');
 const { importExpandedMlKemPrivateKey } = require('../lib/mlkem-kat.cjs');
 
@@ -29,11 +31,27 @@ const generateKeyPairAsync = promisify(crypto.generateKeyPair);
 const signAsync = promisify(crypto.sign);
 const verifyAsync = promisify(crypto.verify);
 const DOMAIN_SEP = Buffer.from('NODE-PG-DEFENSE-HYBRID-KEM-v1|ML-KEM-768+X25519|SHA3-256', 'utf8');
+const CTX_COMMIT_DOMAIN = Buffer.from('NODE-PG-DEFENSE-CTX-AEAD-COMMIT-v1|SHA-384', 'utf8');
 const AUDIT_CONTEXT = Buffer.from('node-pg-defense-merkle-v1', 'utf8');
+const RFC9266_EXPORTER_LABEL = 'EXPORTER-Channel-Binding';
 const ACVP_ML_DSA_SIZES = new Map([
   ['ml-dsa-44', { publicKey: 1312, signature: 2420 }],
   ['ml-dsa-65', { publicKey: 1952, signature: 3309 }],
   ['ml-dsa-87', { publicKey: 2592, signature: 4627 }],
+]);
+const ACVP_SLH_DSA_SIZES = new Map([
+  ['slh-dsa-sha2-128s', { publicKey: 32, signature: 7856 }],
+  ['slh-dsa-shake-128s', { publicKey: 32, signature: 7856 }],
+  ['slh-dsa-sha2-128f', { publicKey: 32, signature: 17088 }],
+  ['slh-dsa-shake-128f', { publicKey: 32, signature: 17088 }],
+  ['slh-dsa-sha2-192s', { publicKey: 48, signature: 16224 }],
+  ['slh-dsa-shake-192s', { publicKey: 48, signature: 16224 }],
+  ['slh-dsa-sha2-192f', { publicKey: 48, signature: 35664 }],
+  ['slh-dsa-shake-192f', { publicKey: 48, signature: 35664 }],
+  ['slh-dsa-sha2-256s', { publicKey: 64, signature: 29792 }],
+  ['slh-dsa-shake-256s', { publicKey: 64, signature: 29792 }],
+  ['slh-dsa-sha2-256f', { publicKey: 64, signature: 49856 }],
+  ['slh-dsa-shake-256f', { publicKey: 64, signature: 49856 }],
 ]);
 const ACVP_ML_KEM_CIPHERTEXT_BYTES = new Map([
   ['ml-kem-512', 768], ['ml-kem-768', 1088], ['ml-kem-1024', 1568],
@@ -134,6 +152,27 @@ function combineSp800227({ kMlkem, kX25519, cMlkem, cX25519Eph, ekMlkem, ekX2551
   return h.digest();
 }
 
+// CTX key-committing AEAD commitment transform (Chan & Rogaway, ESORICS 2022, eprint 2022/268):
+// T* = SHA-384(domain || K || N || uint32be(|A|) || A || T), binding key, nonce, AAD and GCM tag
+// so multi-key collisions and FIPS 203 implicit-rejection pseudorandom keys fail closed.
+function ctxCommitTag(key, iv, aad, tag) {
+  if (!Buffer.isBuffer(key) || key.length !== 32) throw new TypeError('CTX requires a 32-byte key');
+  if (!Buffer.isBuffer(iv) || iv.length !== 12) throw new TypeError('CTX requires a 12-byte IV');
+  if (!Buffer.isBuffer(aad)) throw new TypeError('CTX requires a Buffer AAD');
+  if (!Buffer.isBuffer(tag) || tag.length !== 16) throw new TypeError('CTX requires a 16-byte AEAD tag');
+  const aadLen = Buffer.alloc(4);
+  aadLen.writeUInt32BE(aad.length, 0);
+  return crypto
+    .createHash('sha384')
+    .update(CTX_COMMIT_DOMAIN)
+    .update(key)
+    .update(iv)
+    .update(aadLen)
+    .update(aad)
+    .update(tag)
+    .digest();
+}
+
 function parseOptions(argv) {
   const out = Object.create(null);
   const valueKeys = new Set(['--openssl', '--acvp-prompt', '--acvp-expected', '--project']);
@@ -204,177 +243,217 @@ async function runRuntimeVerification() {
   }
 
   // 1. FIPS 203 ML-KEM-768 + raw-seed + PKCS#8 seed-only + implicit rejection check
-  const mlkem = await generateKeyPairAsync('ml-kem-768');
-  const rawSeed = mlkem.privateKey.export({ format: 'raw-seed' });
-  const pkcs8Der = mlkem.privateKey.export({ type: 'pkcs8', format: 'der' });
-  const restoredPriv = crypto.createPrivateKey({
-    key: rawSeed,
-    format: 'raw-seed',
-    asymmetricKeyType: 'ml-kem-768',
-  });
-  const { ciphertext, sharedKey } = crypto.encapsulate(mlkem.publicKey);
-  const decapped = crypto.decapsulate(restoredPriv, ciphertext);
-  const roundTripOk = sharedKey.equals(decapped) && ciphertext.length === 1088 && sharedKey.length === 32;
-  const tamperedCt = Buffer.from(ciphertext);
-  tamperedCt[0] ^= 0x01;
-  const implicitRejectSecret = crypto.decapsulate(restoredPriv, tamperedCt);
-  const implicitRejectionObserved =
-    implicitRejectSecret.length === 32 && !implicitRejectSecret.equals(sharedKey);
-  let shortCtRejected = false;
+  let rawSeed;
+  let pkcs8Der;
+  let sharedKey;
+  let decapped;
+  let implicitRejectSecret;
+  let kX1;
+  let kX2;
+  let hybridKey1;
+  let hybridKey2;
+  let mldsaPkcs8;
   try {
-    crypto.decapsulate(restoredPriv, ciphertext.subarray(0, 100));
-  } catch {
-    shortCtRejected = true;
+    const mlkem = await generateKeyPairAsync('ml-kem-768');
+    rawSeed = mlkem.privateKey.export({ format: 'raw-seed' });
+    pkcs8Der = mlkem.privateKey.export({ type: 'pkcs8', format: 'der' });
+    const pkcs8DerBytes = pkcs8Der.length;
+    const restoredPriv = crypto.createPrivateKey({
+      key: rawSeed,
+      format: 'raw-seed',
+      asymmetricKeyType: 'ml-kem-768',
+    });
+    const encap = crypto.encapsulate(mlkem.publicKey);
+    const { ciphertext } = encap;
+    sharedKey = encap.sharedKey;
+    decapped = crypto.decapsulate(restoredPriv, ciphertext);
+    const roundTripOk = sharedKey.equals(decapped) && ciphertext.length === 1088 && sharedKey.length === 32;
+    const tamperedCt = Buffer.from(ciphertext);
+    tamperedCt[0] ^= 0x01;
+    implicitRejectSecret = crypto.decapsulate(restoredPriv, tamperedCt);
+    const implicitRejectionObserved =
+      implicitRejectSecret.length === 32 && !implicitRejectSecret.equals(sharedKey);
+    let shortCtRejected = false;
+    try {
+      crypto.decapsulate(restoredPriv, ciphertext.subarray(0, 100));
+    } catch {
+      shortCtRejected = true;
+    }
+
+    // 2. SP 800-227 Hybrid Combiner (ML-KEM-768 + X25519 + SHA3-256) + AES-256-GCM AAD + zeroization
+    const xStatic = await generateKeyPairAsync('x25519');
+    const xEph = await generateKeyPairAsync('x25519');
+    kX1 = crypto.diffieHellman({ privateKey: xEph.privateKey, publicKey: xStatic.publicKey });
+    const cXRaw = xEph.publicKey.export({ format: 'raw-public' });
+    const ekMlRaw = mlkem.publicKey.export({ format: 'raw-public' });
+    const ekXRaw = xStatic.publicKey.export({ format: 'raw-public' });
+    hybridKey1 = combineSp800227({
+      kMlkem: sharedKey,
+      kX25519: kX1,
+      cMlkem: ciphertext,
+      cX25519Eph: cXRaw,
+      ekMlkem: ekMlRaw,
+      ekX25519Static: ekXRaw,
+    });
+    const xEphPub = crypto.createPublicKey({ key: cXRaw, format: 'raw-public', asymmetricKeyType: 'x25519' });
+    kX2 = crypto.diffieHellman({ privateKey: xStatic.privateKey, publicKey: xEphPub });
+    hybridKey2 = combineSp800227({
+      kMlkem: decapped,
+      kX25519: kX2,
+      cMlkem: ciphertext,
+      cX25519Eph: cXRaw,
+      ekMlkem: ekMlRaw,
+      ekX25519Static: ekXRaw,
+    });
+    const iv = crypto.randomBytes(12);
+    const aad = Buffer.from('pqc_records|rec-1|payload|v1', 'utf8');
+    const samplePlain = Buffer.from('synthetic-pqc-envelope-payload', 'utf8');
+    const cipher = crypto.createCipheriv('aes-256-gcm', hybridKey1, iv);
+    cipher.setAAD(aad);
+    const enc = Buffer.concat([cipher.update(samplePlain), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', hybridKey2, iv);
+    decipher.setAAD(aad);
+    decipher.setAuthTag(tag);
+    const dec = Buffer.concat([decipher.update(enc), decipher.final()]);
+    let badAadRejected = false;
+    try {
+      const badDec = crypto.createDecipheriv('aes-256-gcm', hybridKey2, iv);
+      badDec.setAAD(Buffer.from('pqc_records|rec-2|payload|v1', 'utf8'));
+      badDec.setAuthTag(tag);
+      Buffer.concat([badDec.update(enc), badDec.final()]);
+    } catch {
+      badAadRejected = true;
+    }
+    // 2b. Key-Committing AEAD (CTX: T* = SHA-384(domain || K || N || |A| || A || T)) + negative controls
+    const ctxTag = ctxCommitTag(hybridKey1, iv, aad, tag);
+    const ctxVerified = crypto.timingSafeEqual(ctxTag, ctxCommitTag(hybridKey2, iv, aad, tag));
+    const wrongKeyCtxTag = ctxCommitTag(implicitRejectSecret, iv, aad, tag);
+    const ctxWrongKeyRejected = !crypto.timingSafeEqual(ctxTag, wrongKeyCtxTag);
+    const tamperedCtxTag = Buffer.from(ctxTag);
+    tamperedCtxTag[0] ^= 0x01;
+    const ctxTamperedTagRejected = !crypto.timingSafeEqual(ctxTag, tamperedCtxTag);
+    const wrongAadCtxTag = ctxCommitTag(hybridKey2, iv, Buffer.from('pqc_records|rec-2|payload|v1', 'utf8'), tag);
+    const ctxWrongAadRejected = !crypto.timingSafeEqual(ctxTag, wrongAadCtxTag);
+    rawSeed.fill(0);
+    pkcs8Der.fill(0);
+    sharedKey.fill(0);
+    decapped.fill(0);
+    implicitRejectSecret.fill(0);
+    kX1.fill(0);
+    kX2.fill(0);
+    hybridKey1.fill(0);
+    hybridKey2.fill(0);
+    const zeroizedOk = sharedKey.every((b) => b === 0) && hybridKey1.every((b) => b === 0);
+
+    // 3. FIPS 204 ML-DSA-65 async Pure sign/verify + context + raw-public import
+    const mldsa = await generateKeyPairAsync('ml-dsa-65');
+    mldsaPkcs8 = mldsa.privateKey.export({ type: 'pkcs8', format: 'der' });
+    const mldsaPkcs8DerBytes = mldsaPkcs8.length;
+    mldsaPkcs8.fill(0);
+    const mldsaRawPub = mldsa.publicKey.export({ format: 'raw-public' });
+    const mldsaPubObj = crypto.createPublicKey({
+      key: mldsaRawPub,
+      format: 'raw-public',
+      asymmetricKeyType: 'ml-dsa-65',
+    });
+    const msg = Buffer.from('synthetic-ml-dsa-message', 'utf8');
+    const ctx = Buffer.from('node-pg-defense-ctx-v1', 'utf8');
+    const sig = await signAsync(null, msg, { key: mldsa.privateKey, context: ctx });
+    const sigOk = await verifyAsync(null, msg, { key: mldsaPubObj, context: ctx }, sig);
+    const wrongCtxRejected = !(await verifyAsync(
+      null,
+      msg,
+      { key: mldsaPubObj, context: Buffer.from('wrong-ctx', 'utf8') },
+      sig,
+    ));
+    const tamperedSig = Buffer.from(sig);
+    tamperedSig[0] ^= 0x01;
+    const tamperedSigRejected = !(await verifyAsync(null, msg, { key: mldsaPubObj, context: ctx }, tamperedSig));
+
+    // 4. FIPS 205 SLH-DSA-SHA2-128s availability check
+    let slhSupported = false;
+    let slhSigBytes = 0;
+    try {
+      const slh = await generateKeyPairAsync('slh-dsa-sha2-128s');
+      const slhSig = await signAsync(null, msg, { key: slh.privateKey, context: ctx });
+      const slhOk = await verifyAsync(null, msg, { key: slh.publicKey, context: ctx }, slhSig);
+      slhSupported = slhOk && slhSig.length === 7856;
+      slhSigBytes = slhSig.length;
+    } catch {
+      slhSupported = false;
+    }
+
+    // 5. ZeroizingDekCache eviction zeroization check
+    const cache = new ZeroizingDekCache(2, 60_000);
+    const dek1Ref = cache.set('tenant-1:v1', crypto.randomBytes(32));
+    cache.set('tenant-2:v1', crypto.randomBytes(32));
+    cache.set('tenant-3:v1', crypto.randomBytes(32)); // evicts tenant-1:v1
+    const dekCacheEvictionZeroized = cache.get('tenant-1:v1') === undefined && dek1Ref.every((b) => b === 0);
+    cache.clear();
+
+    // 6. SHA-384 Merkle batch ML-DSA-65 signing & tamper check
+    const leaves = [Buffer.from('event-1'), Buffer.from('event-2'), Buffer.from('event-3')];
+    const root1 = computeMerkleRootSha384(leaves);
+    const merkleSig = await signAsync(null, root1, { key: mldsa.privateKey, context: AUDIT_CONTEXT });
+    const merkleOk = await verifyAsync(null, root1, { key: mldsaPubObj, context: AUDIT_CONTEXT }, merkleSig);
+    const tamperedRoot = computeMerkleRootSha384([Buffer.from('event-1'), Buffer.from('event-2-tampered'), Buffer.from('event-3')]);
+    const merkleTamperRejected = !(await verifyAsync(null, tamperedRoot, { key: mldsaPubObj, context: AUDIT_CONTEXT }, merkleSig));
+
+    const checks = {
+      mlKem768: {
+        ok: roundTripOk && implicitRejectionObserved && shortCtRejected,
+        ciphertextBytes: ciphertext.length,
+        pkcs8DerBytes,
+        seedOnlyPkcs8: pkcs8DerBytes <= 128,
+        implicitRejectionObserved,
+        shortCiphertextRejected: shortCtRejected,
+      },
+      sp800227HybridEnvelope: {
+        ok: dec.equals(samplePlain) && badAadRejected && zeroizedOk,
+        badAadRejected,
+        zeroizedAfterUse: zeroizedOk,
+      },
+      committingAeadCtx: {
+        ok: ctxVerified && ctxWrongKeyRejected && ctxTamperedTagRejected && ctxWrongAadRejected && ctxTag.length === 48,
+        commitmentTagBytes: ctxTag.length,
+        wrongKeyRejected: ctxWrongKeyRejected,
+        tamperedTagRejected: ctxTamperedTagRejected,
+        wrongAadRejected: ctxWrongAadRejected,
+      },
+      mlDsa65: {
+        ok: sigOk && wrongCtxRejected && tamperedSigRejected && sig.length === 3309,
+        signatureBytes: sig.length,
+        pkcs8DerBytes: mldsaPkcs8DerBytes,
+        seedOnlyPkcs8: mldsaPkcs8DerBytes <= 128,
+        wrongContextRejected: wrongCtxRejected,
+        tamperedSignatureRejected: tamperedSigRejected,
+      },
+      slhDsaSha2128s: {
+        ok: slhSupported,
+        signatureBytes: slhSigBytes,
+      },
+      zeroizingDekCache: {
+        ok: dekCacheEvictionZeroized,
+      },
+      sha384MerkleBatchSign: {
+        ok: merkleOk && merkleTamperRejected && root1.length === 48,
+        merkleRootBytes: root1.length,
+        tamperRejected: merkleTamperRejected,
+      },
+    };
+    const allPassed = Object.values(checks).every((c) => c.ok === true);
+
+    return {
+      ...base,
+      status: allPassed ? 'pass' : 'fail',
+      checks,
+    };
+  } finally {
+    for (const buf of [rawSeed, pkcs8Der, sharedKey, decapped, implicitRejectSecret, kX1, kX2, hybridKey1, hybridKey2, mldsaPkcs8]) {
+      if (Buffer.isBuffer(buf)) buf.fill(0);
+    }
   }
-
-  // 2. SP 800-227 Hybrid Combiner (ML-KEM-768 + X25519 + SHA3-256) + AES-256-GCM AAD + zeroization
-  const xStatic = await generateKeyPairAsync('x25519');
-  const xEph = await generateKeyPairAsync('x25519');
-  const kX1 = crypto.diffieHellman({ privateKey: xEph.privateKey, publicKey: xStatic.publicKey });
-  const cXRaw = xEph.publicKey.export({ format: 'raw-public' });
-  const ekMlRaw = mlkem.publicKey.export({ format: 'raw-public' });
-  const ekXRaw = xStatic.publicKey.export({ format: 'raw-public' });
-  const hybridKey1 = combineSp800227({
-    kMlkem: sharedKey,
-    kX25519: kX1,
-    cMlkem: ciphertext,
-    cX25519Eph: cXRaw,
-    ekMlkem: ekMlRaw,
-    ekX25519Static: ekXRaw,
-  });
-  const xEphPub = crypto.createPublicKey({ key: cXRaw, format: 'raw-public', asymmetricKeyType: 'x25519' });
-  const kX2 = crypto.diffieHellman({ privateKey: xStatic.privateKey, publicKey: xEphPub });
-  const hybridKey2 = combineSp800227({
-    kMlkem: decapped,
-    kX25519: kX2,
-    cMlkem: ciphertext,
-    cX25519Eph: cXRaw,
-    ekMlkem: ekMlRaw,
-    ekX25519Static: ekXRaw,
-  });
-  const iv = crypto.randomBytes(12);
-  const aad = Buffer.from('pqc_records|rec-1|payload|v1', 'utf8');
-  const samplePlain = Buffer.from('synthetic-pqc-envelope-payload', 'utf8');
-  const cipher = crypto.createCipheriv('aes-256-gcm', hybridKey1, iv);
-  cipher.setAAD(aad);
-  const enc = Buffer.concat([cipher.update(samplePlain), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  const decipher = crypto.createDecipheriv('aes-256-gcm', hybridKey2, iv);
-  decipher.setAAD(aad);
-  decipher.setAuthTag(tag);
-  const dec = Buffer.concat([decipher.update(enc), decipher.final()]);
-  let badAadRejected = false;
-  try {
-    const badDec = crypto.createDecipheriv('aes-256-gcm', hybridKey2, iv);
-    badDec.setAAD(Buffer.from('pqc_records|rec-2|payload|v1', 'utf8'));
-    badDec.setAuthTag(tag);
-    Buffer.concat([badDec.update(enc), badDec.final()]);
-  } catch {
-    badAadRejected = true;
-  }
-  rawSeed.fill(0);
-  sharedKey.fill(0);
-  decapped.fill(0);
-  kX1.fill(0);
-  kX2.fill(0);
-  hybridKey1.fill(0);
-  hybridKey2.fill(0);
-  const zeroizedOk = sharedKey.every((b) => b === 0) && hybridKey1.every((b) => b === 0);
-
-  // 3. FIPS 204 ML-DSA-65 async Pure sign/verify + context + raw-public import
-  const mldsa = await generateKeyPairAsync('ml-dsa-65');
-  const mldsaPkcs8 = mldsa.privateKey.export({ type: 'pkcs8', format: 'der' });
-  const mldsaRawPub = mldsa.publicKey.export({ format: 'raw-public' });
-  const mldsaPubObj = crypto.createPublicKey({
-    key: mldsaRawPub,
-    format: 'raw-public',
-    asymmetricKeyType: 'ml-dsa-65',
-  });
-  const msg = Buffer.from('synthetic-ml-dsa-message', 'utf8');
-  const ctx = Buffer.from('node-pg-defense-ctx-v1', 'utf8');
-  const sig = await signAsync(null, msg, { key: mldsa.privateKey, context: ctx });
-  const sigOk = await verifyAsync(null, msg, { key: mldsaPubObj, context: ctx }, sig);
-  const wrongCtxRejected = !(await verifyAsync(
-    null,
-    msg,
-    { key: mldsaPubObj, context: Buffer.from('wrong-ctx', 'utf8') },
-    sig,
-  ));
-  const tamperedSig = Buffer.from(sig);
-  tamperedSig[0] ^= 0x01;
-  const tamperedSigRejected = !(await verifyAsync(null, msg, { key: mldsaPubObj, context: ctx }, tamperedSig));
-
-  // 4. FIPS 205 SLH-DSA-SHA2-128s availability check
-  let slhSupported = false;
-  let slhSigBytes = 0;
-  try {
-    const slh = await generateKeyPairAsync('slh-dsa-sha2-128s');
-    const slhSig = await signAsync(null, msg, { key: slh.privateKey, context: ctx });
-    const slhOk = await verifyAsync(null, msg, { key: slh.publicKey, context: ctx }, slhSig);
-    slhSupported = slhOk && slhSig.length === 7856;
-    slhSigBytes = slhSig.length;
-  } catch {
-    slhSupported = false;
-  }
-
-  // 5. ZeroizingDekCache eviction zeroization check
-  const cache = new ZeroizingDekCache(2, 60_000);
-  const dek1Ref = cache.set('tenant-1:v1', crypto.randomBytes(32));
-  cache.set('tenant-2:v1', crypto.randomBytes(32));
-  cache.set('tenant-3:v1', crypto.randomBytes(32)); // evicts tenant-1:v1
-  const dekCacheEvictionZeroized = cache.get('tenant-1:v1') === undefined && dek1Ref.every((b) => b === 0);
-  cache.clear();
-
-  // 6. SHA-384 Merkle batch ML-DSA-65 signing & tamper check
-  const leaves = [Buffer.from('event-1'), Buffer.from('event-2'), Buffer.from('event-3')];
-  const root1 = computeMerkleRootSha384(leaves);
-  const merkleSig = await signAsync(null, root1, { key: mldsa.privateKey, context: AUDIT_CONTEXT });
-  const merkleOk = await verifyAsync(null, root1, { key: mldsaPubObj, context: AUDIT_CONTEXT }, merkleSig);
-  const tamperedRoot = computeMerkleRootSha384([Buffer.from('event-1'), Buffer.from('event-2-tampered'), Buffer.from('event-3')]);
-  const merkleTamperRejected = !(await verifyAsync(null, tamperedRoot, { key: mldsaPubObj, context: AUDIT_CONTEXT }, merkleSig));
-
-  const checks = {
-    mlKem768: {
-      ok: roundTripOk && implicitRejectionObserved && shortCtRejected,
-      ciphertextBytes: ciphertext.length,
-      pkcs8DerBytes: pkcs8Der.length,
-      seedOnlyPkcs8: pkcs8Der.length <= 128,
-      implicitRejectionObserved,
-      shortCiphertextRejected: shortCtRejected,
-    },
-    sp800227HybridEnvelope: {
-      ok: dec.equals(samplePlain) && badAadRejected && zeroizedOk,
-      badAadRejected,
-      zeroizedAfterUse: zeroizedOk,
-    },
-    mlDsa65: {
-      ok: sigOk && wrongCtxRejected && tamperedSigRejected && sig.length === 3309,
-      signatureBytes: sig.length,
-      pkcs8DerBytes: mldsaPkcs8.length,
-      seedOnlyPkcs8: mldsaPkcs8.length <= 128,
-      wrongContextRejected: wrongCtxRejected,
-      tamperedSignatureRejected: tamperedSigRejected,
-    },
-    slhDsaSha2128s: {
-      ok: slhSupported,
-      signatureBytes: slhSigBytes,
-    },
-    zeroizingDekCache: {
-      ok: dekCacheEvictionZeroized,
-    },
-    sha384MerkleBatchSign: {
-      ok: merkleOk && merkleTamperRejected && root1.length === 48,
-      merkleRootBytes: root1.length,
-      tamperRejected: merkleTamperRejected,
-    },
-  };
-  const allPassed = Object.values(checks).every((c) => c.ok === true);
-
-  return {
-    ...base,
-    status: allPassed ? 'pass' : 'fail',
-    checks,
-  };
 }
 
 function findOpensslBinary(explicitPath) {
@@ -421,21 +500,83 @@ function findOpensslBinary(explicitPath) {
   return null;
 }
 
-function loopbackHandshake(serverOpts, clientOpts) {
+function loopbackHandshake(serverOpts, clientOpts, { checkExporter = false } = {}) {
   return new Promise((resolve) => {
     let settled = false;
-    const server = tls.createServer(serverOpts, (sock) => {
-      sock.end('ok');
-    });
+    let serverExporter = null;
+    let clientInfo = null;
+    let serverReady = false;
+    let clientReady = false;
+    let serverSockRef = null;
+    let clientSockRef = null;
     const done = (result) => {
       if (settled) return;
       settled = true;
+      if (Buffer.isBuffer(serverExporter)) serverExporter.fill(0);
+      if (clientInfo && Buffer.isBuffer(clientInfo._exporter)) {
+        clientInfo._exporter.fill(0);
+        delete clientInfo._exporter;
+      }
+      try {
+        if (clientSockRef && !clientSockRef.destroyed) clientSockRef.destroy();
+      } catch {
+        // ignore
+      }
+      try {
+        if (serverSockRef && !serverSockRef.destroyed) serverSockRef.destroy();
+      } catch {
+        // ignore
+      }
       try {
         server.close(() => resolve(result));
       } catch {
         resolve(result);
       }
     };
+    const maybeFinish = () => {
+      if (settled || !clientReady) return;
+      if (checkExporter && !serverReady) return;
+      if (checkExporter && clientInfo && clientInfo.ok) {
+        const cExp = clientInfo._exporter;
+        const sExp = serverExporter;
+        const matched =
+          Buffer.isBuffer(cExp) &&
+          Buffer.isBuffer(sExp) &&
+          cExp.length === 32 &&
+          sExp.length === 32 &&
+          crypto.timingSafeEqual(cExp, sExp);
+        if (Buffer.isBuffer(cExp)) cExp.fill(0);
+        if (Buffer.isBuffer(sExp)) sExp.fill(0);
+        delete clientInfo._exporter;
+        clientInfo.tlsExporter = {
+          ok: matched,
+          rfc: 'RFC 9266',
+          bytes: matched ? 32 : 0,
+          matched,
+        };
+      }
+      done(clientInfo);
+    };
+    const server = tls.createServer(serverOpts, (sock) => {
+      if (settled) {
+        sock.destroy();
+        return;
+      }
+      serverSockRef = sock;
+      if (checkExporter && typeof sock.exportKeyingMaterial === 'function') {
+        try {
+          serverExporter = sock.exportKeyingMaterial(32, RFC9266_EXPORTER_LABEL, Buffer.alloc(0));
+        } catch {
+          serverExporter = null;
+        }
+      }
+      serverReady = true;
+      if (!checkExporter) {
+        sock.end('ok');
+      } else {
+        maybeFinish();
+      }
+    });
     server.on('tlsClientError', () => {});
     server.on('error', (err) => {
       done({ ok: false, errorCode: err.code || err.name });
@@ -445,16 +586,31 @@ function loopbackHandshake(serverOpts, clientOpts) {
       const client = tls.connect(
         { host: '127.0.0.1', port, servername: 'localhost', ...clientOpts },
         () => {
-          const info = {
+          if (settled) {
+            client.destroy();
+            return;
+          }
+          let clientExporter = null;
+          if (checkExporter && typeof client.exportKeyingMaterial === 'function') {
+            try {
+              clientExporter = client.exportKeyingMaterial(32, RFC9266_EXPORTER_LABEL, Buffer.alloc(0));
+            } catch {
+              clientExporter = null;
+            }
+          }
+          clientInfo = {
             ok: true,
+            authorized: client.authorized === true,
             protocol: client.getProtocol(),
             cipher: client.getCipher()?.name || null,
             ephemeral: client.getEphemeralKeyInfo ? client.getEphemeralKeyInfo() : null,
+            ...(checkExporter ? { _exporter: clientExporter } : {}),
           };
-          client.end();
-          done(info);
+          clientReady = true;
+          maybeFinish();
         },
       );
+      clientSockRef = client;
       client.setTimeout(5000, () => {
         client.destroy();
         done({ ok: false, errorCode: 'ETIMEDOUT' });
@@ -464,6 +620,15 @@ function loopbackHandshake(serverOpts, clientOpts) {
       });
     });
   });
+}
+
+function pemCertDerBytes(pemBuffer) {
+  const b64 = pemBuffer
+    .toString('ascii')
+    .replace(/-----BEGIN CERTIFICATE-----/g, '')
+    .replace(/-----END CERTIFICATE-----/g, '')
+    .replace(/\s+/g, '');
+  return Buffer.from(b64, 'base64').length;
 }
 
 async function runLoopbackTlsVerification(explicitOpenssl) {
@@ -570,11 +735,100 @@ async function runLoopbackTlsVerification(explicitOpenssl) {
     );
     const aes128Rejected = cipherReject.ok === false;
 
+    // CVE-2026-2673 diagnostic probe: server sets PQC group + DEFAULT while client predicts classical X25519 first.
+    const defaultProbeRes = await loopbackHandshake(
+      { key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768:DEFAULT' },
+      { ca: cert, rejectUnauthorized: true, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519:X25519MLKEM768' },
+    );
+    const defaultGroupProbe = {
+      advisory: 'CVE-2026-2673',
+      negotiated: defaultProbeRes.ephemeral?.name || null,
+      preservedHybridPqc: defaultProbeRes.ok === true && defaultProbeRes.ephemeral?.name === 'X25519MLKEM768',
+    };
+
+    // RFC 9881 native ML-DSA-65 X.509 certificate + X25519MLKEM768 + RFC 9266 tls-exporter + UTA MTU diagnostics.
+    const mldsaKeyPath = path.join(tmpDir, 'mldsa65.key');
+    const mldsaCertPath = path.join(tmpDir, 'mldsa65.crt');
+    const mldsaGen = spawnSync(
+      opensslBin,
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'mldsa65',
+        '-keyout',
+        mldsaKeyPath,
+        '-out',
+        mldsaCertPath,
+        '-days',
+        '1',
+        '-nodes',
+        '-subj',
+        '/CN=localhost',
+        '-addext',
+        'subjectAltName=DNS:localhost,IP:127.0.0.1',
+      ],
+      { encoding: 'utf8', windowsHide: true, shell: false, timeout: 15000 },
+    );
+    let mlDsa65Certificate;
+    if (mldsaGen.status !== 0 || mldsaGen.error) {
+      mlDsa65Certificate = {
+        status: 'skipped',
+        reason: 'openssl_cli_lacks_mldsa65',
+      };
+    } else {
+      const mKey = fs.readFileSync(mldsaKeyPath);
+      const mCert = fs.readFileSync(mldsaCertPath);
+      const certDerBytes = pemCertDerBytes(mCert);
+      const mRes = await loopbackHandshake(
+        {
+          key: mKey,
+          cert: mCert,
+          minVersion: 'TLSv1.3',
+          maxVersion: 'TLSv1.3',
+          ecdhCurve: 'X25519MLKEM768',
+          ciphers: 'TLS_AES_256_GCM_SHA384',
+        },
+        {
+          ca: mCert,
+          rejectUnauthorized: true,
+          minVersion: 'TLSv1.3',
+          maxVersion: 'TLSv1.3',
+          ecdhCurve: 'X25519MLKEM768',
+          ciphers: 'TLS_AES_256_GCM_SHA384',
+        },
+        { checkExporter: true },
+      );
+      const mOk =
+        mRes.ok === true &&
+        mRes.authorized === true &&
+        mRes.protocol === 'TLSv1.3' &&
+        mRes.ephemeral?.name === 'X25519MLKEM768' &&
+        mRes.cipher === 'TLS_AES_256_GCM_SHA384' &&
+        mRes.tlsExporter?.ok === true;
+      mlDsa65Certificate = {
+        status: mOk ? 'pass' : 'fail',
+        rfc: 'RFC 9881',
+        authorized: mRes.authorized === true,
+        negotiatedGroup: mRes.ephemeral?.name || null,
+        cipher: mRes.cipher || null,
+        tlsExporter: mRes.tlsExporter || { ok: false, rfc: 'RFC 9266', bytes: 0, matched: false },
+        fragmentationDiagnostics: {
+          profile: 'draft-ietf-uta-pqc-app',
+          certDerBytes,
+          certPemBytes: mCert.length,
+          estimatedCertTcpSegments: Math.ceil(certDerBytes / 1460),
+          exceedsSingleMtu: certDerBytes > 1460,
+        },
+      };
+    }
+
     const ok =
       Object.values(groups).every((x) => x.ok) &&
       classicalDowngradeRejected &&
       tupleSemanticsOk &&
-      aes128Rejected;
+      aes128Rejected &&
+      mlDsa65Certificate.status !== 'fail';
 
     return {
       status: ok ? 'pass' : 'fail',
@@ -586,6 +840,8 @@ async function runLoopbackTlsVerification(explicitOpenssl) {
         slashNegotiated: slashTuple.ephemeral?.name || null,
       },
       aes128Rejected,
+      defaultGroupProbe,
+      mlDsa65Certificate,
     };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -695,6 +951,37 @@ function verifyMlDsaCase(group, tc, expected, paramSet) {
   }
 }
 
+function verifySlhDsaCase(group, tc, expected, paramSet) {
+  const sizes = ACVP_SLH_DSA_SIZES.get(paramSet);
+  const pk = Object.hasOwn(tc, 'pk') ? tc.pk : group.pk;
+  if (
+    typeof expected.testPassed !== 'boolean' ||
+    !isValidHex(pk, sizes.publicKey) ||
+    !isValidHex(tc.signature, sizes.signature) ||
+    !isValidHex(tc.message) ||
+    (tc.context !== undefined && (!isValidHex(tc.context) || tc.context.length > 510))
+  ) {
+    return false;
+  }
+  try {
+    const key = crypto.createPublicKey({
+      key: Buffer.from(pk, 'hex'),
+      format: 'raw-public',
+      asymmetricKeyType: paramSet,
+    });
+    const verified = crypto.verify(
+      null,
+      Buffer.from(tc.message, 'hex'),
+      tc.context ? { key, context: Buffer.from(tc.context, 'hex') } : { key },
+      Buffer.from(tc.signature, 'hex'),
+    );
+    return verified === expected.testPassed;
+  } catch {
+    // A malformed key or unavailable provider cannot substantiate a negative test.
+    return false;
+  }
+}
+
 function verifyMlKemCase(group, tc, expected, paramSet) {
   const keySource = Object.hasOwn(tc, 'dk') || Object.hasOwn(tc, 'dkSeed') ? tc : group;
   const expanded = Object.hasOwn(keySource, 'dk');
@@ -730,9 +1017,10 @@ function runAcvpVerification(promptPath, expectedPath) {
   const rawAlg = typeof prompt.algorithm === 'string' ? prompt.algorithm.trim() : '';
   const rawMode = typeof prompt.mode === 'string' ? prompt.mode.trim() : '';
   const isMlDsa = /^ML-DSA$/i.test(rawAlg) && /^sigVer$/i.test(rawMode);
+  const isSlhDsa = /^SLH-DSA$/i.test(rawAlg) && /^sigVer$/i.test(rawMode);
   const isMlKem = /^ML-KEM$/i.test(rawAlg) && /^encapDecap$/i.test(rawMode);
-  if (!isMlDsa && !isMlKem) {
-    throw safeError('Unsupported ACVP vector algorithm/mode; supported: ML-DSA sigVer and ML-KEM encapDecap');
+  if (!isMlDsa && !isSlhDsa && !isMlKem) {
+    throw safeError('Unsupported ACVP vector algorithm/mode; supported: ML-DSA sigVer, SLH-DSA sigVer, and ML-KEM encapDecap');
   }
   for (const field of ['vsId', 'algorithm', 'mode', 'revision']) {
     if (Object.hasOwn(expected, field) && expected[field] !== prompt[field]) {
@@ -753,7 +1041,7 @@ function runAcvpVerification(promptPath, expectedPath) {
     total += cases.size;
   }
 
-  const algorithm = isMlDsa ? 'ML-DSA' : 'ML-KEM';
+  const algorithm = isMlDsa ? 'ML-DSA' : isSlhDsa ? 'SLH-DSA' : 'ML-KEM';
   if (!probeNativePqcSupport()) {
     return { status: 'unsupported-runtime', algorithm, total, checked: 0, passed: 0, mismatches: 0, skipped: total, skippedGroups: groups.size };
   }
@@ -766,15 +1054,22 @@ function runAcvpVerification(promptPath, expectedPath) {
       ? (group.signatureInterface === undefined || group.signatureInterface === 'external') &&
         (group.preHash === undefined || group.preHash === 'pure') &&
         (group.externalMu === undefined || group.externalMu === false)
-      : group.function === undefined || group.function === 'decapsulation';
+      : isSlhDsa
+        ? (group.signatureInterface === undefined || group.signatureInterface === 'external') &&
+          (group.preHash === undefined || group.preHash === 'pure')
+        : group.function === undefined || group.function === 'decapsulation';
     if (!supported) {
       skippedGroups++;
       continue;
     }
     const paramSet = typeof group.parameterSet === 'string' ? group.parameterSet.toLowerCase() : '';
-    const supportedSizes = isMlDsa ? ACVP_ML_DSA_SIZES : ACVP_ML_KEM_CIPHERTEXT_BYTES;
+    const supportedSizes = isMlDsa
+      ? ACVP_ML_DSA_SIZES
+      : isSlhDsa
+        ? ACVP_SLH_DSA_SIZES
+        : ACVP_ML_KEM_CIPHERTEXT_BYTES;
     if (!supportedSizes.has(paramSet)) throw safeError('Unsupported parameterSet in ACVP prompt');
-    const verifyCase = isMlDsa ? verifyMlDsaCase : verifyMlKemCase;
+    const verifyCase = isMlDsa ? verifyMlDsaCase : isSlhDsa ? verifySlhDsaCase : verifyMlKemCase;
     const paired = results.get(id).cases;
     for (const [tcId, tc] of cases) {
       checked++;
@@ -789,15 +1084,44 @@ function runAcvpVerification(promptPath, expectedPath) {
 }
 
 function runBundledKnownAnswers() {
-  const dir = path.join(__dirname, '..', 'test', 'fixtures', 'mlkem-acvp');
-  const nist = runAcvpVerification(path.join(dir, 'prompt.json'), path.join(dir, 'expectedResults.json'));
+  const fixturesRoot = path.join(__dirname, '..', 'test', 'fixtures');
+  const nist = runAcvpVerification(
+    path.join(fixturesRoot, 'mlkem-acvp', 'prompt.json'),
+    path.join(fixturesRoot, 'mlkem-acvp', 'expectedResults.json'),
+  );
   const cctvAndWycheproof = runCctvKat();
   const xwing = runXwingKat();
-  const suites = [nist, cctvAndWycheproof, xwing];
+  const nistMlDsa = runAcvpVerification(
+    path.join(fixturesRoot, 'mldsa-acvp', 'prompt.json'),
+    path.join(fixturesRoot, 'mldsa-acvp', 'expectedResults.json'),
+  );
+  const wycheproofMlDsa = runWycheproofMlDsaKat();
+  const nistSlhDsa = runAcvpVerification(
+    path.join(fixturesRoot, 'slhdsa-acvp', 'prompt.json'),
+    path.join(fixturesRoot, 'slhdsa-acvp', 'expectedResults.json'),
+  );
+  const wycheproofHpkeMlKem = runHpkeMlKemKat();
+  const suites = [
+    nist,
+    cctvAndWycheproof,
+    xwing,
+    nistMlDsa,
+    wycheproofMlDsa,
+    nistSlhDsa,
+    wycheproofHpkeMlKem,
+  ];
   let status = 'pass';
-  if (nist.algorithm !== 'ML-KEM' || nist.total !== 6 || cctvAndWycheproof.total !== 6 || xwing.total !== 3 ||
-      suites.some((suite) => !['pass', 'unsupported-runtime'].includes(suite.status) ||
-        (suite.status === 'pass' && (suite.checked !== suite.total || suite.passed !== suite.total)))) {
+  if (
+    nist.algorithm !== 'ML-KEM' || nist.total !== 6 ||
+    cctvAndWycheproof.total !== 6 ||
+    xwing.total !== 3 ||
+    nistMlDsa.algorithm !== 'ML-DSA' || nistMlDsa.total !== 6 ||
+    wycheproofMlDsa.total !== 6 ||
+    nistSlhDsa.algorithm !== 'SLH-DSA' || nistSlhDsa.total !== 4 ||
+    wycheproofHpkeMlKem.total !== 5 ||
+    suites.some((suite) => !['pass', 'unsupported-runtime'].includes(suite.status) ||
+      (suite.status === 'pass' && (suite.checked !== suite.total || suite.passed !== suite.total)))
+  ) {
     status = 'fail';
   } else if (suites.some((suite) => suite.status === 'unsupported-runtime')) {
     status = 'unsupported-runtime';
@@ -807,7 +1131,13 @@ function runBundledKnownAnswers() {
     total: suites.reduce((n, suite) => n + suite.total, 0),
     checked: suites.reduce((n, suite) => n + suite.checked, 0),
     passed: suites.reduce((n, suite) => n + suite.passed, 0),
-    nist, cctvAndWycheproof, xwing,
+    nist,
+    cctvAndWycheproof,
+    xwing,
+    nistMlDsa,
+    wycheproofMlDsa,
+    nistSlhDsa,
+    wycheproofHpkeMlKem,
   };
 }
 
@@ -890,8 +1220,10 @@ module.exports = {
   ZeroizingDekCache,
   computeMerkleRootSha384,
   combineSp800227,
+  ctxCommitTag,
   parseOptions,
   runRuntimeVerification,
   runLoopbackTlsVerification,
   runAcvpVerification,
+  runBundledKnownAnswers,
 };

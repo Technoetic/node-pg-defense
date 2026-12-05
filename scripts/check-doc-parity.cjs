@@ -40,6 +40,8 @@ const REQUIRED_SECURITY_MODULES = Object.freeze([
   'lib/mlkem-kat.cjs',
   'lib/cctv-kat.cjs',
   'lib/xwing-kat.cjs',
+  'lib/mldsa-kat.cjs',
+  'lib/hpke-kat.cjs',
   'lib/pqc-runtime-evidence.cjs',
   'vendor/acorn.cjs',
   'skills/node-pg-defense/SKILL.md',
