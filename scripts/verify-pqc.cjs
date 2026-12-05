@@ -17,6 +17,8 @@ const { scanProject } = require('../lib/workspace.cjs');
 const { buildCbom } = require('../lib/pqc-scan.cjs');
 const { runCctvKat } = require('../lib/cctv-kat.cjs');
 const { runXwingKat } = require('../lib/xwing-kat.cjs');
+const { runWycheproofMlDsaKat } = require('../lib/mldsa-kat.cjs');
+const { runHpkeMlKemKat } = require('../lib/hpke-kat.cjs');
 const { collectPqcRuntimeEvidence } = require('../lib/pqc-runtime-evidence.cjs');
 const { importExpandedMlKemPrivateKey } = require('../lib/mlkem-kat.cjs');
 
@@ -29,11 +31,27 @@ const generateKeyPairAsync = promisify(crypto.generateKeyPair);
 const signAsync = promisify(crypto.sign);
 const verifyAsync = promisify(crypto.verify);
 const DOMAIN_SEP = Buffer.from('NODE-PG-DEFENSE-HYBRID-KEM-v1|ML-KEM-768+X25519|SHA3-256', 'utf8');
+const CTX_COMMIT_DOMAIN = Buffer.from('NODE-PG-DEFENSE-CTX-AEAD-COMMIT-v1|SHA-384', 'utf8');
 const AUDIT_CONTEXT = Buffer.from('node-pg-defense-merkle-v1', 'utf8');
+const RFC9266_EXPORTER_LABEL = 'EXPORTER-Channel-Binding';
 const ACVP_ML_DSA_SIZES = new Map([
   ['ml-dsa-44', { publicKey: 1312, signature: 2420 }],
   ['ml-dsa-65', { publicKey: 1952, signature: 3309 }],
   ['ml-dsa-87', { publicKey: 2592, signature: 4627 }],
+]);
+const ACVP_SLH_DSA_SIZES = new Map([
+  ['slh-dsa-sha2-128s', { publicKey: 32, signature: 7856 }],
+  ['slh-dsa-shake-128s', { publicKey: 32, signature: 7856 }],
+  ['slh-dsa-sha2-128f', { publicKey: 32, signature: 17088 }],
+  ['slh-dsa-shake-128f', { publicKey: 32, signature: 17088 }],
+  ['slh-dsa-sha2-192s', { publicKey: 48, signature: 16224 }],
+  ['slh-dsa-shake-192s', { publicKey: 48, signature: 16224 }],
+  ['slh-dsa-sha2-192f', { publicKey: 48, signature: 35664 }],
+  ['slh-dsa-shake-192f', { publicKey: 48, signature: 35664 }],
+  ['slh-dsa-sha2-256s', { publicKey: 64, signature: 29792 }],
+  ['slh-dsa-shake-256s', { publicKey: 64, signature: 29792 }],
+  ['slh-dsa-sha2-256f', { publicKey: 64, signature: 49856 }],
+  ['slh-dsa-shake-256f', { publicKey: 64, signature: 49856 }],
 ]);
 const ACVP_ML_KEM_CIPHERTEXT_BYTES = new Map([
   ['ml-kem-512', 768], ['ml-kem-768', 1088], ['ml-kem-1024', 1568],
@@ -132,6 +150,27 @@ function combineSp800227({ kMlkem, kX25519, cMlkem, cX25519Eph, ekMlkem, ekX2551
   h.update(ekX25519Static);
   h.update(DOMAIN_SEP);
   return h.digest();
+}
+
+// CTX key-committing AEAD commitment transform (Chan & Rogaway, ESORICS 2022, eprint 2022/268):
+// T* = SHA-384(domain || K || N || uint32be(|A|) || A || T), binding key, nonce, AAD and GCM tag
+// so multi-key collisions and FIPS 203 implicit-rejection pseudorandom keys fail closed.
+function ctxCommitTag(key, iv, aad, tag) {
+  if (!Buffer.isBuffer(key) || key.length !== 32) throw new TypeError('CTX requires a 32-byte key');
+  if (!Buffer.isBuffer(iv) || iv.length !== 12) throw new TypeError('CTX requires a 12-byte IV');
+  if (!Buffer.isBuffer(aad)) throw new TypeError('CTX requires a Buffer AAD');
+  if (!Buffer.isBuffer(tag) || tag.length !== 16) throw new TypeError('CTX requires a 16-byte AEAD tag');
+  const aadLen = Buffer.alloc(4);
+  aadLen.writeUInt32BE(aad.length, 0);
+  return crypto
+    .createHash('sha384')
+    .update(CTX_COMMIT_DOMAIN)
+    .update(key)
+    .update(iv)
+    .update(aadLen)
+    .update(aad)
+    .update(tag)
+    .digest();
 }
 
 function parseOptions(argv) {
@@ -272,9 +311,20 @@ async function runRuntimeVerification() {
   } catch {
     badAadRejected = true;
   }
+  // 2b. Key-Committing AEAD (CTX: T* = SHA-384(domain || K || N || |A| || A || T)) + negative controls
+  const ctxTag = ctxCommitTag(hybridKey1, iv, aad, tag);
+  const ctxVerified = crypto.timingSafeEqual(ctxTag, ctxCommitTag(hybridKey2, iv, aad, tag));
+  const wrongKeyCtxTag = ctxCommitTag(implicitRejectSecret, iv, aad, tag);
+  const ctxWrongKeyRejected = !crypto.timingSafeEqual(ctxTag, wrongKeyCtxTag);
+  const tamperedCtxTag = Buffer.from(ctxTag);
+  tamperedCtxTag[0] ^= 0x01;
+  const ctxTamperedTagRejected = !crypto.timingSafeEqual(ctxTag, tamperedCtxTag);
+  const wrongAadCtxTag = ctxCommitTag(hybridKey2, iv, Buffer.from('pqc_records|rec-2|payload|v1', 'utf8'), tag);
+  const ctxWrongAadRejected = !crypto.timingSafeEqual(ctxTag, wrongAadCtxTag);
   rawSeed.fill(0);
   sharedKey.fill(0);
   decapped.fill(0);
+  implicitRejectSecret.fill(0);
   kX1.fill(0);
   kX2.fill(0);
   hybridKey1.fill(0);
@@ -346,6 +396,13 @@ async function runRuntimeVerification() {
       ok: dec.equals(samplePlain) && badAadRejected && zeroizedOk,
       badAadRejected,
       zeroizedAfterUse: zeroizedOk,
+    },
+    committingAeadCtx: {
+      ok: ctxVerified && ctxWrongKeyRejected && ctxTamperedTagRejected && ctxWrongAadRejected && ctxTag.length === 48,
+      commitmentTagBytes: ctxTag.length,
+      wrongKeyRejected: ctxWrongKeyRejected,
+      tamperedTagRejected: ctxTamperedTagRejected,
+      wrongAadRejected: ctxWrongAadRejected,
     },
     mlDsa65: {
       ok: sigOk && wrongCtxRejected && tamperedSigRejected && sig.length === 3309,
@@ -421,21 +478,79 @@ function findOpensslBinary(explicitPath) {
   return null;
 }
 
-function loopbackHandshake(serverOpts, clientOpts) {
+function loopbackHandshake(serverOpts, clientOpts, { checkExporter = false } = {}) {
   return new Promise((resolve) => {
     let settled = false;
-    const server = tls.createServer(serverOpts, (sock) => {
-      sock.end('ok');
-    });
+    let serverExporter = null;
+    let clientInfo = null;
+    let serverReady = false;
+    let clientReady = false;
+    let serverSockRef = null;
+    let clientSockRef = null;
     const done = (result) => {
       if (settled) return;
       settled = true;
+      if (Buffer.isBuffer(serverExporter)) serverExporter.fill(0);
+      if (clientInfo && Buffer.isBuffer(clientInfo._exporter)) {
+        clientInfo._exporter.fill(0);
+        delete clientInfo._exporter;
+      }
+      try {
+        if (clientSockRef && !clientSockRef.destroyed) clientSockRef.end();
+      } catch {
+        // ignore
+      }
+      try {
+        if (serverSockRef && !serverSockRef.destroyed) serverSockRef.end();
+      } catch {
+        // ignore
+      }
       try {
         server.close(() => resolve(result));
       } catch {
         resolve(result);
       }
     };
+    const maybeFinish = () => {
+      if (!clientReady) return;
+      if (checkExporter && !serverReady) return;
+      if (checkExporter && clientInfo && clientInfo.ok) {
+        const cExp = clientInfo._exporter;
+        const sExp = serverExporter;
+        const matched =
+          Buffer.isBuffer(cExp) &&
+          Buffer.isBuffer(sExp) &&
+          cExp.length === 32 &&
+          sExp.length === 32 &&
+          crypto.timingSafeEqual(cExp, sExp);
+        if (Buffer.isBuffer(cExp)) cExp.fill(0);
+        if (Buffer.isBuffer(sExp)) sExp.fill(0);
+        delete clientInfo._exporter;
+        clientInfo.tlsExporter = {
+          ok: matched,
+          rfc: 'RFC 9266',
+          bytes: matched ? 32 : 0,
+          matched,
+        };
+      }
+      done(clientInfo);
+    };
+    const server = tls.createServer(serverOpts, (sock) => {
+      serverSockRef = sock;
+      if (checkExporter && typeof sock.exportKeyingMaterial === 'function') {
+        try {
+          serverExporter = sock.exportKeyingMaterial(32, RFC9266_EXPORTER_LABEL, Buffer.alloc(0));
+        } catch {
+          serverExporter = null;
+        }
+      }
+      serverReady = true;
+      if (!checkExporter) {
+        sock.end('ok');
+      } else {
+        maybeFinish();
+      }
+    });
     server.on('tlsClientError', () => {});
     server.on('error', (err) => {
       done({ ok: false, errorCode: err.code || err.name });
@@ -445,14 +560,25 @@ function loopbackHandshake(serverOpts, clientOpts) {
       const client = tls.connect(
         { host: '127.0.0.1', port, servername: 'localhost', ...clientOpts },
         () => {
-          const info = {
+          clientSockRef = client;
+          let clientExporter = null;
+          if (checkExporter && typeof client.exportKeyingMaterial === 'function') {
+            try {
+              clientExporter = client.exportKeyingMaterial(32, RFC9266_EXPORTER_LABEL, Buffer.alloc(0));
+            } catch {
+              clientExporter = null;
+            }
+          }
+          clientInfo = {
             ok: true,
+            authorized: client.authorized === true,
             protocol: client.getProtocol(),
             cipher: client.getCipher()?.name || null,
             ephemeral: client.getEphemeralKeyInfo ? client.getEphemeralKeyInfo() : null,
+            ...(checkExporter ? { _exporter: clientExporter } : {}),
           };
-          client.end();
-          done(info);
+          clientReady = true;
+          maybeFinish();
         },
       );
       client.setTimeout(5000, () => {
@@ -464,6 +590,15 @@ function loopbackHandshake(serverOpts, clientOpts) {
       });
     });
   });
+}
+
+function pemCertDerBytes(pemBuffer) {
+  const b64 = pemBuffer
+    .toString('ascii')
+    .replace(/-----BEGIN CERTIFICATE-----/g, '')
+    .replace(/-----END CERTIFICATE-----/g, '')
+    .replace(/\s+/g, '');
+  return Buffer.from(b64, 'base64').length;
 }
 
 async function runLoopbackTlsVerification(explicitOpenssl) {
@@ -570,11 +705,100 @@ async function runLoopbackTlsVerification(explicitOpenssl) {
     );
     const aes128Rejected = cipherReject.ok === false;
 
+    // CVE-2026-2673 diagnostic probe: server sets PQC group + DEFAULT while client predicts classical X25519 first.
+    const defaultProbeRes = await loopbackHandshake(
+      { key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768:DEFAULT' },
+      { ca: cert, rejectUnauthorized: true, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519:X25519MLKEM768' },
+    );
+    const defaultGroupProbe = {
+      advisory: 'CVE-2026-2673',
+      negotiated: defaultProbeRes.ephemeral?.name || null,
+      preservedHybridPqc: defaultProbeRes.ok === true && defaultProbeRes.ephemeral?.name === 'X25519MLKEM768',
+    };
+
+    // RFC 9881 native ML-DSA-65 X.509 certificate + X25519MLKEM768 + RFC 9266 tls-exporter + UTA MTU diagnostics.
+    const mldsaKeyPath = path.join(tmpDir, 'mldsa65.key');
+    const mldsaCertPath = path.join(tmpDir, 'mldsa65.crt');
+    const mldsaGen = spawnSync(
+      opensslBin,
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'mldsa65',
+        '-keyout',
+        mldsaKeyPath,
+        '-out',
+        mldsaCertPath,
+        '-days',
+        '1',
+        '-nodes',
+        '-subj',
+        '/CN=localhost',
+        '-addext',
+        'subjectAltName=DNS:localhost,IP:127.0.0.1',
+      ],
+      { encoding: 'utf8', windowsHide: true, shell: false, timeout: 15000 },
+    );
+    let mlDsa65Certificate;
+    if (mldsaGen.status !== 0 || mldsaGen.error) {
+      mlDsa65Certificate = {
+        status: 'skipped',
+        reason: 'openssl_cli_lacks_mldsa65',
+      };
+    } else {
+      const mKey = fs.readFileSync(mldsaKeyPath);
+      const mCert = fs.readFileSync(mldsaCertPath);
+      const certDerBytes = pemCertDerBytes(mCert);
+      const mRes = await loopbackHandshake(
+        {
+          key: mKey,
+          cert: mCert,
+          minVersion: 'TLSv1.3',
+          maxVersion: 'TLSv1.3',
+          ecdhCurve: 'X25519MLKEM768',
+          ciphers: 'TLS_AES_256_GCM_SHA384',
+        },
+        {
+          ca: mCert,
+          rejectUnauthorized: true,
+          minVersion: 'TLSv1.3',
+          maxVersion: 'TLSv1.3',
+          ecdhCurve: 'X25519MLKEM768',
+          ciphers: 'TLS_AES_256_GCM_SHA384',
+        },
+        { checkExporter: true },
+      );
+      const mOk =
+        mRes.ok === true &&
+        mRes.authorized === true &&
+        mRes.protocol === 'TLSv1.3' &&
+        mRes.ephemeral?.name === 'X25519MLKEM768' &&
+        mRes.cipher === 'TLS_AES_256_GCM_SHA384' &&
+        mRes.tlsExporter?.ok === true;
+      mlDsa65Certificate = {
+        status: mOk ? 'pass' : 'fail',
+        rfc: 'RFC 9881',
+        authorized: mRes.authorized === true,
+        negotiatedGroup: mRes.ephemeral?.name || null,
+        cipher: mRes.cipher || null,
+        tlsExporter: mRes.tlsExporter || { ok: false, rfc: 'RFC 9266', bytes: 0, matched: false },
+        fragmentationDiagnostics: {
+          profile: 'draft-ietf-uta-pqc-app',
+          certDerBytes,
+          certPemBytes: mCert.length,
+          estimatedCertTcpSegments: Math.ceil(certDerBytes / 1460),
+          exceedsSingleMtu: certDerBytes > 1460,
+        },
+      };
+    }
+
     const ok =
       Object.values(groups).every((x) => x.ok) &&
       classicalDowngradeRejected &&
       tupleSemanticsOk &&
-      aes128Rejected;
+      aes128Rejected &&
+      mlDsa65Certificate.status !== 'fail';
 
     return {
       status: ok ? 'pass' : 'fail',
@@ -586,6 +810,8 @@ async function runLoopbackTlsVerification(explicitOpenssl) {
         slashNegotiated: slashTuple.ephemeral?.name || null,
       },
       aes128Rejected,
+      defaultGroupProbe,
+      mlDsa65Certificate,
     };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -695,6 +921,37 @@ function verifyMlDsaCase(group, tc, expected, paramSet) {
   }
 }
 
+function verifySlhDsaCase(group, tc, expected, paramSet) {
+  const sizes = ACVP_SLH_DSA_SIZES.get(paramSet);
+  const pk = Object.hasOwn(tc, 'pk') ? tc.pk : group.pk;
+  if (
+    typeof expected.testPassed !== 'boolean' ||
+    !isValidHex(pk, sizes.publicKey) ||
+    !isValidHex(tc.signature, sizes.signature) ||
+    !isValidHex(tc.message) ||
+    (tc.context !== undefined && (!isValidHex(tc.context) || tc.context.length > 510))
+  ) {
+    return false;
+  }
+  try {
+    const key = crypto.createPublicKey({
+      key: Buffer.from(pk, 'hex'),
+      format: 'raw-public',
+      asymmetricKeyType: paramSet,
+    });
+    const verified = crypto.verify(
+      null,
+      Buffer.from(tc.message, 'hex'),
+      tc.context ? { key, context: Buffer.from(tc.context, 'hex') } : { key },
+      Buffer.from(tc.signature, 'hex'),
+    );
+    return verified === expected.testPassed;
+  } catch {
+    // A malformed key or unavailable provider cannot substantiate a negative test.
+    return false;
+  }
+}
+
 function verifyMlKemCase(group, tc, expected, paramSet) {
   const keySource = Object.hasOwn(tc, 'dk') || Object.hasOwn(tc, 'dkSeed') ? tc : group;
   const expanded = Object.hasOwn(keySource, 'dk');
@@ -730,9 +987,10 @@ function runAcvpVerification(promptPath, expectedPath) {
   const rawAlg = typeof prompt.algorithm === 'string' ? prompt.algorithm.trim() : '';
   const rawMode = typeof prompt.mode === 'string' ? prompt.mode.trim() : '';
   const isMlDsa = /^ML-DSA$/i.test(rawAlg) && /^sigVer$/i.test(rawMode);
+  const isSlhDsa = /^SLH-DSA$/i.test(rawAlg) && /^sigVer$/i.test(rawMode);
   const isMlKem = /^ML-KEM$/i.test(rawAlg) && /^encapDecap$/i.test(rawMode);
-  if (!isMlDsa && !isMlKem) {
-    throw safeError('Unsupported ACVP vector algorithm/mode; supported: ML-DSA sigVer and ML-KEM encapDecap');
+  if (!isMlDsa && !isSlhDsa && !isMlKem) {
+    throw safeError('Unsupported ACVP vector algorithm/mode; supported: ML-DSA sigVer, SLH-DSA sigVer, and ML-KEM encapDecap');
   }
   for (const field of ['vsId', 'algorithm', 'mode', 'revision']) {
     if (Object.hasOwn(expected, field) && expected[field] !== prompt[field]) {
@@ -753,7 +1011,7 @@ function runAcvpVerification(promptPath, expectedPath) {
     total += cases.size;
   }
 
-  const algorithm = isMlDsa ? 'ML-DSA' : 'ML-KEM';
+  const algorithm = isMlDsa ? 'ML-DSA' : isSlhDsa ? 'SLH-DSA' : 'ML-KEM';
   if (!probeNativePqcSupport()) {
     return { status: 'unsupported-runtime', algorithm, total, checked: 0, passed: 0, mismatches: 0, skipped: total, skippedGroups: groups.size };
   }
@@ -766,15 +1024,22 @@ function runAcvpVerification(promptPath, expectedPath) {
       ? (group.signatureInterface === undefined || group.signatureInterface === 'external') &&
         (group.preHash === undefined || group.preHash === 'pure') &&
         (group.externalMu === undefined || group.externalMu === false)
-      : group.function === undefined || group.function === 'decapsulation';
+      : isSlhDsa
+        ? (group.signatureInterface === undefined || group.signatureInterface === 'external') &&
+          (group.preHash === undefined || group.preHash === 'pure')
+        : group.function === undefined || group.function === 'decapsulation';
     if (!supported) {
       skippedGroups++;
       continue;
     }
     const paramSet = typeof group.parameterSet === 'string' ? group.parameterSet.toLowerCase() : '';
-    const supportedSizes = isMlDsa ? ACVP_ML_DSA_SIZES : ACVP_ML_KEM_CIPHERTEXT_BYTES;
+    const supportedSizes = isMlDsa
+      ? ACVP_ML_DSA_SIZES
+      : isSlhDsa
+        ? ACVP_SLH_DSA_SIZES
+        : ACVP_ML_KEM_CIPHERTEXT_BYTES;
     if (!supportedSizes.has(paramSet)) throw safeError('Unsupported parameterSet in ACVP prompt');
-    const verifyCase = isMlDsa ? verifyMlDsaCase : verifyMlKemCase;
+    const verifyCase = isMlDsa ? verifyMlDsaCase : isSlhDsa ? verifySlhDsaCase : verifyMlKemCase;
     const paired = results.get(id).cases;
     for (const [tcId, tc] of cases) {
       checked++;
@@ -789,15 +1054,44 @@ function runAcvpVerification(promptPath, expectedPath) {
 }
 
 function runBundledKnownAnswers() {
-  const dir = path.join(__dirname, '..', 'test', 'fixtures', 'mlkem-acvp');
-  const nist = runAcvpVerification(path.join(dir, 'prompt.json'), path.join(dir, 'expectedResults.json'));
+  const fixturesRoot = path.join(__dirname, '..', 'test', 'fixtures');
+  const nist = runAcvpVerification(
+    path.join(fixturesRoot, 'mlkem-acvp', 'prompt.json'),
+    path.join(fixturesRoot, 'mlkem-acvp', 'expectedResults.json'),
+  );
   const cctvAndWycheproof = runCctvKat();
   const xwing = runXwingKat();
-  const suites = [nist, cctvAndWycheproof, xwing];
+  const nistMlDsa = runAcvpVerification(
+    path.join(fixturesRoot, 'mldsa-acvp', 'prompt.json'),
+    path.join(fixturesRoot, 'mldsa-acvp', 'expectedResults.json'),
+  );
+  const wycheproofMlDsa = runWycheproofMlDsaKat();
+  const nistSlhDsa = runAcvpVerification(
+    path.join(fixturesRoot, 'slhdsa-acvp', 'prompt.json'),
+    path.join(fixturesRoot, 'slhdsa-acvp', 'expectedResults.json'),
+  );
+  const wycheproofHpkeMlKem = runHpkeMlKemKat();
+  const suites = [
+    nist,
+    cctvAndWycheproof,
+    xwing,
+    nistMlDsa,
+    wycheproofMlDsa,
+    nistSlhDsa,
+    wycheproofHpkeMlKem,
+  ];
   let status = 'pass';
-  if (nist.algorithm !== 'ML-KEM' || nist.total !== 6 || cctvAndWycheproof.total !== 6 || xwing.total !== 3 ||
-      suites.some((suite) => !['pass', 'unsupported-runtime'].includes(suite.status) ||
-        (suite.status === 'pass' && (suite.checked !== suite.total || suite.passed !== suite.total)))) {
+  if (
+    nist.algorithm !== 'ML-KEM' || nist.total !== 6 ||
+    cctvAndWycheproof.total !== 6 ||
+    xwing.total !== 3 ||
+    nistMlDsa.algorithm !== 'ML-DSA' || nistMlDsa.total !== 6 ||
+    wycheproofMlDsa.total !== 6 ||
+    nistSlhDsa.algorithm !== 'SLH-DSA' || nistSlhDsa.total !== 4 ||
+    wycheproofHpkeMlKem.total !== 5 ||
+    suites.some((suite) => !['pass', 'unsupported-runtime'].includes(suite.status) ||
+      (suite.status === 'pass' && (suite.checked !== suite.total || suite.passed !== suite.total)))
+  ) {
     status = 'fail';
   } else if (suites.some((suite) => suite.status === 'unsupported-runtime')) {
     status = 'unsupported-runtime';
@@ -807,7 +1101,13 @@ function runBundledKnownAnswers() {
     total: suites.reduce((n, suite) => n + suite.total, 0),
     checked: suites.reduce((n, suite) => n + suite.checked, 0),
     passed: suites.reduce((n, suite) => n + suite.passed, 0),
-    nist, cctvAndWycheproof, xwing,
+    nist,
+    cctvAndWycheproof,
+    xwing,
+    nistMlDsa,
+    wycheproofMlDsa,
+    nistSlhDsa,
+    wycheproofHpkeMlKem,
   };
 }
 
@@ -890,8 +1190,10 @@ module.exports = {
   ZeroizingDekCache,
   computeMerkleRootSha384,
   combineSp800227,
+  ctxCommitTag,
   parseOptions,
   runRuntimeVerification,
   runLoopbackTlsVerification,
   runAcvpVerification,
+  runBundledKnownAnswers,
 };

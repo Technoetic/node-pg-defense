@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.10.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.10.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.11.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.11.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -25,7 +25,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.10.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.11.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
@@ -183,7 +183,7 @@ flowchart TB
 | 같은 동작의 JS·TypeScript 예제에서 어느 규칙까지 검사되는가? | [기존 사례와 별도로 정한 변형에서 버전별 탐지·오탐·수동 검토 결과 대조](docs/ts-coverage.md) |
 | Node.js 런타임·루프백 TLS 1.3·ACVP 벡터·오프라인 PQC CBOM은 충족되는가? | [FIPS 203–205·SP 800-227·RFC 10024 루프백 TLS·ACVP·CBOM 검증](docs/pqc-verification.md) |
 
-현재 Node.js의 양자내성암호를 공개 정답 15건과 대조하고, 연결된 OpenSSL 버전과 TLS 기본값을 확인하려면 다음 명령을 실행합니다. NIST·C2SP·Wycheproof·X-Wing 검증은 오프라인으로 동작합니다. GitHub CI에서는 별도로 C 구현인 `mlkem-native`와 Node.js가 같은 NIST 입력에서 같은 값을 내는지 확인합니다. [결과 해석과 검증 범위](docs/pqc-verification.md)
+현재 Node.js의 양자내성암호를 공개 정답 36건(ML-KEM·ML-DSA·SLH-DSA·X-Wing·HPKE-ML-KEM, 정상 및 변조 음성 대조 포함)과 대조하고, 연결된 OpenSSL·Node.js 버전의 2026년 KISA KNVD/공급자 패치 범위와 CTX 키 커밋 AEAD·TLS 기본값을 확인하려면 다음 명령을 실행합니다. NIST·C2SP·Wycheproof·X-Wing·HPKE 검증은 오프라인으로 동작합니다. GitHub CI에서는 별도로 C 구현인 `mlkem-native` 및 `mldsa-native`와 Node.js가 같은 NIST 입력에서 같은 값을 내는지 확인합니다. [결과 해석과 검증 범위](docs/pqc-verification.md)
 
 ```sh
 node scripts/verify-pqc.cjs --runtime --kat --json
