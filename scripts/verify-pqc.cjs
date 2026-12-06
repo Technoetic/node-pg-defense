@@ -715,10 +715,23 @@ function runPqcCertificateLoopback(opensslBin, tmpDir) {
 
   // Hybrid key exchange in the same handshake: the point of the check is PQC KEX *and* PQC identity.
   return (async () => {
-    const hybrid = await loopbackHandshake(
-      { key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768' },
-      { ca: cert, servername: PQC_CERT_COMMON_NAME, rejectUnauthorized: true, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768' },
-    );
+    let hybrid;
+    try {
+      hybrid = await loopbackHandshake(
+        { key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768' },
+        { ca: cert, servername: PQC_CERT_COMMON_NAME, rejectUnauthorized: true, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768' },
+      );
+    } catch (err) {
+      // A runtime that cannot load an ML-DSA certificate into its TLS context (e.g. an older
+      // OpenSSL) fails this sub-check here; the rest of the loopback suite still runs.
+      return {
+        passed: false,
+        reason: 'pqc_certificate_rejected_by_tls_context',
+        errorCode: String((err && (err.code || err.name)) || 'unknown'),
+        certificateSignature: algorithm,
+        signatureBytes: transition.signatureBytes(algorithm),
+      };
+    }
     const signer = transition.describeSigner(algorithm);
     const peerKeyType = hybrid.peerPublicKeyType || null;
     const passed =

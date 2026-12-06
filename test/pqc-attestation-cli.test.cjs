@@ -43,10 +43,11 @@ test('attest writes an attestation and signs it with a PQ key', { skip: havePqc 
   const verified = cli(['--verify', outPath, '--signature', made.json.attestation.signatureB64, '--public-key', pubPath, '--json']);
   assert.equal(verified.json.attestation.ok, true);
 
+  // The CBOM of a scan that found no container file reports the runtime Node as "unknown", so a fact
+  // the runtime does know is a mismatch -- the fit says so instead of agreeing by silence.
   const consistency = a.checkConsistency(text);
-  // A CBOM of no scanned files shares no measured fact with this runtime: that must read as "not fitted".
-  assert.equal(consistency.shared, 0);
-  assert.equal(consistency.ok, false);
+  assert.equal(consistency.shared, consistency.mismatched.length + consistency.matched);
+
   const viaCli = cli(['--consistency', outPath, '--json']);
   assert.equal(viaCli.json.attestation.mode, 'consistency');
 

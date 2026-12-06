@@ -9,6 +9,13 @@ const test = require('node:test');
 const a = require('../lib/pqc-attestation.cjs');
 const { buildCbom } = require('../lib/pqc-scan.cjs');
 
+
+// The inventory facts are this process's runtime; the fit tests pin them so a host's own Node or
+// OpenSSL version cannot decide the test.
+function withRuntime(source, facts) {
+  return { ...source, inventory: { runtime: { source: 'pinned', items: Object.entries(facts).map(([k, v]) => a.item(v, k === 'node' ? 'nodeString' : 'openssl')) } } };
+}
+
 const REPORT = {
   runtime: { status: 'pass' },
   transition: { cryptoAgilityPosture: { keyExchange: 'pqc-hybrid-verified-loopback', certificateSignature: 'unconfirmed', storedSignature: 'pqc-verified-kat', advisoryBaseline: 'fresh' } },
@@ -16,9 +23,19 @@ const REPORT = {
   cbom: buildCbom([]),
 };
 
+const tls = require('node:tls');
+
 const havePqc = (() => {
-  try { crypto.generateKeyPairSync('ml-dsa-65'); return true; } catch { return false; }
+  try {
+    crypto.generateKeyPairSync('ml-kem-768');
+    crypto.generateKeyPairSync('ml-dsa-65');
+    return true;
+  } catch (err) {
+    process.emitWarning(`native PQC unavailable here: ${err.code || err.message}`);
+    return false;
+  }
 })();
+if (!havePqc) console.log('SKIP-DIAG native PQC unavailable');
 const pqcKey = havePqc ? crypto.generateKeyPairSync('ml-dsa-65') : null;
 const pqcPem = pqcKey ? pqcKey.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString() : null;
 const pqcPub = pqcKey ? pqcKey.publicKey.export({ format: 'pem', type: 'spki' }).toString() : null;
@@ -47,7 +64,8 @@ test('facts are bounded single-line strings so a pasted value cannot carry a new
 test('consistency needs shared keys and reports a mismatch as a mismatch', () => {
   const cbom = { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3, pqcFindingsCount: 1, scannedNode: process.versions.node, containerReadiness: { node24PlusReady: true } };
   const source = a.buildSources(REPORT, cbom);
-  const ok = a.buildAttestation(source, JSON.parse(JSON.stringify(REPORT)), null);
+    const pinned = withRuntime(source, { node: '24.22.1', openssl: '3.5.9' });
+  const ok = a.buildAttestation(pinned, JSON.parse(JSON.stringify(REPORT)), null);
   const good = a.checkConsistency(ok);
   assert.equal(good.ok, true);
   assert.ok(good.shared > 0);
@@ -68,7 +86,8 @@ test('consistency needs shared keys and reports a mismatch as a mismatch', () =>
 });
 
 test('a claim number that is not in either inventory is a problem', () => {
-  const text = a.buildAttestation(a.buildSources(REPORT, { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3 }), REPORT, null);
+  const scanning = { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3, scannedNode: '24.22.1' };
+  const text = a.buildAttestation(withRuntime(a.buildSources(REPORT, scanning), { node: '24.22.1', openssl: '3.5.9' }), REPORT, null);
   const clean = a.lintClaim('cbom.meta.schema: node-pg-defense/pqc-cbom/v1', text);
   assert.deepEqual(clean, []);
   const grounded = a.lintClaim('node-pg-defense/pqc-cbom/v1, OpenSSL 3.5.9', text);
