@@ -16,6 +16,8 @@ function withRuntime(source, facts) {
   return { ...source, inventory: { runtime: { source: 'pinned', items: Object.entries(facts).map(([k, v]) => a.item(v, k === 'node' ? 'nodeString' : 'openssl')) } } };
 }
 
+const PLAIN_REPORT = { transition: { cryptoAgilityPosture: {} }, coverage: { uncovered: [] } };
+
 const REPORT = {
   runtime: { status: 'pass' },
   transition: { cryptoAgilityPosture: { keyExchange: 'pqc-hybrid-verified-loopback', certificateSignature: 'unconfirmed', storedSignature: 'pqc-verified-kat', advisoryBaseline: 'fresh' } },
@@ -42,8 +44,10 @@ const pqcPub = pqcKey ? pqcKey.publicKey.export({ format: 'pem', type: 'spki' })
 
 test('an attestation separates inventory from evidence and names unconfirmed classes', () => {
   const cbom = { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3, pqcFindingsCount: 1, scannedNode: process.versions.node, containerReadiness: { node24PlusReady: true, postgresql18PlusReady: true }, algorithmsObserved: ['ML-KEM-768'] };
-  const sources = a.buildSources(REPORT, cbom);
-  const text = a.buildAttestation(sources, REPORT, null);
+  const posture = { cryptoAgilityPosture: { keyExchange: 'pqc-hybrid-verified-loopback', certificateSignature: 'unconfirmed', storedSignature: 'pqc-verified-kat', advisoryBaseline: 'fresh' } };
+  const report = { runtime: { status: 'pass', node: '24.22.1' }, transition: posture, coverage: { complete: false, uncovered: [{ defect: 'service-certificate', status: 'not-observed', reason: 'requires_live_service_evidence' }] } };
+  const sources = withRuntime(a.buildSources(report, cbom, { keepInventory: true }), { node: '24.22.1', openssl: '3.5.9' });
+  const text = a.buildAttestation(sources, report, null);
   assert.match(text, /^# node-pg-defense PQC attestation/);
   assert.match(text, /posture\.key-exchange: pqc-hybrid-verified-loopback/);
   assert.match(text, /## inventory: inventory[\s\S]*inventory\.runtime\.nodeString: /);
@@ -62,10 +66,10 @@ test('facts are bounded single-line strings so a pasted value cannot carry a new
 });
 
 test('consistency needs shared keys and reports a mismatch as a mismatch', () => {
-  const cbom = { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3, pqcFindingsCount: 1, scannedNode: process.versions.node, containerReadiness: { node24PlusReady: true } };
-  const source = a.buildSources(REPORT, cbom);
-    const pinned = withRuntime(source, { node: '24.22.1', openssl: '3.5.9' });
-  const ok = a.buildAttestation(pinned, JSON.parse(JSON.stringify(REPORT)), null);
+  const cbom = { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3, pqcFindingsCount: 1, scannedNode: '24.22.1', containerReadiness: { node24PlusReady: true } };
+  const report = { ...JSON.parse(JSON.stringify(REPORT)), runtime: { status: 'pass', node: '24.22.1' } };
+  const pinned = withRuntime(a.buildSources(report, cbom, { keepInventory: true }), { node: '24.22.1', openssl: '3.5.9' });
+  const ok = a.buildAttestation(pinned, report, null);
   const good = a.checkConsistency(ok);
   assert.equal(good.ok, true);
   assert.ok(good.shared > 0);
@@ -87,7 +91,8 @@ test('consistency needs shared keys and reports a mismatch as a mismatch', () =>
 
 test('a claim number that is not in either inventory is a problem', () => {
   const scanning = { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3, scannedNode: '24.22.1' };
-  const text = a.buildAttestation(withRuntime(a.buildSources(REPORT, scanning), { node: '24.22.1', openssl: '3.5.9' }), REPORT, null);
+  const scanningReport = { ...JSON.parse(JSON.stringify(REPORT)), runtime: { status: 'pass', node: '24.22.1' } };
+  const text = a.buildAttestation(withRuntime(a.buildSources(scanningReport, scanning, { keepInventory: true }), { node: '24.22.1', openssl: '3.5.9' }), scanningReport, null);
   const clean = a.lintClaim('cbom.meta.schema: node-pg-defense/pqc-cbom/v1', text);
   assert.deepEqual(clean, []);
   const grounded = a.lintClaim('node-pg-defense/pqc-cbom/v1, OpenSSL 3.5.9', text);
