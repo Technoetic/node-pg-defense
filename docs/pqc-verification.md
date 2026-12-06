@@ -24,6 +24,19 @@ node scripts/verify-pqc.cjs --cbom --project "../my-service" --json
 
 # 6) 동봉한 NIST·C2SP·Wycheproof·X-Wing·HPKE 정답 36건을 현재 런타임에서 대조
 node scripts/verify-pqc.cjs --kat --json
+
+# 7) 인증서 서명까지 PQC인 루프백 핸드셰이크(ML-DSA-65 인증서 + X25519MLKEM768)
+node scripts/verify-pqc.cjs --pqc-cert --json
+
+# 8) 판정 기준일 고정(오프라인 공지 기준선의 나이를 이 날짜로 계산)
+node scripts/verify-pqc.cjs --runtime --kat --loopback-tls --baseline-as-of 2026-12-05 --json
+
+# 9) 서명된 전환 성적서(attestation) 발급, 그리고 두 인벤토리 사이 대조
+node scripts/verify-pqc.cjs --attest --sign-key ml-dsa-key.pem --out attestation.md --json
+node scripts/verify-pqc.cjs --verify attestation.md --signature "<b64>" --public-key pub.pem --consistency attestation.md --json
+
+# 10) 주장(claim) 문장의 숫자가 인벤토리에 있는지 검사
+node scripts/verify-pqc.cjs --verify attestation.md --signature "<b64>" --public-key pub.pem --claim claim.txt --attestation attestation.md --json
 ```
 
 | 옵션 | 설명 |
@@ -33,6 +46,12 @@ node scripts/verify-pqc.cjs --kat --json
 | `--loopback-tls` | 임시 ECDSA P-384 및 (OpenSSL 3.5+ CLI 지원 시) 네이티브 `ML-DSA-65` X.509(`RFC 9881`) 자체 서명 인증서로 `127.0.0.1` 루프백 TLS 1.3 서버를 열어 RFC 10024 하이브리드 3종 협상, 고전 `X25519` 단독 거절, OpenSSL 3.5 `:` 대 `/` HRR 동작, `DEFAULT` 튜플 평탄화 프로브(`CVE-2026-2673`), `TLS_AES_256_GCM_SHA384` 단독 강제, `RFC 9266` `tls-exporter` 클라이언트·서버 일치 및 `draft-ietf-uta-pqc-app` 인증서 MTU 단편화 진단을 실증합니다. `openssl` CLI가 없으면 안전하게 `skipped`를 반환합니다. |
 | `--openssl <path>` | `--loopback-tls`에서 임시 인증서 생성에 사용할 `openssl` 실행 파일의 **절대 경로**를 명시합니다(존재하지 않거나 실행할 수 없는 경로는 오류로 중단). |
 | `--acvp-prompt <file>` · `--acvp-expected <file>` | NIST ACVP JSON 문제와 기대 결과(각각 최대 16 MiB)를 대조합니다. `ML-DSA` 및 `SLH-DSA`(12개 FIPS 205 파라미터 세트 전체)는 외부 메시지를 받는 pure 서명 검증을, `ML-KEM`은 512·768·1024 역캡슐화를 지원합니다. ML-KEM 공식 벡터의 확장 개인키 `dk`와 기존 시험용 64바이트 `dkSeed`를 읽습니다. |
+| `--pqc-cert` | 루프백 서버 인증서를 `openssl genpkey -algorithm ML-DSA-65`로 만들고 `X25519MLKEM768`과 함께 TLS 1.3 핸드셰이크합니다. 통과하려면 인증서 서명 알고리즘이 `ML-DSA-65`이고 **피어 인증서 공개키 유형이 ML-DSA/SLH-DSA**여야 합니다(ECDSA 인증서로의 조용한 후퇴는 실패). 결과는 `--loopback-tls`의 `pqcCertificate`에 함께 들어갑니다. |
+| `--baseline-as-of <YYYY-MM-DD>` | 오프라인 보안 공지 기준선의 `asOf`를 이 날짜로 두고 "현재"도 같은 날로 계산합니다(재현용). 45일(`advisoryBaselineMaxAgeDays`)을 넘겨 오래되면 `baseline_stale`로 `unresolved[]`에 남습니다. 달력에 없는 날짜(예: `2026-02-30`)는 오류로 중단합니다. |
+| `--attest --sign-key <pem> --out <file>` | 측정 결과·CBOM·상태 어휘로 전환 성적서(Markdown)를 만들어 **ML-DSA 또는 SLH-DSA 키로 서명**합니다. 서명 키가 EC/RSA면 서명을 만들지 않고 실패합니다(고전 키 서명은 나중에 위조 가능). 결과 JSON의 `attestation.signatureB64`를 기록합니다. |
+| `--verify <file> --signature <b64> --public-key <pem>` | 성적서와 서명을 검증합니다. 공개키가 PQC가 아니거나 본문이 1바이트라도 바뀌면 `ok: false`입니다. |
+| `--consistency <file>` | 같은 성적서의 두 인벤토리(런타임 기본값 `inventory.*`와 CBOM `cbom.*`)에서 **공통 키의 값이 모두 같은지** 대조합니다. 한쪽에만 있는 키는 `onlyInInventory`/`onlyInEvidence`로 따로 보고하며 합의로 세지 않습니다. |
+| `--claim <text> --attestation <file>` | 주장 문장의 숫자가 두 인벤토리에 실제 있는지, 맨 문장(`verified` 등)에 근거 키가 붙었는지 검사합니다. 없는 숫자는 `number-not-in-inventory`로 남습니다. |
 | `--kat` | 7개 코퍼스의 ML-KEM·ML-DSA·SLH-DSA·X-Wing·HPKE-ML-KEM 시험 36건(정상 및 변조 음성 대조 포함)을 출처별로 대조합니다. 전부 일치하면 종료 코드 0, 검증 실패는 1, 필요한 네이티브 연산 미지원은 2입니다. |
 | `--cbom --project <dir>` | 지정한 Node.js + PostgreSQL 패키지의 소스·SQL·인프라 설정을 읽기 전용으로 스캔해 `node-pg-defense/pqc-cbom/v1` JSON 요약을 출력합니다. |
 | `--json` | 기계 판독용 JSON 형식으로 결과를 출력합니다. |

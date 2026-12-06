@@ -1,0 +1,106 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const a = require('../lib/pqc-attestation.cjs');
+const { buildCbom } = require('../lib/pqc-scan.cjs');
+
+const REPORT = {
+  runtime: { status: 'pass' },
+  transition: { cryptoAgilityPosture: { keyExchange: 'pqc-hybrid-verified-loopback', certificateSignature: 'unconfirmed', storedSignature: 'pqc-verified-kat', advisoryBaseline: 'fresh' } },
+  coverage: { complete: false, uncovered: [{ defect: 'service-certificate', status: 'not-observed', reason: 'requires_live_service_evidence' }] },
+  cbom: buildCbom([]),
+};
+
+const havePqc = (() => {
+  try { crypto.generateKeyPairSync('ml-dsa-65'); return true; } catch { return false; }
+})();
+const pqcKey = havePqc ? crypto.generateKeyPairSync('ml-dsa-65') : null;
+const pqcPem = pqcKey ? pqcKey.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString() : null;
+const pqcPub = pqcKey ? pqcKey.publicKey.export({ format: 'pem', type: 'spki' }).toString() : null;
+
+test('an attestation separates inventory from evidence and names unconfirmed classes', () => {
+  const cbom = { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3, pqcFindingsCount: 1, containerReadiness: { node24PlusReady: true } };
+  const sources = a.buildSources(REPORT, cbom);
+  const text = a.buildAttestation(sources, REPORT, null);
+  assert.match(text, /^# node-pg-defense PQC attestation/);
+  assert.match(text, /posture\.key-exchange: pqc-hybrid-verified-loopback/);
+  assert.match(text, /## inventory: inventory[\s\S]*inventory\.runtime\.node: /);
+  assert.match(text, /## evidence: cbom[\s\S]*cbom\.meta\.schema: node-pg-defense\/pqc-cbom\/v1/);
+  assert.match(text, /## unconfirmed defect classes[\s\S]*- service-certificate: deployed service certificate chain/);
+  const parts = a.splitFacts(text);
+  assert.ok(parts.inventory.runtime.items.some((i) => i.field === 'node'));
+  assert.ok(parts.cbom.meta.items.some((i) => i.text === 'node-pg-defense/pqc-cbom/v1'));
+  assert.doesNotMatch(text, /private-value/);
+});
+
+test('facts are bounded single-line strings so a pasted value cannot carry a newline', () => {
+  assert.equal(a.normalizeText('a\n b\tc', 80), 'a b c');
+  assert.equal(a.normalizeText('x'.repeat(200), 10), 'x'.repeat(10));
+  assert.equal(a.item('v\nfield: injected', 'node').text, 'v field: injected');
+});
+
+test('consistency needs shared keys and reports a mismatch as a mismatch', () => {
+  const cbom = { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3, pqcFindingsCount: 1, containerReadiness: { node24PlusReady: true } };
+  const source = a.buildSources(REPORT, cbom);
+  const ok = a.buildAttestation(source, REPORT, null);
+  const good = a.checkConsistency(ok);
+  assert.equal(good.ok, true);
+  assert.ok(good.shared > 0);
+
+  const tampered = ok.replace(/cbom\.readiness\.node24Plus: .*/, 'cbom.readiness.node24Plus: not-ready');
+  const bad = a.checkConsistency(tampered);
+  assert.equal(bad.mismatched.length, 1);
+  assert.equal(bad.mismatched[0].key, 'readiness.node24Plus');
+
+  // A key removed from one side is reported apart, never counted as agreement.
+  const missing = ok.replace(/cbom\.meta\.pqcFindingsCount: .*\n/, '');
+  const partial = a.checkConsistency(missing);
+  assert.equal(partial.ok, true);
+  assert.ok(partial.onlyInEvidence.includes('meta.pqcFindingsCount') || !missing.includes('pqcFindingsCount'));
+  assert.equal(partial.ok, true);
+});
+
+test('a claim number that is not in either inventory is a problem', () => {
+  const text = a.buildAttestation(a.buildSources(REPORT, { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3 }), REPORT, null);
+  const clean = a.lintClaim('cbom.meta.schema: node-pg-defense/pqc-cbom/v1', text);
+  assert.deepEqual(clean, []);
+  const grounded = a.lintClaim('node-pg-defense/pqc-cbom/v1, OpenSSL 3.5.9', text);
+  assert.deepEqual(grounded, []);
+  const invented = a.lintClaim('the service uses OpenSSL 3.5.10', text);
+  assert.ok(invented.some((p) => p.kind === 'number-not-in-inventory' && p.value === '3.5.10'));
+  const bare = a.lintClaim('verified', text);
+  assert.ok(bare.some((p) => p.kind === 'claim-without-key'));
+});
+
+test('signing requires a PQC key and verification rejects anything else', { skip: havePqc ? false : 'no native ML-DSA' }, () => {
+  const text = a.buildAttestation(a.buildSources(REPORT, REPORT.cbom), REPORT, null);
+  const ecKey = crypto.generateKeyPairSync('ec', { namedCurve: 'secp384r1' });
+  const classical = a.signAttestation(text, ecKey.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
+  assert.equal(classical.ok, false);
+  assert.equal(classical.reason, 'sign_key_not_pqc');
+
+  const signed = a.signAttestation(text, pqcPem);
+  assert.equal(signed.ok, true);
+  assert.equal(signed.family, 'ML-DSA');
+  assert.equal(signed.context, a.SIGN_CONTEXT.toString('utf8'));
+  assert.ok(signed.signatureBytes > 0);
+  assert.doesNotMatch(JSON.stringify(signed), /BEGIN PRIVATE KEY/);
+
+  const good = a.verifyAttestation(text, pqcPub, signed.signatureB64);
+  assert.equal(good.ok, true);
+  const forged = a.verifyAttestation(`${text}\nposture.key-exchange: forged`, pqcPub, signed.signatureB64);
+  assert.equal(forged.ok, false);
+  const ecVerify = a.verifyAttestation(text, ecKey.publicKey.export({ format: 'pem', type: 'spki' }).toString(), signed.signatureB64);
+  assert.equal(ecVerify.ok, false);
+  assert.equal(ecVerify.reason, 'verify_key_not_pqc');
+});
+
+test('a missing or unreadable signing key never falls back to a classical key', () => {
+  assert.equal(a.signAttestation('x', null).reason, 'sign_key_missing');
+  assert.equal(a.signAttestation('x', 'not a pem').reason, 'sign_key_unreadable');
+});

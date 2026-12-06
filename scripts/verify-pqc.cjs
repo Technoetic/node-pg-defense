@@ -21,11 +21,18 @@ const { runWycheproofMlDsaKat } = require('../lib/mldsa-kat.cjs');
 const { runHpkeMlKemKat } = require('../lib/hpke-kat.cjs');
 const { collectPqcRuntimeEvidence } = require('../lib/pqc-runtime-evidence.cjs');
 const { importExpandedMlKemPrivateKey } = require('../lib/mlkem-kat.cjs');
+const transition = require('../lib/pqc-transition-evidence.cjs');
+const attestation = require('../lib/pqc-attestation.cjs');
 
 const SCHEMA = 'node-pg-defense/pqc-verification/v1';
 const MAX_ACVP_BYTES = 16 * 1024 * 1024;
+// The offline advisory baseline is reviewed monthly; past this age the report says it cannot
+// confirm a defect class rather than implying the baseline is current.
+const BASELINE_MAX_AGE_DAYS = 45;
+const BASELINE_VERSION = '2026-12-05';
+const PQC_CERT_COMMON_NAME = 'node-pg-defense-pqc-loopback';
 const USAGE =
-  'node scripts/verify-pqc.cjs [--runtime] [--kat] [--require-native] [--loopback-tls] [--openssl <path>] [--acvp-prompt <prompt.json> --acvp-expected <expected.json>] [--cbom --project <package-directory>] [--json]';
+  'node scripts/verify-pqc.cjs [--runtime] [--kat] [--require-native] [--loopback-tls] [--openssl <path>] [--pqc-cert] [--acvp-prompt <prompt.json> --acvp-expected <expected.json>] [--cbom --project <package-directory>] [--baseline-as-of <YYYY-MM-DD>] [--attest --sign-key <private-key> --out <file> | --verify <file> --signature <b64> --public-key <pem> | --claim <text> --attestation <file> | --consistency <file>] [--json]';
 
 const generateKeyPairAsync = promisify(crypto.generateKeyPair);
 const signAsync = promisify(crypto.sign);
@@ -175,8 +182,9 @@ function ctxCommitTag(key, iv, aad, tag) {
 
 function parseOptions(argv) {
   const out = Object.create(null);
-  const valueKeys = new Set(['--openssl', '--acvp-prompt', '--acvp-expected', '--project']);
-  const flagKeys = new Set(['--runtime', '--kat', '--require-native', '--loopback-tls', '--cbom', '--json']);
+  const valueKeys = new Set(['--openssl', '--acvp-prompt', '--acvp-expected', '--project', '--baseline-as-of',
+    '--sign-key', '--out', '--verify', '--signature', '--public-key', '--claim', '--attestation', '--consistency']);
+  const flagKeys = new Set(['--runtime', '--kat', '--require-native', '--loopback-tls', '--pqc-cert', '--attest', '--cbom', '--json']);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
     if (typeof key !== 'string' || !key.startsWith('--') || Object.hasOwn(out, key)) {
@@ -204,6 +212,32 @@ function parseOptions(argv) {
   }
   if (out['--openssl'] && !out['--loopback-tls']) {
     throw safeError('--openssl is only valid with --loopback-tls');
+  }
+  const attestOnly = ['--sign-key', '--out', '--verify', '--signature', '--public-key', '--claim', '--consistency', '--attestation'];
+  const usesAttestation = attestOnly.some((k) => Object.hasOwn(out, k));
+  const operational = ['--runtime', '--kat', '--loopback-tls', '--pqc-cert', '--acvp-prompt', '--cbom'];
+  if (usesAttestation) {
+    if (!out['--attest'] && !['--verify', '--claim', '--consistency'].some((k) => Object.hasOwn(out, k))) {
+      throw safeError('Attestation options require --attest or --verify');
+    }
+    if (operational.some((k) => Object.hasOwn(out, k))) {
+      throw safeError('Attestation options cannot be combined with verification options');
+    }
+  }
+  if (out['--attestation'] && !out['--claim']) {
+    throw safeError('--attestation is only valid with --claim');
+  }
+  if (out['--claim'] && !out['--attestation']) {
+    throw safeError('--claim requires --attestation');
+  }
+  if (out['--baseline-as-of'] !== undefined) {
+    const provided = transition.parseTimestamp(out['--baseline-as-of']);
+    const parts = typeof out['--baseline-as-of'] === 'string' ? out['--baseline-as-of'].split('-').map(Number) : [];
+    const calendarDate = provided !== null && parts.length === 3 &&
+      new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])).toISOString().startsWith(out['--baseline-as-of']);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(out['--baseline-as-of']) || !calendarDate) {
+      throw safeError('--baseline-as-of must be a calendar date (YYYY-MM-DD)');
+    }
   }
   return out;
 }
@@ -604,6 +638,9 @@ function loopbackHandshake(serverOpts, clientOpts, { checkExporter = false } = {
             protocol: client.getProtocol(),
             cipher: client.getCipher()?.name || null,
             ephemeral: client.getEphemeralKeyInfo ? client.getEphemeralKeyInfo() : null,
+            peerPublicKeyType: typeof client.getPeerX509Certificate === 'function'
+              ? client.getPeerX509Certificate()?.publicKey?.asymmetricKeyType || null
+              : null,
             ...(checkExporter ? { _exporter: clientExporter } : {}),
           };
           clientReady = true;
@@ -629,6 +666,64 @@ function pemCertDerBytes(pemBuffer) {
     .replace(/-----END CERTIFICATE-----/g, '')
     .replace(/\s+/g, '');
   return Buffer.from(b64, 'base64').length;
+}
+
+function runPqcCertificateLoopback(opensslBin, tmpDir) {
+  const keyPath = path.join(tmpDir, 'pqc-server.key');
+  const csrPath = path.join(tmpDir, 'pqc-server.csr');
+  const certPath = path.join(tmpDir, 'pqc-server.crt');
+  const openssl = (...args) => spawnSync(opensslBin, args, {
+    encoding: 'utf8', windowsHide: true, shell: false, timeout: 20000,
+  });
+  const genKey = openssl('genpkey', '-algorithm', 'ML-DSA-65', '-out', keyPath);
+  if (genKey.status !== 0 || genKey.error) {
+    return { passed: false, reason: 'openssl_mldsa_keygen_failed' };
+  }
+  const csr = openssl('req', '-new', '-key', keyPath, '-out', csrPath,
+    '-subj', `/CN=${PQC_CERT_COMMON_NAME}`, '-addext', `subjectAltName=DNS:${PQC_CERT_COMMON_NAME}`);
+  if (csr.status !== 0 || csr.error) {
+    return { passed: false, reason: 'openssl_mldsa_csr_failed' };
+  }
+  const sign = openssl('x509', '-req', '-in', csrPath, '-signkey', keyPath, '-out', certPath, '-days', '1');
+  if (sign.status !== 0 || sign.error) {
+    return { passed: false, reason: 'openssl_mldsa_self_sign_failed' };
+  }
+  const key = fs.readFileSync(keyPath);
+  const cert = fs.readFileSync(certPath);
+
+  // The certificate signature algorithm is read from the DER text, not assumed from the key we asked for.
+  const text = openssl('x509', '-in', certPath, '-noout', '-text');
+  const algorithm = text.status === 0 && /Signature Algorithm:\s*ML-DSA-65/.test(text.stdout)
+    ? 'ml-dsa-65'
+    : 'unrecognised';
+
+  // Hybrid key exchange in the same handshake: the point of the check is PQC KEX *and* PQC identity.
+  return (async () => {
+    const hybrid = await loopbackHandshake(
+      { key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768' },
+      { ca: cert, servername: PQC_CERT_COMMON_NAME, rejectUnauthorized: true, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768' },
+    );
+    const signer = transition.describeSigner(algorithm);
+    const peerKeyType = hybrid.peerPublicKeyType || null;
+    const passed =
+      hybrid.ok === true &&
+      hybrid.protocol === 'TLSv1.3' &&
+      hybrid.ephemeral?.name === 'X25519MLKEM768' &&
+      algorithm === 'ml-dsa-65' &&
+      transition.isPqcSigner(peerKeyType);
+    return {
+      passed,
+      reason: passed ? null : (hybrid.ok ? 'pqc_certificate_handshake_mismatch' : 'pqc_certificate_handshake_failed'),
+      certificateSignature: algorithm,
+      signatureBytes: transition.signatureBytes(algorithm),
+      keyExchange: hybrid.ephemeral?.name || null,
+      peerPublicKeyType: transition.isPqcSigner(peerKeyType) ? signer.family : (peerKeyType ? 'classical' : 'unknown'),
+      cipher: hybrid.cipher || null,
+      fitsPathMtu: transition.signatureBytes(algorithm) !== null
+        ? transition.signatureBytes(algorithm) <= 3309
+        : null,
+    };
+  })();
 }
 
 async function runLoopbackTlsVerification(explicitOpenssl) {
@@ -823,6 +918,8 @@ async function runLoopbackTlsVerification(explicitOpenssl) {
       };
     }
 
+    const pqcCertificate = await runPqcCertificateLoopback(opensslBin, tmpDir);
+
     const ok =
       Object.values(groups).every((x) => x.ok) &&
       classicalDowngradeRejected &&
@@ -842,10 +939,73 @@ async function runLoopbackTlsVerification(explicitOpenssl) {
       aes128Rejected,
       defaultGroupProbe,
       mlDsa65Certificate,
+      pqcCertificate,
     };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+}
+
+// Attestation inputs and outputs are bounded regular files; the rules below keep a path from turning
+// into a device or a directory before it is read.
+function readSmallFile(filePath, what, maxBytes) {
+  if (typeof filePath !== 'string' || !filePath || filePath.includes('\0')) {
+    throw safeError(`${what} must be a regular file`);
+  }
+  const resolved = path.resolve(filePath);
+  let stat;
+  try {
+    stat = fs.lstatSync(resolved);
+  } catch {
+    throw safeError(`${what} cannot be opened`);
+  }
+  if (!stat.isFile() || stat.size > (maxBytes || 256 * 1024)) {
+    throw safeError(`${what} must be a regular file within ${maxBytes || 256 * 1024} bytes`);
+  }
+  return fs.readFileSync(resolved);
+}
+
+function runAttestation(opts, report) {
+  if (opts['--verify'] || opts['--claim'] || opts['--consistency']) {
+    if (!(opts['--verify'] && opts['--signature'] && opts['--public-key'])) {
+      throw safeError('--verify requires --signature and --public-key');
+    }
+    const text = readSmallFile(opts['--verify'], 'Attestation').toString('utf8');
+    if (opts['--claim']) {
+      return { mode: 'lint', problems: attestation.lintClaim(readSmallFile(opts['--claim'], 'Claim', 8192).toString('utf8'), text) };
+    }
+    if (opts['--consistency']) {
+      return { mode: 'consistency', ...attestation.checkConsistency(text) };
+    }
+    const publicKey = readSmallFile(opts['--public-key'], 'Public key', 16384).toString('utf8');
+    const result = attestation.verifyAttestation(text, publicKey, String(opts['--signature']).trim());
+    return { mode: 'verify', ...result };
+  }
+  if (opts['--cbom']) {
+    throw safeError('--consistency and --claim require --verify');
+  }
+  if (opts['--verify'] || opts['--signature'] || opts['--public-key']) {
+    throw safeError('--verify, --signature and --public-key are only valid with --attest');
+  }
+  if (!opts['--sign-key'] || !opts['--out']) {
+    throw safeError('--attest requires --sign-key and --out');
+  }
+  const text = attestation.buildAttestation(attestation.buildSources(report, report.cbom), report, null);
+  const keyPem = readSmallFile(opts['--sign-key'], 'Signing key', 16384).toString('utf8');
+  const signed = attestation.signAttestation(text, keyPem);
+  if (!signed.ok) throw safeError(`Attestation signing failed: ${signed.reason}`);
+  const outPath = path.resolve(opts['--out']);
+  fs.writeFileSync(outPath, text, { encoding: 'utf8', flag: 'w', mode: 0o644 });
+  return {
+    mode: 'attest',
+    ok: true,
+    path: path.basename(outPath),
+    family: signed.family,
+    context: signed.context,
+    signatureBytes: signed.signatureBytes,
+    signatureB64: signed.signatureB64,
+    publicKeyPem: crypto.createPublicKey(keyPem).export({ type: 'spki', format: 'pem' }).toString(),
+  };
 }
 
 function readBoundedJson(filePath) {
@@ -1156,10 +1316,31 @@ async function main(argv) {
   }
   try {
     const opts = parseOptions(argv);
-    const runDefault = !opts['--runtime'] && !opts['--kat'] && !opts['--loopback-tls'] && !opts['--acvp-prompt'] && !opts['--cbom'];
+    const runDefault = !opts['--runtime'] && !opts['--kat'] && !opts['--loopback-tls'] && !opts['--pqc-cert'] && !opts['--acvp-prompt'] && !opts['--cbom'];
     const report = { schema: SCHEMA, status: 'pass' };
     let verificationFailed = false;
     let unsupportedNative = false;
+    const checks = {};
+    const attestMode = ['--verify', '--claim', '--consistency'].some((k) => Object.hasOwn(opts, k));
+
+    // Verify / consistency / claim read an attestation only; they do not run measurement checks.
+    if (attestMode) {
+      const result = runAttestation(opts, report);      report.attestation = result;
+      const bad = result.ok === false || (result.problems && result.problems.length > 0);
+      if (bad) report.status = 'fail';
+      if (opts['--json']) {
+        console.log(JSON.stringify(report, null, 2));
+      } else {
+        console.log(`[${report.status.toUpperCase()}] ${result.mode}${result.ok === false ? ` failed (${result.reason})` : ''}${result.problems && result.problems.length ? ` problems=${result.problems.length}` : ''}`);
+        for (const p of result.problems || []) console.log(`  - ${p.kind}: ${p.value}`);
+        if (result.mode === 'consistency') console.log(`  shared=${result.shared} matched=${result.matched} onlyInInventory=${result.onlyInInventory.length} onlyInEvidence=${result.onlyInEvidence.length}`);
+        if (bad) for (const m of result.mismatched || []) console.log(`  - mismatch ${m.key}`);
+      }
+      if (bad) process.exitCode = 1;
+      return;
+    }
+    const hasBaselineArg = Object.hasOwn(opts, '--baseline-as-of');
+    const baselineAsOf = opts['--baseline-as-of'] || BASELINE_VERSION;
 
     if (opts['--require-native'] && !probeNativePqcSupport()) {
       unsupportedNative = true;
@@ -1168,12 +1349,25 @@ async function main(argv) {
       report.runtime = await runRuntimeVerification();
       if (report.runtime.status === 'fail') verificationFailed = true;
       if (opts['--require-native'] && !report.runtime.pqcNativeSupported) unsupportedNative = true;
+      checks.runtime = {
+        passed: report.runtime.status === 'pass',
+        reason: report.runtime.status === 'pass' ? null : report.runtime.status === 'unsupported-runtime' ? 'unsupported_runtime' : 'runtime_verification_failed',
+      };
     }
-    if (opts['--loopback-tls']) {
+    if (opts['--loopback-tls'] || opts['--pqc-cert']) {
       report.loopbackTls = await runLoopbackTlsVerification(opts['--openssl']);
       if (report.loopbackTls.status === 'fail') verificationFailed = true;
       if (opts['--require-native'] && report.loopbackTls.status === 'unsupported-runtime') unsupportedNative = true;
       if (opts['--require-native'] && report.loopbackTls.status === 'skipped') verificationFailed = true;
+      const tls = report.loopbackTls;
+      if (tls.status === 'pass' || tls.status === 'fail') {
+        checks.loopbackTls = {
+          passed: tls.status === 'pass',
+          reason: tls.status === 'pass' ? null : 'loopback_tls_failed',
+          pqcCertificate: tls.pqcCertificate ? { passed: tls.pqcCertificate.passed === true } : null,
+        };
+      }
+      if (opts['--pqc-cert'] && tls.pqcCertificate && tls.pqcCertificate.passed !== true) verificationFailed = true;
     }
     if (opts['--acvp-prompt']) {
       report.acvp = runAcvpVerification(opts['--acvp-prompt'], opts['--acvp-expected']);
@@ -1184,6 +1378,7 @@ async function main(argv) {
       report.kat = runBundledKnownAnswers();
       if (report.kat.status === 'unsupported-runtime') unsupportedNative = true;
       if (report.kat.status === 'fail') verificationFailed = true;
+      checks.kat = { passed: report.kat.status === 'pass', reason: report.kat.status === 'pass' ? null : 'known_answers_not_passing' };
     }
     if (opts['--cbom']) {
       const scanned = scanProject(path.resolve(opts['--project']));
@@ -1192,15 +1387,61 @@ async function main(argv) {
 
     if (verificationFailed || unsupportedNative) report.status = 'fail';
 
+    // A report says what it measured and, just as importantly, which defect classes it could not decide.
+    const now = hasBaselineArg ? transition.parseTimestamp(`${baselineAsOf}T23:59:59Z`) : Date.now();
+    const baseline = transition.assessBaseline(
+      { advisoryBaselineAsOf: baselineAsOf, advisoryBaselineMaxAgeDays: BASELINE_MAX_AGE_DAYS },
+      now,
+      BASELINE_MAX_AGE_DAYS,
+    );
+    const evidenceStates = transition.buildEvidenceMap({ checks, baseline });
+    const coverage = transition.buildCoverage(evidenceStates);
+    report.evidence = { advisoryBaseline: baseline, classes: Array.from(evidenceStates, ([name, state]) => ({ evidence: name, status: state.status, reason: state.reason })) };
+    report.coverage = { complete: coverage.uncovered.length === 0, covered: coverage.covered, uncovered: coverage.uncovered };
+    report.unresolved = transition.buildUnresolved(evidenceStates, baseline);
+    report.transition = {
+      cryptoAgilityPosture: {
+        keyExchange: checks.loopbackTls && checks.loopbackTls.passed ? 'pqc-hybrid-verified-loopback' : 'unconfirmed',
+        certificateSignature: checks.loopbackTls && checks.loopbackTls.pqcCertificate && checks.loopbackTls.pqcCertificate.passed
+          ? 'ml-dsa-65-verified-loopback'
+          : 'unconfirmed',
+        storedSignature: checks.kat && checks.kat.passed ? 'pqc-verified-kat' : 'unconfirmed',
+        advisoryBaseline: baseline.status,
+      },
+      closedByMeasurement: coverage.covered.map((c) => c.defect),
+      statedNotObserved: Array.from(evidenceStates, ([name, s]) => ({ evidence: name, status: s.status }))
+        .filter((e) => e.status === 'pass' && e.evidence === 'advisory-baseline')
+        .map((e) => 'advisory-baseline'),
+    };
+
+    if (opts['--attest']) {
+      report.attestation = runAttestation(opts, report);
+    }
+
     if (opts['--json']) {
       console.log(JSON.stringify(report, null, 2));
     } else {
       const parts = [`[${report.status.toUpperCase()}]`];
       if (report.runtime) parts.push(`runtime=${report.runtime.status} (node=${report.runtime.node}, openssl=${report.runtime.openssl})`);
       if (report.loopbackTls) parts.push(`loopbackTls=${report.loopbackTls.status}`);
+      if (report.loopbackTls?.pqcCertificate) {
+        parts.push(`pqcCertificate=${report.loopbackTls.pqcCertificate.passed ? 'pass' : 'fail'}`);
+      }
+      // In text mode a class this run could not check is named here instead of being implied to be clear.
+      if (coverage.uncovered.length > 0) {
+        parts.push(`unconfirmed=${coverage.uncovered.map((c) => c.defect).join(',')}`);
+      }
       if (report.acvp) parts.push(`acvp=${report.acvp.status} (passed=${report.acvp.passed}, checked=${report.acvp.checked}, skipped=${report.acvp.skipped ?? 0})`);
       if (report.kat) parts.push(`kat=${report.kat.status} (${report.kat.passed}/${report.kat.total})`);
       if (report.cbom) parts.push(`cbomFiles=${report.cbom.scannedFiles} pqcFindings=${report.cbom.pqcFindingsCount}`);
+      parts.push(`baseline=${baseline.status}${baseline.reason ? `(${baseline.reason})` : ''}`);
+      parts.push(`coverage=${report.coverage.complete ? 'complete' : `partial (${report.coverage.uncovered.length} unconfirmed)`}`);
+      if (report.unresolved.length > 0) {
+        parts.push(`unresolved=${report.unresolved.map((u) => `${u.evidence}:${u.status}${u.reason ? `/${u.reason}` : ''}`).join(',')}`);
+      }
+      if (report.attestation) {
+        parts.push(`attestation=${report.attestation.mode === 'attest' ? `${report.attestation.path} signed(${report.attestation.family})` : report.attestation.mode}`);
+      }
       console.log(parts.join(' | '));
     }
 
@@ -1224,6 +1465,8 @@ module.exports = {
   parseOptions,
   runRuntimeVerification,
   runLoopbackTlsVerification,
+  findOpensslBinary,
+  runPqcCertificateLoopback,
   runAcvpVerification,
   runBundledKnownAnswers,
 };
