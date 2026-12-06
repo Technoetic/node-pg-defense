@@ -172,3 +172,20 @@ Node PG Defense `v0.11.0`의 46개 통제와 검증 절차에 사용한 공개 1
 | 36 | [OpenSSL 3.0 — openssl-ciphers](https://docs.openssl.org/3.0/man1/openssl-ciphers/) | 암호 목록 형식(`:` 구분, 쉼표·공백도 허용)과 `!`·`-`·`+` 접두어와 `@` 명령, `aNULL`·`LOW`·`MD5`·`RC4`·`DES` 등 암호 문자열 범주 — `ssl_ciphers` 토큰 해석 기준(`lib/config-scan.cjs`) |
 | 릴리스·무결성 | [GitHub Docs: About rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) · [SLSA v1.2 Source requirements](https://slsa.dev/spec/v1.2/source-requirements) | `refs/tags/v*` 불변 릴리스 태그 보호 규칙 및 출처 한계 공시(`SECURITY.md`) |
 | 릴리스·재현성 | [SOURCE_DATE_EPOCH specification (Reproducible Builds)](https://reproducible-builds.org/specs/source-date-epoch/) | 타임존 독립적 결정적 릴리스 아카이브 패키징 및 `SHA256SUMS.txt` 검증 기준 |
+
+## v0.12.0?0.12.1 ???? ????(attestation)?? ???? ???
+
+| ??? | ?? ??? | ?? ???? |
+| --- | --- | --- |
+| 40, 43 | [RFC 9881 (ML-DSA in X.509)](https://datatracker.ietf.org/doc/rfc9881/) | `certificate-signature` ???? ML-DSA-65 ??? ???? ???? X.509 ?? ??(profiles) |
+| 39, 40 | [RFC 9266 (tls-exporter)](https://www.rfc-editor.org/rfc/rfc9266.html) | ???? TLS 1.3 ??? ?? 32 B ???? ?? ??; `tls-key-exchange` ???? ?? ??? ???? |
+| 41 | [draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/) | HPKE-ML-KEM-768 KAT ?? ??; TLS ??? ???? ??? ??? ????(KEM) |
+| 39 | [RFC 8446 Section 5 (Record Payload Protection)](https://www.rfc-editor.org/rfc/rfc8446#section-5) | TLS 1.3 ?? ?? `TLS_AES_256_GCM_SHA384` ?? ?? ?? ?? |
+## v0.12.0·0.12.1 전환 성적서(attestation)와 결함 종류 근거
+
+| 통제 | 인용 출처 | 쓰이는 자리 |
+| --- | --- | --- |
+| 40, 43 | [RFC 9881 (ML-DSA in X.509)](https://datatracker.ietf.org/doc/rfc9881/) | `certificate-signature` 결함 종류를 ML-DSA-65 인증서로 닫는 루프백의 X.509 프로파일 |
+| 39, 40 | [RFC 9266 (tls-exporter)](https://www.rfc-editor.org/rfc/rfc9266.html) | 루프백 TLS 1.3 양 끝의 32 B 내보내기 값 비교 근거 |
+| 41 | [draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/) | HPKE-ML-KEM-768 KAT 사례의 근거(키 캡슐화, TLS 핸드셰이크 아님) |
+| 39 | [RFC 8446 Section 5 (Record Payload Protection)](https://www.rfc-editor.org/rfc/rfc8446#section-5) | 키 교환 종류를 TLS 1.3 `TLS_AES_256_GCM_SHA384` 협상으로 닫는 근거 |
