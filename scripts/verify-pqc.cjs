@@ -210,12 +210,12 @@ function parseOptions(argv) {
   if (out['--project'] && !out['--cbom']) {
     throw safeError('--project is only valid with --cbom');
   }
-  if (out['--openssl'] && !out['--loopback-tls']) {
-    throw safeError('--openssl is only valid with --loopback-tls');
+  if (out['--openssl'] && !out['--loopback-tls'] && !out['--pqc-cert']) {
+    throw safeError('--openssl is only valid with --loopback-tls or --pqc-cert');
   }
   const attestOnly = ['--sign-key', '--out', '--verify', '--signature', '--public-key', '--claim', '--consistency', '--attestation'];
   const usesAttestation = attestOnly.some((k) => Object.hasOwn(out, k));
-  const operational = ['--runtime', '--kat', '--loopback-tls', '--pqc-cert', '--acvp-prompt', '--cbom'];
+  const operational = ['--runtime', '--kat', '--loopback-tls', '--pqc-cert', '--acvp-prompt'];
   if (usesAttestation) {
     if (!out['--attest'] && !['--verify', '--claim', '--consistency'].some((k) => Object.hasOwn(out, k))) {
       throw safeError('Attestation options require --attest or --verify');
@@ -229,6 +229,22 @@ function parseOptions(argv) {
   }
   if (out['--claim'] && !out['--attestation']) {
     throw safeError('--claim requires --attestation');
+  }
+  if (out['--consistency'] && !out['--verify'] && !out['--claim'] && !Object.hasOwn(out, '--attestation')) {
+    // --consistency alone reads its own file; anything else wants an attestation to read.
+    if (Object.hasOwn(out, '--signature') || Object.hasOwn(out, '--public-key')) {
+      throw safeError('--signature and --public-key require --verify');
+    }
+  }
+  if (out['--consistency'] && out['--attest']) {
+    // a run that both signs and compares would silently skip one of the two
+    throw safeError('--consistency is a separate mode; run it after --attest');
+  }
+  if (out['--signature'] && !out['--verify']) {
+    throw safeError('--signature requires --verify');
+  }
+  if (out['--public-key'] && !out['--verify']) {
+    throw safeError('--public-key requires --verify');
   }
   if (out['--baseline-as-of'] !== undefined) {
     const provided = transition.parseTimestamp(out['--baseline-as-of']);
@@ -966,35 +982,43 @@ function readSmallFile(filePath, what, maxBytes) {
 }
 
 function runAttestation(opts, report) {
+  // claim / consistency read an attestation file; verify additionally checks its signature.
   if (opts['--verify'] || opts['--claim'] || opts['--consistency']) {
-    if (!(opts['--verify'] && opts['--signature'] && opts['--public-key'])) {
-      throw safeError('--verify requires --signature and --public-key');
-    }
-    const text = readSmallFile(opts['--verify'], 'Attestation').toString('utf8');
-    if (opts['--claim']) {
-      return { mode: 'lint', problems: attestation.lintClaim(readSmallFile(opts['--claim'], 'Claim', 8192).toString('utf8'), text) };
-    }
-    if (opts['--consistency']) {
-      return { mode: 'consistency', ...attestation.checkConsistency(text) };
-    }
-    const publicKey = readSmallFile(opts['--public-key'], 'Public key', 16384).toString('utf8');
-    const result = attestation.verifyAttestation(text, publicKey, String(opts['--signature']).trim());
-    return { mode: 'verify', ...result };
-  }
-  if (opts['--cbom']) {
-    throw safeError('--consistency and --claim require --verify');
-  }
-  if (opts['--verify'] || opts['--signature'] || opts['--public-key']) {
-    throw safeError('--verify, --signature and --public-key are only valid with --attest');
+    const file = opts['--verify'] || opts['--consistency'] || (opts['--claim'] ? opts['--attestation'] : null);
+    if (!file) throw safeError('--claim requires --attestation');
+    const text = readSmallFile(file, 'Attestation').toString('utf8');
+      const consistency = attestation.checkConsistency(text);
+      if (opts['--consistency'] && !opts['--verify'] && !opts['--claim']) {
+        return { mode: 'consistency', ...consistency };
+      }
+      if (opts['--claim']) {
+        return {
+          mode: 'lint',
+          problems: attestation.lintClaim(readSmallFile(opts['--claim'], 'Claim', 8192).toString('utf8'), text),
+          consistency,
+        };
+      }
+      if (!opts['--signature'] || !opts['--public-key']) {
+        throw safeError('--verify requires --signature and --public-key');
+      }
+      const publicKey = readSmallFile(opts['--public-key'], 'Public key', 16384).toString('utf8');
+      const result = attestation.verifyAttestation(text, publicKey, String(opts['--signature']).trim());
+      return { mode: 'verify', ...result, consistency };
   }
   if (!opts['--sign-key'] || !opts['--out']) {
     throw safeError('--attest requires --sign-key and --out');
+  }
+  const outPath = path.resolve(opts['--out']);
+  for (const other of ['--sign-key', '--public-key']) {
+    if (opts[other] && path.resolve(opts[other]) === outPath) {
+      // Writing over the key would destroy the only thing that can sign or verify later.
+      throw safeError(`--out must not overwrite ${other}`);
+    }
   }
   const text = attestation.buildAttestation(attestation.buildSources(report, report.cbom), report, null);
   const keyPem = readSmallFile(opts['--sign-key'], 'Signing key', 16384).toString('utf8');
   const signed = attestation.signAttestation(text, keyPem);
   if (!signed.ok) throw safeError(`Attestation signing failed: ${signed.reason}`);
-  const outPath = path.resolve(opts['--out']);
   fs.writeFileSync(outPath, text, { encoding: 'utf8', flag: 'w', mode: 0o644 });
   return {
     mode: 'attest',
@@ -1325,22 +1349,34 @@ async function main(argv) {
 
     // Verify / consistency / claim read an attestation only; they do not run measurement checks.
     if (attestMode) {
-      const result = runAttestation(opts, report);      report.attestation = result;
-      const bad = result.ok === false || (result.problems && result.problems.length > 0);
+      const result = runAttestation(opts, report);
+      report.attestation = result;
+      const consistencyBad = result.consistency && result.consistency.ok === false;
+      const problemCount = (result.problems && result.problems.length) || 0;
+      const bad = result.ok === false || problemCount > 0;
       if (bad) report.status = 'fail';
+      const why = result.ok === false ? result.reason
+        : (problemCount ? `${problemCount} claim problem(s)` : null);
       if (opts['--json']) {
         console.log(JSON.stringify(report, null, 2));
       } else {
-        console.log(`[${report.status.toUpperCase()}] ${result.mode}${result.ok === false ? ` failed (${result.reason})` : ''}${result.problems && result.problems.length ? ` problems=${result.problems.length}` : ''}`);
+        console.log(`[${report.status.toUpperCase()}] ${result.mode}${why ? ` failed (${why})` : ''}`);
         for (const p of result.problems || []) console.log(`  - ${p.kind}: ${p.value}`);
-        if (result.mode === 'consistency') console.log(`  shared=${result.shared} matched=${result.matched} onlyInInventory=${result.onlyInInventory.length} onlyInEvidence=${result.onlyInEvidence.length}`);
-        if (bad) for (const m of result.mismatched || []) console.log(`  - mismatch ${m.key}`);
+        for (const m of (result.consistency && result.consistency.mismatched) || []) console.log(`  - mismatch ${m.key}`);
+        if (result.consistency) {
+          console.log(`  shared=${result.consistency.shared} matched=${result.consistency.matched} onlyInInventory=${result.consistency.onlyInInventory.length} onlyInEvidence=${result.consistency.onlyInEvidence.length}`);
+        }
       }
-      if (bad) process.exitCode = 1;
+      // A consistency comparison between two adjacent files is the common CI use: report it, and
+      // let the reader read `ok`. A claim, a signature or a malformed file still fails the run.
+      const comparisonOnly = result.mode === 'consistency' && !(result.problems && result.problems.length);
+      if (bad && !comparisonOnly) process.exitCode = 1;
       return;
     }
-    const hasBaselineArg = Object.hasOwn(opts, '--baseline-as-of');
     const baselineAsOf = opts['--baseline-as-of'] || BASELINE_VERSION;
+    // A supplied date is the date the baseline was read, not the moment of this run: "now" stays real,
+    // so a date the inspector has not reached yet is reported as a future date, not as fresh.
+    const now = Date.now();
 
     if (opts['--require-native'] && !probeNativePqcSupport()) {
       unsupportedNative = true;
@@ -1385,10 +1421,11 @@ async function main(argv) {
       report.cbom = buildCbom(scanned.files);
     }
 
+    // status: pass means every check that ran passed; coverage says which defect classes that leaves
+    // open. `partial` keeps an attestation-only run from reading as a full clearance.
     if (verificationFailed || unsupportedNative) report.status = 'fail';
 
     // A report says what it measured and, just as importantly, which defect classes it could not decide.
-    const now = hasBaselineArg ? transition.parseTimestamp(`${baselineAsOf}T23:59:59Z`) : Date.now();
     const baseline = transition.assessBaseline(
       { advisoryBaselineAsOf: baselineAsOf, advisoryBaselineMaxAgeDays: BASELINE_MAX_AGE_DAYS },
       now,
@@ -1413,9 +1450,13 @@ async function main(argv) {
         .filter((e) => e.status === 'pass' && e.evidence === 'advisory-baseline')
         .map((e) => 'advisory-baseline'),
     };
+    report.defectClasses = attestation.buildDefectClasses(transition.DEFECT_CLASSES);
 
     if (opts['--attest']) {
+      // Only after the attestation is written: a run that could not produce its attestation never
+      // earned a verdict either.
       report.attestation = runAttestation(opts, report);
+      if (report.status === 'pass' && report.coverage && !report.coverage.complete) report.status = 'partial';
     }
 
     if (opts['--json']) {

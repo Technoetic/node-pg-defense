@@ -1,0 +1,42 @@
+#[derive(Debug, Default)]
+struct InventoryFacts {
+    node: Option<String>,
+    openssl: Option<String>,
+    tls_default_min_version: Option<String>,
+    tls_default_max_version: Option<String>,
+    tls_default_group: Option<String>,
+    node24_plus_ready: Option<String>,
+}
+
+impl InventoryFacts {
+    fn apply(&mut self, key: &str, value: &str) {
+        match key {
+            "node" => self.node = Some(value.to_owned()),
+            "openssl" => self.openssl = Some(value.to_owned()),
+            "tls.defaultMinVersion" => self.tls_default_min_version = Some(value.to_owned()),
+            "tls.defaultMaxVersion" => self.tls_default_max_version = Some(value.to_owned()),
+            "tls.defaultGroupHybrid" => self.tls_default_group = Some(value.to_owned()),
+            "node24Plus" => self.node24_plus_ready = Some(value.to_owned()),
+            _ => {}
+        }
+    }
+}
+
+/// The first `inventory.<group>.<field>:` occurrence wins; later duplicates cannot hide an earlier
+/// value. A key exists only when both inventories carry it.
+fn shared_keys(inventory: &InventoryFacts, evidence: &InventoryFacts) -> Vec<&'static str> {
+    #[allow(clippy::type_complexity)]
+    let pairs: [(&'static str, &Option<String>, &Option<String>); 6] = [
+        ("node", &inventory.node, &evidence.node),
+        ("openssl", &inventory.openssl, &evidence.openssl),
+        ("tls.defaultMinVersion", &inventory.tls_default_min_version, &evidence.tls_default_min_version),
+        ("tls.defaultMaxVersion", &inventory.tls_default_max_version, &evidence.tls_default_max_version),
+        ("tls.defaultGroupHybrid", &inventory.tls_default_group, &evidence.tls_default_group),
+        ("node24Plus", &inventory.node24_plus_ready, &evidence.node24_plus_ready),
+    ];
+    pairs
+        .iter()
+        .filter(|(_, left, right)| left.is_some() && right.is_some())
+        .map(|(key, _, _)| *key)
+        .collect()
+}

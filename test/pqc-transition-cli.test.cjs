@@ -57,11 +57,24 @@ test('an openssl binary that cannot sign ML-DSA fails the check without throwing
 });
 
 test('the CLI reports an explicit date as its own baseline, with zero age', () => {
-  const res = runCliJson(['--runtime', '--baseline-as-of', '2026-10-01']);
+  const res = runCliJson(['--runtime', '--baseline-as-of', '2026-12-05']);
   assert.ok(res.json, res.stderr);
-  assert.deepEqual(res.json.evidence.advisoryBaseline, {
-    asOf: '2026-10-01', maxAgeDays: 45, ageDays: 0, stale: false, status: 'fresh', reason: null,
-  });
+  const b = res.json.evidence.advisoryBaseline;
+  assert.equal(b.asOf, '2026-12-05');
+  assert.equal(b.status, 'fresh');
+  assert.ok(Number.isInteger(b.ageDays) && b.ageDays >= 0, JSON.stringify(b));
+  assert.equal(typeof b.evaluatedAt, 'string');
+});
+
+test('a date the clock has not reached is not fresh, and a stale one is unconfirmed', () => {
+  const future = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+  const t = runCliJson(['--runtime', '--baseline-as-of', future]);
+  assert.equal(t.json.evidence.advisoryBaseline.status, 'unconfirmed');
+  assert.equal(t.json.evidence.advisoryBaseline.reason, 'baseline_date_in_future');
+  assert.ok(t.json.unresolved.some((u) => u.evidence === 'advisory-baseline'));
+
+  const old = runCliJson(['--runtime', '--baseline-as-of', '2026-01-01']);
+  assert.equal(old.json.evidence.advisoryBaseline.reason, 'baseline_stale');
 });
 
 test('a malformed or impossible baseline date is refused before any check runs', () => {

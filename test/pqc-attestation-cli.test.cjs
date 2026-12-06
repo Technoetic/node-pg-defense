@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { spawnSync } = require('node:child_process');
+const a = require('../lib/pqc-attestation.cjs');
 
 const CLI = path.join(__dirname, '..', 'scripts', 'verify-pqc.cjs');
 const havePqc = (() => {
@@ -36,15 +37,18 @@ test('attest writes an attestation and signs it with a PQ key', { skip: havePqc 
   assert.equal(made.json.attestation.family, 'ML-DSA');
   assert.ok(fs.existsSync(outPath));
   const text = fs.readFileSync(outPath, 'utf8');
-  assert.match(text, /inventory\.runtime\.node: /);
+  assert.match(text, /inventory\.runtime\.nodeString: /);
   assert.doesNotMatch(text, /BEGIN PRIVATE KEY|PRIVATE/);
 
   const verified = cli(['--verify', outPath, '--signature', made.json.attestation.signatureB64, '--public-key', pubPath, '--json']);
   assert.equal(verified.json.attestation.ok, true);
 
-  const consistency = cli(['--verify', outPath, '--signature', made.json.attestation.signatureB64, '--public-key', pubPath, '--consistency', outPath, '--json']);
-  assert.equal(consistency.json.attestation.mode, 'consistency');
-  assert.ok(consistency.json.attestation.shared >= 0);
+  const consistency = a.checkConsistency(text);
+  // A CBOM of no scanned files shares no measured fact with this runtime: that must read as "not fitted".
+  assert.equal(consistency.shared, 0);
+  assert.equal(consistency.ok, false);
+  const viaCli = cli(['--consistency', outPath, '--json']);
+  assert.equal(viaCli.json.attestation.mode, 'consistency');
 
   fs.appendFileSync(outPath, '\nposture.key-exchange: forged\n');
   const forged = cli(['--verify', outPath, '--signature', made.json.attestation.signatureB64, '--public-key', pubPath, '--json']);
@@ -70,4 +74,27 @@ test('attestation options and measurement options cannot be mixed silently', () 
   assert.match(res.json.error, /cannot be combined/);
   assert.match(cli(['--sign-key', 'k', '--json']).json.error, /require --attest or --verify/);
   assert.match(cli(['--attest', '--json']).json.error, /requires --sign-key and --out/);
+  assert.match(cli(['--consistency', 'a.md', '--json']).json.error, /cannot be opened/);
+});
+
+test('--out never overwrites the key it signs with', { skip: havePqc ? false : 'no native ML-DSA' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-attest-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const keyPath = path.join(dir, 'k.pem');
+  fs.writeFileSync(keyPath, crypto.generateKeyPairSync('ml-dsa-65').privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
+  const before = fs.readFileSync(keyPath, 'utf8');
+  const res = cli(['--attest', '--sign-key', keyPath, '--out', keyPath, '--json']);
+  assert.equal(res.status, 1);
+  assert.match(res.json.error, /must not overwrite --sign-key/);
+  assert.equal(fs.readFileSync(keyPath, 'utf8'), before);
+});
+
+test('an attestation-only run reports its unconfirmed classes as partial, not pass', { skip: havePqc ? false : 'no native ML-DSA' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-attest-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const keyPath = path.join(dir, 'k.pem');
+  fs.writeFileSync(keyPath, crypto.generateKeyPairSync('ml-dsa-65').privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
+  const res = cli(['--attest', '--sign-key', keyPath, '--out', path.join(dir, 'a.md'), '--json']);
+  assert.equal(res.json.status, 'partial');
+  assert.equal(res.json.coverage.complete, false);
 });

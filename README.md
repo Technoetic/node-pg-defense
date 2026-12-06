@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.11.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.11.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.12.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.12.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -25,7 +25,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.11.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.12.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 

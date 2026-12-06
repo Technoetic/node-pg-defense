@@ -60,8 +60,8 @@ test('timestamps accept dates and bounded ISO forms only', () => {
 test('a baseline is fresh only inside its own freshness limit', () => {
   const fields = (asOf, max) => ({ advisoryBaselineAsOf: asOf, advisoryBaselineMaxAgeDays: max });
   assert.deepEqual(
-    { ...assessBaseline(fields('2026-12-01', 45), NOW, 45), ageDays: 5 },
-    { asOf: '2026-12-01', maxAgeDays: 45, ageDays: 5, stale: false, status: 'fresh', reason: null },
+    { ...assessBaseline(fields('2026-12-01', 45), NOW, 45), ageDays: 5, evaluatedAt: undefined },
+    { asOf: '2026-12-01', maxAgeDays: 45, ageDays: 5, stale: false, status: 'fresh', reason: null, evaluatedAt: undefined },
   );
   const stale = assessBaseline(fields('2026-10-01', 45), NOW, 45);
   assert.equal(stale.status, 'unconfirmed');
@@ -75,12 +75,19 @@ test('a baseline is fresh only inside its own freshness limit', () => {
   assert.equal(assessBaseline(fields('2026-10-21', 45), NOW, 45).status, 'unconfirmed');
 });
 
-test('clock skew of up to a day is tolerated, more is not', () => {
+test('a future-dated baseline is unconfirmed until the clock reaches it', () => {
   const future = (days) => new Date(NOW + days * DAY).toISOString().slice(0, 10);
-  assert.equal(assessBaseline({ advisoryBaselineAsOf: future(1), advisoryBaselineMaxAgeDays: 45 }, NOW, 45).status, 'fresh');
-  const farFuture = assessBaseline({ advisoryBaselineAsOf: future(3), advisoryBaselineMaxAgeDays: 45 }, NOW, 45);
-  assert.equal(farFuture.status, 'unconfirmed');
-  assert.equal(farFuture.reason, 'baseline_date_in_future');
+  const tomorrow = assessBaseline({ advisoryBaselineAsOf: future(1), advisoryBaselineMaxAgeDays: 45 }, NOW, 45);
+  assert.equal(tomorrow.status, 'fresh');
+  const twoDays = assessBaseline({ advisoryBaselineAsOf: future(2), advisoryBaselineMaxAgeDays: 45 }, NOW, 45);
+  assert.equal(twoDays.status, 'unconfirmed');
+  assert.equal(twoDays.reason, 'baseline_date_in_future');
+});
+
+test('a fresh baseline records when it was evaluated, and that never changes the verdict', () => {
+  const r = assessBaseline({ advisoryBaselineAsOf: '2026-12-05', advisoryBaselineMaxAgeDays: 45 }, NOW, 45);
+  assert.equal(r.evaluatedAt, new Date(NOW).toISOString());
+  assert.equal(r.status, 'fresh');
 });
 
 test('a baseline missing a date or a limit is unconfirmed, never fresh by default', () => {

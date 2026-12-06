@@ -24,16 +24,16 @@ const pqcPem = pqcKey ? pqcKey.privateKey.export({ format: 'pem', type: 'pkcs8' 
 const pqcPub = pqcKey ? pqcKey.publicKey.export({ format: 'pem', type: 'spki' }).toString() : null;
 
 test('an attestation separates inventory from evidence and names unconfirmed classes', () => {
-  const cbom = { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3, pqcFindingsCount: 1, containerReadiness: { node24PlusReady: true } };
+  const cbom = { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3, pqcFindingsCount: 1, scannedNode: process.versions.node, containerReadiness: { node24PlusReady: true, postgresql18PlusReady: true }, algorithmsObserved: ['ML-KEM-768'] };
   const sources = a.buildSources(REPORT, cbom);
   const text = a.buildAttestation(sources, REPORT, null);
   assert.match(text, /^# node-pg-defense PQC attestation/);
   assert.match(text, /posture\.key-exchange: pqc-hybrid-verified-loopback/);
-  assert.match(text, /## inventory: inventory[\s\S]*inventory\.runtime\.node: /);
+  assert.match(text, /## inventory: inventory[\s\S]*inventory\.runtime\.nodeString: /);
   assert.match(text, /## evidence: cbom[\s\S]*cbom\.meta\.schema: node-pg-defense\/pqc-cbom\/v1/);
   assert.match(text, /## unconfirmed defect classes[\s\S]*- service-certificate: deployed service certificate chain/);
   const parts = a.splitFacts(text);
-  assert.ok(parts.inventory.runtime.items.some((i) => i.field === 'node'));
+  assert.ok(parts.inventory.runtime.items.some((i) => i.field === 'nodeString'));
   assert.ok(parts.cbom.meta.items.some((i) => i.text === 'node-pg-defense/pqc-cbom/v1'));
   assert.doesNotMatch(text, /private-value/);
 });
@@ -45,23 +45,25 @@ test('facts are bounded single-line strings so a pasted value cannot carry a new
 });
 
 test('consistency needs shared keys and reports a mismatch as a mismatch', () => {
-  const cbom = { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3, pqcFindingsCount: 1, containerReadiness: { node24PlusReady: true } };
+  const cbom = { schema: 'node-pg-defense/pqc-cbom/v1', scannedFiles: 3, pqcFindingsCount: 1, scannedNode: process.versions.node, containerReadiness: { node24PlusReady: true } };
   const source = a.buildSources(REPORT, cbom);
-  const ok = a.buildAttestation(source, REPORT, null);
+  const ok = a.buildAttestation(source, JSON.parse(JSON.stringify(REPORT)), null);
   const good = a.checkConsistency(ok);
   assert.equal(good.ok, true);
   assert.ok(good.shared > 0);
 
-  const tampered = ok.replace(/cbom\.readiness\.node24Plus: .*/, 'cbom.readiness.node24Plus: not-ready');
+  // A value changed on one side of a shared fact is a mismatch.
+  const tampered = ok.replace(/^cbom\.runtime\.nodeString: .*$/m, 'cbom.runtime.nodeString: 0.0.0');
   const bad = a.checkConsistency(tampered);
-  assert.equal(bad.mismatched.length, 1);
-  assert.equal(bad.mismatched[0].key, 'readiness.node24Plus');
+  assert.equal(bad.mismatched.length, 1, JSON.stringify(bad));
+  assert.equal(bad.mismatched[0].key, 'runtime.nodeString');
+  assert.equal(bad.shared, bad.matched + 1);
 
   // A key removed from one side is reported apart, never counted as agreement.
-  const missing = ok.replace(/cbom\.meta\.pqcFindingsCount: .*\n/, '');
+  const missing = ok.replace(/^cbom\.meta\.scannedFiles: .*\n/, '');
   const partial = a.checkConsistency(missing);
   assert.equal(partial.ok, true);
-  assert.ok(partial.onlyInEvidence.includes('meta.pqcFindingsCount') || !missing.includes('pqcFindingsCount'));
+  assert.ok(partial.onlyInEvidence.includes('meta.scannedFiles'));
   assert.equal(partial.ok, true);
 });
 
