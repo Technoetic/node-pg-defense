@@ -1,7 +1,7 @@
 {
   "name": "node-pg-defense",
-  "version": "0.12.1",
-  "description": "Refactor Node.js PostgreSQL access and review 46 defense controls including NIST/IETF PQC.",
+  "version": "0.13.0",
+  "description": "Refactor Node.js PostgreSQL access and review 48 defense controls including NIST/IETF PQC.",
   "author": {
     "name": "Technoetic"
   },

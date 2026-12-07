@@ -396,6 +396,71 @@ async function runRuntimeVerification() {
     hybridKey2.fill(0);
     const zeroizedOk = sharedKey.every((b) => b === 0) && hybridKey1.every((b) => b === 0);
 
+    // 2c. Hybrid KEX downgrade: a peer X25519 component of all-zero bytes contributes nothing
+    //     to the shared secret (CVE-2026-102824 / GHSA-w3jg-pjxf-73p4 class in russh < 0.63.0),
+    //     so an application KEM combiner silently falls back to ML-KEM alone.
+    const zeroPoint = Buffer.alloc(32);
+    const peerHeld = Buffer.from(kX1);
+    const peerKeyObject = crypto.createPublicKey({
+      key: peerHeld,
+      format: 'raw-public',
+      asymmetricKeyType: 'x25519',
+    });
+    let zeroPointAccepted = false;
+    let zeroPointDerivedZero = false;
+    try {
+      const zeroSecret = crypto.diffieHellman({ privateKey: xEph.privateKey, publicKey: peerKeyObject });
+      zeroPointAccepted = true;
+      zeroPointDerivedZero = zeroSecret.length === 32 && zeroSecret.every((b) => b === 0);
+      zeroSecret.fill(0);
+    } catch (err) {
+      zeroPointAccepted = !(err && typeof err.code === 'string');
+    }
+    let selfSecret = null;
+    try {
+      selfSecret = crypto.diffieHellman({ privateKey: xStatic.privateKey, publicKey: xStatic.publicKey });
+    } catch {
+      selfSecret = null;
+    }
+    const lowOrderPoints = [
+      zeroPoint,
+      Buffer.alloc(31).toString('hex') + '01',
+      Buffer.from('e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800', 'hex'),
+    ];
+    const lowOrderHits = lowOrderPoints.filter((point) => {
+      try {
+        const secret = crypto.diffieHellman({
+          privateKey: xEph.privateKey,
+          publicKey: crypto.createPublicKey({ key: point, format: 'raw-public', asymmetricKeyType: 'x25519' }),
+        });
+        const hit = secret.every((b) => b === 0);
+        secret.fill(0);
+        return hit;
+      } catch {
+        return false;
+      }
+    }).length;
+    kX1.fill(0);
+    const zeroTolerantSecret = combineSp800227({
+      kMlkem: sharedKey,
+      kX25519: zeroPoint,
+      cMlkem: ciphertext,
+      cX25519Eph: cXRaw,
+      ekMlkem: ekMlRaw,
+      ekX25519Static: ekXRaw,
+    });
+    const zeroTolerantMatches = Buffer.isBuffer(zeroTolerantSecret) && zeroTolerantSecret.length === 32;
+    if (Buffer.isBuffer(zeroTolerantSecret)) zeroTolerantSecret.fill(0);
+    const x25519ZeroPoint = {
+      // Pass means the zero-point path was actually exercised. The runtime rejecting the all-zero
+      // public key is the safe outcome; a combiner that mixes it in must still reject explicitly.
+      ok: zeroTolerantMatches && Buffer.isBuffer(selfSecret),
+      rejectedByRuntime: zeroPointAccepted === false,
+      derivedAllZero: zeroPointDerivedZero,
+      lowOrderPointsDerivingZero: lowOrderHits,
+    };
+    if (Buffer.isBuffer(selfSecret)) selfSecret.fill(0);
+
     // 3. FIPS 204 ML-DSA-65 async Pure sign/verify + context + raw-public import
     const mldsa = await generateKeyPairAsync('ml-dsa-65');
     mldsaPkcs8 = mldsa.privateKey.export({ type: 'pkcs8', format: 'der' });
@@ -464,6 +529,12 @@ async function runRuntimeVerification() {
         badAadRejected,
         zeroizedAfterUse: zeroizedOk,
       },
+      x25519ZeroPoint: {
+        ok: x25519ZeroPoint.ok,
+        rejectedByRuntime: x25519ZeroPoint.rejectedByRuntime,
+        derivedAllZero: x25519ZeroPoint.derivedAllZero,
+        lowOrderPointsDerivingZero: x25519ZeroPoint.lowOrderPointsDerivingZero,
+      },
       committingAeadCtx: {
         ok: ctxVerified && ctxWrongKeyRejected && ctxTamperedTagRejected && ctxWrongAadRejected && ctxTag.length === 48,
         commitmentTagBytes: ctxTag.length,
@@ -504,6 +575,106 @@ async function runRuntimeVerification() {
       if (Buffer.isBuffer(buf)) buf.fill(0);
     }
   }
+}
+
+// Classifies an X.509 signature algorithm by OID. Node.js 24.22+ exposes signatureAlgorithmOid;
+// older runtimes fall back to the printed signatureAlgorithm name, and anything unrecognised is
+// reported as unknown rather than silently counted as classical.
+const SIGNATURE_FAMILY_OIDS = Object.freeze([
+  ['ml-dsa', '2.16.840.1.101.3.4.3.17'],
+  ['ml-dsa', '2.16.840.1.101.3.4.3.18'],
+  ['ml-dsa', '2.16.840.1.101.3.4.3.19'],
+  ['ml-dsa', '2.16.840.1.101.3.4.3.20'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.21'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.22'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.23'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.24'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.25'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.26'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.27'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.28'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.29'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.30'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.31'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.32'],
+  ['ecdsa', '1.2.840.10045.4.3.2'],
+  ['ecdsa', '1.2.840.10045.4.3.3'],
+  ['ecdsa', '1.2.840.10045.4.3.4'],
+  ['ecdsa', '1.2.840.10045.4.1'],
+  ['rsa', '1.2.840.113549.1.1.11'],
+  ['rsa', '1.2.840.113549.1.1.12'],
+  ['rsa', '1.2.840.113549.1.1.13'],
+  ['rsa', '1.2.840.113549.1.1.14'],
+  ['rsa', '1.2.840.113549.1.1.5'],
+  ['rsa', '1.2.840.113549.1.1.4'],
+  ['rsa-pss', '1.2.840.113549.1.1.10'],
+  ['eddsa', '1.3.101.112'],
+  ['eddsa', '1.3.101.113'],
+]);
+
+const SIGNATURE_FAMILY_NAMES = Object.freeze([
+  [/^ML-DSA-(?:44|65|87)$/i, 'ml-dsa'],
+  [/^SLH-DSA-/i, 'slh-dsa'],
+  [/^ecdsa-with-/i, 'ecdsa'],
+  [/WithRSAEncryption$|^rsassaPss$/i, 'rsa'],
+  [/^(?:ED25519|ED448)$/i, 'eddsa'],
+]);
+
+function signatureFamily(oid, algorithmName) {
+  if (typeof oid === 'string') {
+    for (const [family, oidText] of SIGNATURE_FAMILY_OIDS) {
+      if (oid === oidText) return family;
+    }
+  }
+  if (typeof algorithmName === 'string') {
+    for (const [pattern, family] of SIGNATURE_FAMILY_NAMES) {
+      if (pattern.test(algorithmName)) return family;
+    }
+  }
+  return 'unknown';
+}
+
+function certificateSignatureFamily(cert) {
+  const oid = typeof cert.signatureAlgorithmOid === 'string' ? cert.signatureAlgorithmOid : null;
+  return signatureFamily(oid, cert.signatureAlgorithm);
+}
+
+const PQC_SIGNATURE_FAMILIES = new Set(['ml-dsa', 'slh-dsa']);
+const CLASSICAL_SIGNATURE_FAMILIES = new Set(['ecdsa', 'rsa', 'rsa-pss', 'eddsa']);
+
+// Reads the signature algorithm family of every certificate in a TLS chain. A chain row is a
+// warning (never a pass) when the leaf or an intermediate is still signed by a classical
+// algorithm: "issuerCertificate" repeats the last self-signed root, so it is skipped.
+function chainSignatureFamilies(leaf) {
+  const rows = [];
+  const seen = new Set();
+  let cert = leaf;
+  let index = 0;
+  while (cert && index < 8) {
+    const family = certificateSignatureFamily(cert);
+    const selfSigned = cert.subject === cert.issuer;
+    rows.push({
+      position: index === 0 ? 'leaf' : selfSigned ? 'root' : 'intermediate',
+      family,
+      selfSigned,
+    });
+    const next = cert.issuerCertificate;
+    if (!next || next === cert || (next.fingerprint && seen.has(next.fingerprint))) break;
+    if (next.fingerprint) seen.add(next.fingerprint);
+    cert = next;
+    index += 1;
+  }
+  const pqcPositions = rows.filter((r) => PQC_SIGNATURE_FAMILIES.has(r.family)).length;
+  const classicalIntermediate = rows.some(
+    (r) => r.position !== 'leaf' && CLASSICAL_SIGNATURE_FAMILIES.has(r.family),
+  );
+  return {
+    certificates: rows.length,
+    pqcSigned: pqcPositions,
+    leaf: rows[0]?.family || 'unknown',
+    classicalIssuer: classicalIntermediate,
+    rows,
+  };
 }
 
 function findOpensslBinary(explicitPath) {
@@ -550,7 +721,7 @@ function findOpensslBinary(explicitPath) {
   return null;
 }
 
-function loopbackHandshake(serverOpts, clientOpts, { checkExporter = false } = {}) {
+function loopbackHandshake(serverOpts, clientOpts, { checkExporter = false, chain = false } = {}) {
   return new Promise((resolve) => {
     let settled = false;
     let serverExporter = null;
@@ -657,6 +828,12 @@ function loopbackHandshake(serverOpts, clientOpts, { checkExporter = false } = {
             peerPublicKeyType: typeof client.getPeerX509Certificate === 'function'
               ? client.getPeerX509Certificate()?.publicKey?.asymmetricKeyType || null
               : null,
+            ...(chain && typeof client.getPeerX509Certificate === 'function'
+              ? (() => {
+                const leafCert = client.getPeerX509Certificate();
+                return leafCert ? { signatureChain: chainSignatureFamilies(leafCert) } : {};
+              })()
+              : {}),
             ...(checkExporter ? { _exporter: clientExporter } : {}),
           };
           clientReady = true;
@@ -720,6 +897,7 @@ function runPqcCertificateLoopback(opensslBin, tmpDir) {
       hybrid = await loopbackHandshake(
         { key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768' },
         { ca: cert, servername: PQC_CERT_COMMON_NAME, rejectUnauthorized: true, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768' },
+        { chain: true },
       );
     } catch (err) {
       // A runtime that cannot load an ML-DSA certificate into its TLS context (e.g. an older
@@ -748,6 +926,7 @@ function runPqcCertificateLoopback(opensslBin, tmpDir) {
       keyExchange: hybrid.ephemeral?.name || null,
       peerPublicKeyType: transition.isPqcSigner(peerKeyType) ? signer.family : (peerKeyType ? 'classical' : 'unknown'),
       cipher: hybrid.cipher || null,
+      signatureChain: hybrid.signatureChain || null,
       fitsPathMtu: transition.signatureBytes(algorithm) !== null
         ? transition.signatureBytes(algorithm) <= 3309
         : null,
@@ -1516,6 +1695,9 @@ module.exports = {
   computeMerkleRootSha384,
   combineSp800227,
   ctxCommitTag,
+  signatureFamily,
+  chainSignatureFamilies,
+  certificateSignatureFamily,
   parseOptions,
   runRuntimeVerification,
   runLoopbackTlsVerification,

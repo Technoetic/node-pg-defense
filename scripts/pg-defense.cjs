@@ -298,7 +298,7 @@ function format(report) {
   for (const sk of report.skipped)
     lines.push('skipped ' + sk.file + ' [' + (sk.reasonCode || 'unreadable') + '] — ' + sk.reason);
   if (report.transaction) lines.push('Local change set ' + report.transaction);
-  lines.push('Use --json for evidence, next actions and verification for all 46 controls.');
+  lines.push('Use --json for evidence, next actions and verification for all 48 controls.');
   return lines.join('\n');
 }
 function main(argv) {

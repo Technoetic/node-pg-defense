@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.12.1"><img src="docs/art/badge-release.svg" alt="릴리스 v0.12.1"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.13.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.13.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -11,7 +11,7 @@
 **Node.js + PostgreSQL** 프로젝트의 SQL 인젝션 방어를 리팩터링하는 **Antigravity CLI(agy) · Claude Code · Codex** 플러그인입니다. 설치기는 기존 코드에서 단순한 `pg` 조회를 찾아 매개변수 쿼리로 고칩니다. 이어서 에이전트가 프로젝트의 정책과 테스트를 근거로 후속 변경을 적용합니다.
 
 > [!IMPORTANT]
-> **10개 분류의 46개 항목**(SQL 방어·권한·TLS·자격증명 + **NIST FIPS 203/204/205 · RFC 10024/9964 · SP 800-227 · PostgreSQL TOAST/B-tree · AWS KMS ML-KEM · 국정원/KpqC 포스트퀀텀 암호(PQC)**)을 점검하며, 설치기가 직접 고치는 범위는 **01번 ‘SQL 본문과 값 분리’의 일부**입니다. 테넌트 간 접근이나 호스트 인증·감사 로그 보존 기간·KMS/FIPS 운영 정책이 필요한 항목은 보고서에 확인할 근거를 남깁니다. [46개 항목과 확인 방법](docs/controls.md)
+> **10개 분류의 48개 항목**(SQL 방어·권한·TLS·자격증명 + **NIST FIPS 203/204/205 · RFC 10024/9964 · SP 800-227 · PostgreSQL TOAST/B-tree · AWS KMS ML-KEM · 국정원/KpqC 포스트퀀텀 암호(PQC)**)을 점검하며, 설치기가 직접 고치는 범위는 **01번 ‘SQL 본문과 값 분리’의 일부**입니다. 테넌트 간 접근이나 호스트 인증·감사 로그 보존 기간·KMS/FIPS 운영 정책이 필요한 항목은 보고서에 확인할 근거를 남깁니다. [48개 항목과 확인 방법](docs/controls.md)
 
 [설치](#install) · [코드 예시](#example) · [10개 분류](#coverage) · [미리보기와 복구](#commands) · [검증](#verification)
 
@@ -25,7 +25,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.12.1 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.13.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
@@ -63,7 +63,7 @@ node scripts/install.cjs --host codex --project "../my-service" --start-agent
 | Claude Code | `/node-pg-defense:node-pg-defense` |
 | Codex | `$node-pg-defense:node-pg-defense` |
 
-“이 프로젝트의 46개 항목을 검토하고, 기존 테스트로 확인할 수 있는 변경을 적용해 줘. 운영 증거가 필요한 항목은 따로 표시해 줘”라고 요청할 수 있습니다.
+“이 프로젝트의 48개 항목을 검토하고, 기존 테스트로 확인할 수 있는 변경을 적용해 줘. 운영 증거가 필요한 항목은 따로 표시해 줘”라고 요청할 수 있습니다.
 
 </details>
 
@@ -95,7 +95,7 @@ pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 | 점검 항목의 분포 | 파일을 다루는 명령 |
 | :---: | :---: |
 | <img src="docs/art/controls-by-category.svg" width="420" alt="SQL 값 바인딩 3개, 안전한 데이터 접근 API 3개, 입력 검증 3개, 동적 SQL 처리 7개, DB 권한과 피해 범위 5개, 배포 전 검증 5개, 운영 탐지와 유지관리 4개, 서버 기능과 권한 상승 경로 4개, 전송 암호화·인증·자격증명과 백업 경계 4개, 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 8개"> | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/art/refactor-flow.png"><img src="docs/art/refactor-flow.gif" width="420" alt="check는 미리보기, apply는 원본 보관 후 자동 변환, restore는 필요할 때 최근 자동 변환 복구"></picture> |
-| [46개 항목별 적용·확인 방법](docs/controls.md) | [미리보기·적용·복구 명령](#commands) |
+| [48개 항목별 적용·확인 방법](docs/controls.md) | [미리보기·적용·복구 명령](#commands) |
 
 </details>
 
@@ -196,14 +196,14 @@ node scripts/verify-pqc.cjs --runtime --json
 node scripts/verify-postgres.cjs --help
 ```
 
-두 번째 명령은 문서↔코드 양방향 CLI 플래그·오류 코드·46개 통제 목록·`SECURITY.md` 일치를 검증합니다([적대적 보안 감사 규약](docs/security-audit-protocol.md)). 세 번째 명령은 현재 Node.js 런타임의 네이티브 PQC(`ML-KEM-768`·`ML-DSA-65`·`SLH-DSA`), SP 800-227 하이브리드 컴바이너, 제로화 DEK 캐시 및 SHA-384 머클 배치 서명을 검증합니다([PQC 검증 계약](docs/pqc-verification.md)). 네 번째 명령은 일회용 PostgreSQL에서 변환 결과를 대조하는 방법을 안내합니다(`--disposable <postgres-url>`과 `--pg-module <pg-path>`로 대상 DB와 드라이버 경로를 명시). 테스트 DB와 드라이버를 명시하면 변환된 쿼리를 세션 임시 테이블에서 실행합니다. 일반 이름·따옴표·빈 문자열·역슬래시·공백·유니코드·문자열 강제 변환(`null`·`undefined`)·없는 이름과 다중 `AND` 조건(값 하나에 인젝션 페이로드를 넣은 경우 포함)은 결과 행을 매개변수 기준 쿼리와 기대한 행 ID에 비교하고, SQL 인젝션 페이로드 3개는 기준 쿼리 없이 결과가 0행인지와 실행 뒤 시드 행 8개가 모두 남아 있는지만 확인합니다. [GitHub Actions 검증 기록](https://github.com/Technoetic/node-pg-defense/actions/workflows/verify.yml) · [보안 정책](SECURITY.md) · [공개 참고 출처](docs/references.md)
+두 번째 명령은 문서↔코드 양방향 CLI 플래그·오류 코드·48개 통제 목록·`SECURITY.md` 일치를 검증합니다([적대적 보안 감사 규약](docs/security-audit-protocol.md)). 세 번째 명령은 현재 Node.js 런타임의 네이티브 PQC(`ML-KEM-768`·`ML-DSA-65`·`SLH-DSA`), SP 800-227 하이브리드 컴바이너, 제로화 DEK 캐시 및 SHA-384 머클 배치 서명을 검증합니다([PQC 검증 계약](docs/pqc-verification.md)). 네 번째 명령은 일회용 PostgreSQL에서 변환 결과를 대조하는 방법을 안내합니다(`--disposable <postgres-url>`과 `--pg-module <pg-path>`로 대상 DB와 드라이버 경로를 명시). 테스트 DB와 드라이버를 명시하면 변환된 쿼리를 세션 임시 테이블에서 실행합니다. 일반 이름·따옴표·빈 문자열·역슬래시·공백·유니코드·문자열 강제 변환(`null`·`undefined`)·없는 이름과 다중 `AND` 조건(값 하나에 인젝션 페이로드를 넣은 경우 포함)은 결과 행을 매개변수 기준 쿼리와 기대한 행 ID에 비교하고, SQL 인젝션 페이로드 3개는 기준 쿼리 없이 결과가 0행인지와 실행 뒤 시드 행 8개가 모두 남아 있는지만 확인합니다. [GitHub Actions 검증 기록](https://github.com/Technoetic/node-pg-defense/actions/workflows/verify.yml) · [보안 정책](SECURITY.md) · [공개 참고 출처](docs/references.md)
 
 <details>
 <summary><strong>저장소 구조</strong></summary>
 
 ```text
 node-pg-defense/  ← 플러그인 저장소
-├── docs/         ← 46개 방어 항목과 확인 방법
+├── docs/         ← 48개 방어 항목과 확인 방법
 ├── lib/          ← 소스 분석·자동 변환·복구
 ├── scripts/      ← 설치·점검·PostgreSQL 검증 명령
 ├── skills/       ← 에이전트의 점검·리팩터링 지침

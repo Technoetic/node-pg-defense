@@ -1,6 +1,6 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense `v0.11.0`의 46개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+Node PG Defense `v0.13.0`의 46개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
 
 ## v0.11.0 PQC 서명·HPKE·키 커밋 AEAD·KNVD 2026 근거
 
@@ -172,6 +172,15 @@ Node PG Defense `v0.11.0`의 46개 통제와 검증 절차에 사용한 공개 1
 | 36 | [OpenSSL 3.0 — openssl-ciphers](https://docs.openssl.org/3.0/man1/openssl-ciphers/) | 암호 목록 형식(`:` 구분, 쉼표·공백도 허용)과 `!`·`-`·`+` 접두어와 `@` 명령, `aNULL`·`LOW`·`MD5`·`RC4`·`DES` 등 암호 문자열 범주 — `ssl_ciphers` 토큰 해석 기준(`lib/config-scan.cjs`) |
 | 릴리스·무결성 | [GitHub Docs: About rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) · [SLSA v1.2 Source requirements](https://slsa.dev/spec/v1.2/source-requirements) | `refs/tags/v*` 불변 릴리스 태그 보호 규칙 및 출처 한계 공시(`SECURITY.md`) |
 | 릴리스·재현성 | [SOURCE_DATE_EPOCH specification (Reproducible Builds)](https://reproducible-builds.org/specs/source-date-epoch/) | 타임존 독립적 결정적 릴리스 아카이브 패키징 및 `SHA256SUMS.txt` 검증 기준 |
+
+## v0.13.0 하이브리드 영점·체인 서명·컴바이너·상태 서명·키 묶음 근거
+
+| 적용 범위 | 공개 출처 | 사용 맥락 |
+| --- | --- | --- |
+| 39 · X25519 영점·저위수 점 | [RFC 10024 (PQ/T Hybrid Key Agreement for TLS 1.3)](https://www.rfc-editor.org/rfc/rfc10024.html) · [RFC 9794 §4·§5 (hybrid terminology)](https://www.rfc-editor.org/rfc/rfc9794.html) · [CVE-2026-102824 / GHSA-w3jg-pjxf-73p4 (russh < 0.63.0 zero-point shared secret)](https://github.com/advisories/GHSA-w3jg-pjxf-73p4) · [RFC 7748 §6.1 (X25519 low-order points)](https://www.rfc-editor.org/rfc/rfc7748#section-6.1) | 고전 성분이 0이면 하이브리드가 ML-KEM 단독으로 조용히 약화되는 경로를 `x25519ZeroPoint` 런타임 검사와 `sslmode=prefer/allow` 재시도 창 경고로 닫는다. |
+| 40 · 체인·CA 별칭 | [RFC 9763 (Related Certificates)](https://www.rfc-editor.org/rfc/rfc9763.html) · [RFC 9794 §6 (mixed chains)](https://www.rfc-editor.org/rfc/rfc9794.html) · [node-postgres TLS options (ssl.ca)](https://node-postgres.com/features/ssl) | 잎뿐 아니라 중간·루트 CA 서명 계열을 `signatureChain`으로 보고하고, `ssl.ca` 아닌 별칭 키가 시스템 신뢰로 되돌아가는 함정을 경고한다. |
+| 47 · 컴바이너·상태 서명 | [NIST SP 800-227 (KEM combiners)](https://csrc.nist.gov/pubs/sp/800/227/final) · [RFC 9629 §5·§7 (CMS KEMRecipientInfo)](https://www.rfc-editor.org/rfc/rfc9629.html) · [RFC 9802 (HSS/XMSS in X.509)](https://www.rfc-editor.org/rfc/rfc9802.html) · [NIST SP 800-208 (stateful hash-based signatures)](https://csrc.nist.gov/pubs/sp/800/208/final) | 커바이너 입력·도메인 분리 바인딩과 일회용 서명키 index 재사용을 점검 항목으로 명시한다. |
+| 48 · PKCS#12·CRL | [RFC 9879 (PBMAC1 in PKCS#12)](https://www.rfc-editor.org/rfc/rfc9879.html) · [RFC 8018 (PBKDF2)](https://www.rfc-editor.org/rfc/rfc8018.html) · [RFC 5280 §5 (CRL profile)](https://www.rfc-editor.org/rfc/rfc5280#section-5) | 키 묶음 MAC과 폐기 응답 서명 계열·nextUpdate를 전환 증적으로 요구한다. |
 
 ## v0.12.0·0.12.1 전환 성적서(attestation)와 결함 종류 근거
 

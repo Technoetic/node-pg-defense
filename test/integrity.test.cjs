@@ -130,7 +130,7 @@ test('CLI runs cleanly from an unrelated current working directory (relocated-CW
   });
   assert.equal(res.status, 0, res.stderr);
   const data = JSON.parse(res.stdout);
-  assert.equal(data.controls.length, 46);
+  assert.equal(data.controls.length, 48);
   assert.equal(data.summary.plannedEdits, 1);
   assert.equal(fs.existsSync(path.join(foreignCwd, '.node-pg-defense')), false);
 });
@@ -155,7 +155,7 @@ test('verify-postgres fixture rewrites all 3 queries idempotently and rejects un
   }
 });
 
-test('none of the 46 controls echo source literals into report JSON (zero-leakage sweep)', () => {
+test('none of the 48 controls echo source literals into report JSON (zero-leakage sweep)', () => {
   const examples = [
     ['01', 'db.ts', 'client.query(text)'],
     ['02', 'db.ts', 'const options = {name: "report", text: sql};'],
@@ -203,8 +203,10 @@ test('none of the 46 controls echo source literals into report JSON (zero-leakag
     ['44', 'kms.ts', "const cmd = new EncapsulateCommand({ KeyId: id, EncapsulationAlgorithm: 'ML_KEM' });"],
     ['45', 'worker.ts', 'const threads = process.env.UV_THREADPOOL_SIZE;'],
     ['46', 'openssl.cnf', 'default_properties = fips=yes'],
+    ['47', 'kem.js', 'const out = combineSecrets(parts, domain);'],
+    ['48', 'bundle.js', 'const pfx = createPkcs12(key, cert, passphrase);'],
   ];
-  assert.equal(examples.length, 46);
+  assert.equal(examples.length, 48);
   for (const [id, file, line] of examples) {
     const marker = 'SYNTHETIC_CANARY_TOKEN_' + id;
     const text = file.endsWith('.json')
