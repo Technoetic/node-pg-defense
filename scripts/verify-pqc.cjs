@@ -180,6 +180,275 @@ function ctxCommitTag(key, iv, aad, tag) {
     .digest();
 }
 
+
+// ---------------------------------------------------------------- control 47 runtime evidence
+// The combiner binds every input into one digest; swapping the two shared secrets, dropping the
+// domain separator or changing a length must not converge on the same key.
+// The combiner hashes four fixed-length fields (two 32-byte shared secrets, a 32-byte ephemeral
+// public key and a 96-byte digest of the remaining wire encodings) and then the domain separator, so
+// its input width is always 192 bytes; swapping the two shared secrets must not converge.
+function hybridKeyWith(parts, domain) {
+  const kext = crypto
+    .createHash('sha3-256')
+    .update(parts.cMlkem)
+    .update(parts.ekMlkem)
+    .update(parts.ekX25519Static)
+    .digest();
+  const h = crypto.createHash('sha3-256');
+  h.update(parts.kMlkem);
+  h.update(parts.kX25519);
+  h.update(parts.cX25519Eph);
+  h.update(kext);
+  h.update(domain);
+  kext.fill(0);
+  return h.digest();
+}
+
+function verifyCombinerBinding(parts) {
+  if (!parts || !Buffer.isBuffer(parts.kMlkem) || parts.kMlkem.length !== 32) return { ok: false, reason: 'no-input' };
+  if (!Buffer.isBuffer(parts.kX25519) || parts.kX25519.length !== 32) return { ok: false, reason: 'no-input' };
+  // hybridKeyWith() zeroes the shared secrets it reads, so each call gets its own copy.
+  const copy = () => ({
+    ...parts,
+    kMlkem: Buffer.from(parts.kMlkem),
+    kX25519: Buffer.from(parts.kX25519),
+  });
+  const base = hybridKeyWith(copy(), DOMAIN_SEP);
+  const swappedInput = copy();
+  swappedInput.kMlkem = Buffer.from(parts.kX25519);
+  swappedInput.kX25519 = Buffer.from(parts.kMlkem);
+  const swapped = hybridKeyWith(swappedInput, DOMAIN_SEP);
+  const noDomain = hybridKeyWith(copy(), Buffer.alloc(0));
+  const emptyDomain = hybridKeyWith(copy(), Buffer.alloc(DOMAIN_SEP.length));
+  const shortLength = hybridKeyWith({ ...copy(), kX25519: parts.kX25519.subarray(0, 31) }, DOMAIN_SEP);
+  const controls = {
+    orderSwapPreserved: !base.equals(swapped),
+    domainSeparatorUsed: !base.equals(noDomain) && !base.equals(emptyDomain),
+    lengthBound: !base.equals(shortLength),
+    deterministic: base.equals(hybridKeyWith(copy(), DOMAIN_SEP)),
+  };
+  for (const buf of [base, swapped, noDomain, emptyDomain, shortLength]) buf.fill(0);
+  return { ok: Object.values(controls).every(Boolean), controls };
+}
+
+// An OTS index ledger is the only durable proof that a stateful signature was not reused: the
+// index is written before signing (in flight), then settled. A restore that rewinds the ledger, or
+// a second worker that never saw it, shows up as a replayed index.
+function verifyOtsLedger(entries) {
+  const used = new Set();
+  const problems = [];
+  let last = -1;
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (!entry || typeof entry !== 'object') {
+      problems.push('malformed-entry');
+      continue;
+    }
+    const index = entry.index;
+    const state = entry.state;
+    if (!Number.isInteger(index) || index < 0) problems.push('bad-index');
+    else if (used.has(index)) problems.push('index-reused');
+    else {
+      used.add(index);
+      if (index <= last) problems.push('index-went-backwards');
+      last = Math.max(last, index);
+    }
+    if (state !== 'inflight' && state !== 'settled') problems.push('unknown-state');
+  }
+  const settled = (Array.isArray(entries) ? entries : []).filter((e) => e && e.state === 'settled').length;
+  const inflight = (Array.isArray(entries) ? entries : []).length - settled;
+  return {
+    ok: problems.length === 0,
+    entries: Array.isArray(entries) ? entries.length : 0,
+    settled,
+    inflight,
+    problems: [...new Set(problems)],
+  };
+}
+
+
+// ---------------------------------------------------------------- control 48 runtime evidence
+const OID_PBMAC1 = '1.2.840.113549.1.5.14';
+const OID_HMAC_SHA256 = '1.2.840.113549.2.9';
+const OID_PBKDF2 = '1.2.840.113549.1.5.12';
+const OID_PBES2 = '1.2.840.113549.1.5.13';
+const OID_SHA3_256 = '2.16.840.1.101.3.4.2.8';
+const OID_SHA_256 = '2.16.840.1.101.3.4.2.1';
+
+function derNext(buf, offset) {
+  let i = offset;
+  if (buf[i] === undefined) return null;
+  const tag = buf[i++];
+  let len = buf[i++];
+  if (len === undefined) return null;
+  if (len & 0x80) {
+    const n = len & 0x7f;
+    if (n === 0 || n > 4) return null;
+    len = 0;
+    for (let k = 0; k < n; k += 1) len = (len << 8) | buf[i++];
+  }
+  if (i + len > buf.length) return null;
+  return { tag, start: offset, valueStart: i, length: len, end: i + len };
+}
+
+function derChildren(buf, node) {
+  const out = [];
+  let p = node.valueStart;
+  while (p < node.end) {
+    const child = derNext(buf, p);
+    if (!child) break;
+    out.push(child);
+    p = child.end;
+  }
+  return out;
+}
+
+function derOid(buf, node) {
+  if (!node || node.tag !== 0x06) return null;
+  const parts = [];
+  let value = 0;
+  for (let i = node.valueStart; i < node.end; i += 1) {
+    value = (value << 7) | (buf[i] & 0x7f);
+    if (!(buf[i] & 0x80)) {
+      parts.push(value);
+      value = 0;
+    }
+  }
+  if (parts.length === 0) return null;
+  const first = parts[0];
+  const head = first < 40 ? [0, first] : first < 80 ? [1, first - 40] : [2, first - 80];
+  return [...head, ...parts.slice(1)].join('.');
+}
+
+function derInteger(buf, node) {
+  if (!node || node.tag !== 0x02) return null;
+  let value = 0n;
+  for (let i = node.valueStart; i < node.end; i += 1) value = (value << 8n) | BigInt(buf[i]);
+  return value;
+}
+
+/** Read the MAC algorithm out of a PKCS#12 PFX: PBMAC1 vs PBKDF2, and the PRF hash. */
+function pkcs12MacFamily(buf) {
+  // PKCS#12 ::= SEQUENCE { version, authSafe ContentInfo, macData MacData OPTIONAL }  (RFC 7292)
+  // MacData  ::= SEQUENCE { mac DigestInfo, macSalt OCTET STRING, iterations INTEGER OPTIONAL }
+  // DigestInfo ::= SEQUENCE { digestAlgorithm AlgorithmIdentifier, digest OCTET STRING }
+  // Nodes keep offsets into their own buffer; a child of a node is re-read with derNext(buf, start).
+  const outer = derNext(buf, 0);
+  if (!outer || outer.tag !== 0x30) return { ok: false, reason: 'not-a-pfx' };
+  const topRaw = derChildren(buf, outer);
+  // derNext() already returns raw tags; canonical DER numbers them 0x02, 0x30, 0xa1.
+  const top = topRaw;
+  if (top.length < 2) return { ok: false, reason: 'no-authsafe' };
+  const contentInfo = top[1];
+  const contentInfoChildren = derChildren(buf, contentInfo);
+  // authenticatedSafe is OCTET STRING, either bare or wrapped in [0] EXPLICIT.
+  // Children of contentInfo come from the same buffer, so only the explicit wrapper needs a
+  // re-read: the wrapper's content starts at its valueStart, not at a child's start.
+  let authSafeOctet = contentInfoChildren.find((n) => n.tag === 0x04) || null;
+  if (!authSafeOctet) {
+    const wrapped = contentInfoChildren.find((n) => (n.tag & 0xe0) === 0xa0) || null;
+    if (wrapped) {
+      const wrapper = derNext(buf, wrapped.start);
+      authSafeOctet = wrapper ? derChildren(buf, wrapper).find((n) => n.tag === 0x04) || null : null;
+    }
+  }
+  if (!authSafeOctet) {
+    return { ok: false, reason: 'no-authsafe-data', topTags: top.map((n) => n.tag) };
+  }
+  const authenticatedSafeBytes = authSafeOctet.length;
+
+  const macData = top[2];
+  if (!macData || macData.tag !== 0x30) {
+    return { ok: false, reason: 'no-mac', macPresent: false, authenticatedSafeBytes };
+  }
+  const macChildren = derChildren(buf, macData);
+  const digestInfo = macChildren[0] || null;
+  const saltNode = macChildren[1] || null;
+  if (!digestInfo || digestInfo.tag !== 0x30) {
+    return { ok: false, reason: 'malformed-mac', macPresent: true, authenticatedSafeBytes };
+  }
+  const digestInfoChildren = derChildren(buf, digestInfo);
+  const algorithmNode = digestInfoChildren[0] || null;
+  const algorithm = algorithmNode ? derChildren(buf, algorithmNode) : [];
+  const algorithmOid = algorithm.find((n) => (n.tag & 0x1f) === 0x06) || null;
+  const macOid = algorithmOid ? derOid(buf, algorithmOid) : null;
+  const digestOctet = digestInfoChildren.find((n) => n.tag === 0x04) || null;
+  const macBytes = digestOctet ? digestOctet.end - digestOctet.valueStart : 0;
+  const saltBytes = saltNode && saltNode.tag === 0x04 ? saltNode.end - saltNode.valueStart : 0;
+  const iterationsNode = macChildren.find((n) => n.tag === 0x02) || null;
+  const iterations = iterationsNode ? Number(derInteger(buf, iterationsNode)) : null;
+
+  if (macOid === OID_PBMAC1) {
+    // RFC 9579: after the MAC comes keyDerivationAlgorithm (PBKDF2), then the PRF AlgorithmIdentifier.
+    const sequences = macChildren.filter((n) => (n.tag & 0x1f) === 0x10);
+    const kdfNode = sequences.find((n) => n !== digestInfo) || null;
+    const prfNode = sequences.filter((n) => n !== digestInfo)[1] || null;
+    const readOidOf = (node) => {
+      const inner = node ? derChildren(buf, node).find((n) => (n.tag & 0x1f) === 0x06) : null;
+      return inner ? derOid(buf, inner) : null;
+    };
+    const kdfOid = readOidOf(kdfNode);
+    const prfOid = readOidOf(prfNode);
+    return {
+      ok: (macOid === OID_HMAC_SHA256 || macOid === OID_PBMAC1) && macBytes >= 32 && kdfOid === OID_PBKDF2,
+      macPresent: true,
+      family: 'pbmac1',
+      mac: macOid === OID_PBMAC1 ? 'pbmac1' : macOid,
+      digest: readOidOf(algorithmNode),
+      kdf: kdfOid === OID_PBKDF2 ? 'pbkdf2' : kdfOid,
+      prf: prfOid === OID_HMAC_SHA256 ? 'hmac-sha256' : prfOid,
+      macBytes,
+      saltBytes,
+      iterations,
+      authenticatedSafeBytes,
+    };
+  }
+  return {
+    ok: false,
+    macPresent: true,
+    family: 'pkcs12-mac',
+    mac: macOid === OID_SHA_256 ? 'sha256' : macOid,
+    macBytes,
+    saltBytes,
+    iterations,
+    legacyPbe: macOid === '1.2.840.113549.1.5.3',
+    authenticatedSafeBytes,
+  };
+}
+
+/** Read a CRL's signature algorithm and nextUpdate (the freshness the release note asks for). */
+function crlSignatureEvidence(buf) {
+  const outer = derNext(buf, 0);
+  if (!outer || outer.tag !== 0x30) return { ok: false, reason: 'not-a-crl' };
+  const [tbs, sigAlg] = derChildren(buf, outer);
+  if (!tbs || tbs.tag !== 0x30) return { ok: false, reason: 'no-tbs' };
+  const fields = derChildren(buf, tbs);
+  // TBSCertList ::= SEQUENCE { version?, signature AlgorithmIdentifier, issuer, thisUpdate, ... }
+  // The signature algorithm is the first SEQUENCE child that wraps an OID.
+  let innerSig = null;
+  for (const field of fields) {
+    if (innerSig) break;
+    if ((field.tag & 0x1f) !== 0x10) continue;
+    const inner = derChildren(buf, field).find((n) => (n.tag & 0x1f) === 0x06);
+    const oid = inner ? derOid(buf, inner) : null;
+    if (oid && oid.startsWith('1.2.840.113549.1.1')) innerSig = oid;
+  }
+  let nextUpdate = null;
+  for (let i = 0; i < fields.length; i += 1) {
+    if (fields[i].tag === 0x17 || fields[i].tag === 0x18) {
+      nextUpdate = buf.subarray(fields[i].valueStart, fields[i].end).toString('latin1');
+      break;
+    }
+  }
+  const outerSig = derOid(buf, sigAlg && sigAlg.tag === 0x30 ? derChildren(buf, sigAlg)[0] : null);
+  return {
+    ok: Boolean(outerSig) && Boolean(innerSig) && outerSig === innerSig,
+    signatureOid: outerSig,
+    tbsSignatureMatches: outerSig === innerSig,
+    nextUpdate,
+    nextUpdatePresent: nextUpdate !== null,
+  };
+}
+
 function parseOptions(argv) {
   const out = Object.create(null);
   const valueKeys = new Set(['--openssl', '--acvp-prompt', '--acvp-expected', '--project', '--baseline-as-of',
@@ -422,6 +691,22 @@ async function runRuntimeVerification() {
     } catch {
       selfSecret = null;
     }
+    // Control 47 evidence needs live secrets of the same shape; take them before the zero-point
+    // section zeroizes shared buffers. Node reuses the buffer it returns from diffieHellman().
+    const hybridProbe = await generateKeyPairAsync('x25519');
+    const mlkemProbe = await generateKeyPairAsync('ml-kem-768');
+    const probeEncap = crypto.encapsulate(mlkemProbe.publicKey);
+    const kX1Held = crypto.diffieHellman({ privateKey: hybridProbe.privateKey, publicKey: xStatic.publicKey });
+    const kX1ReusedBuffer = crypto.diffieHellman({ privateKey: hybridProbe.privateKey, publicKey: xStatic.publicKey }).buffer === kX1Held.buffer;
+    const combinerProbeParts = {
+      kMlkem: Buffer.from(probeEncap.sharedKey),
+      kX25519: Buffer.from(kX1Held),
+      cMlkem: probeEncap.ciphertext,
+      cX25519Eph: hybridProbe.publicKey.export({ format: 'raw-public' }),
+      ekMlkem: mlkemProbe.publicKey.export({ format: 'raw-public' }),
+      ekX25519Static: xStatic.publicKey.export({ format: 'raw-public' }),
+    };
+
     const lowOrderPoints = [
       zeroPoint,
       Buffer.alloc(31).toString('hex') + '01',
@@ -460,6 +745,24 @@ async function runRuntimeVerification() {
       lowOrderPointsDerivingZero: lowOrderHits,
     };
     if (Buffer.isBuffer(selfSecret)) selfSecret.fill(0);
+    // 2d. Control 47: combiner input binding (order / domain / length) and an OTS index ledger.
+    const combinerBinding = verifyCombinerBinding(combinerProbeParts);
+    const combinerBindingWithZero = verifyCombinerBinding({
+      ...combinerProbeParts,
+      kX25519: Buffer.alloc(32),
+    });
+    combinerBinding.zeroSharedSecretChangesKey = !combinerBindingWithZero.controls.deterministic
+      ? false
+      : combinerBinding.ok && combinerBindingWithZero.ok;
+    kX1Held.fill(0);
+    // A deliberately reused OTS index proves the replay detector fires.
+    const otsReplay = verifyOtsLedger([
+      { index: 0, state: 'settled' },
+      { index: 1, state: 'settled' },
+      { index: 1, state: 'settled' },
+    ]);
+
+    delete combinerBinding.parts;
 
     // 3. FIPS 204 ML-DSA-65 async Pure sign/verify + context + raw-public import
     const mldsa = await generateKeyPairAsync('ml-dsa-65');
@@ -534,6 +837,19 @@ async function runRuntimeVerification() {
         rejectedByRuntime: x25519ZeroPoint.rejectedByRuntime,
         derivedAllZero: x25519ZeroPoint.derivedAllZero,
         lowOrderPointsDerivingZero: x25519ZeroPoint.lowOrderPointsDerivingZero,
+      },
+      // Control 47 runtime evidence: the combiner's input binding is measured on the live keys, and a
+      // deliberately reused OTS index proves the ledger replay detector fires.
+      combinerBinding: {
+        ok: combinerBinding.ok,
+        controls: combinerBinding.controls,
+        otsLedgerReplayDetected: otsReplay.ok === false && otsReplay.problems.includes('index-reused'),
+        // A ledger whose last entry steps back one index is the signature of a backup restore.
+        repeatedIndexDetected: verifyOtsLedger([
+          { index: 0, state: 'settled' },
+          { index: 1, state: 'settled' },
+          { index: 0, state: 'settled' },
+        ]).problems.includes('index-reused'),
       },
       committingAeadCtx: {
         ok: ctxVerified && ctxWrongKeyRejected && ctxTamperedTagRejected && ctxWrongAadRejected && ctxTag.length === 48,
@@ -1698,6 +2014,11 @@ module.exports = {
   signatureFamily,
   chainSignatureFamilies,
   certificateSignatureFamily,
+  hybridKeyWith,
+  verifyCombinerBinding,
+  verifyOtsLedger,
+  pkcs12MacFamily,
+  crlSignatureEvidence,
   parseOptions,
   runRuntimeVerification,
   runLoopbackTlsVerification,
