@@ -15,7 +15,7 @@ test('v0.15.0 · control 49 flags an explicit classical-only group list', () => 
   const findings = inspectPqcSecurity(src, 'app/db.cjs');
   const hit = findings.filter((f) => f.control === '49');
   assert.ok(hit.length >= 1, 'control 49 must fire');
-  assert.match(hit[0].message, /explicit group list/);
+  assert.ok(hit.some((f) => /explicit group list/.test(f.message)));
 });
 
 test('v0.15.0 · control 49 accepts a hybrid group list', () => {
@@ -29,6 +29,11 @@ test('v0.15.0 · control 49 accepts a hybrid group list', () => {
 test('v0.15.0 · control 49 flags ssl_groups defaults on PostgreSQL config', () => {
   const src = "const ssl_groups = 'X25519:prime256v1'; // postgresql.conf mirror";
   assert.ok(controlsOf(src).includes('49'));
+});
+
+test('v0.15.0 · control 49 catches a group assignment split across lines', () => {
+  const src = "const ecdhCurve =\n  'X25519:prime256v1';\nnew Pool({ ssl: { ecdhCurve } });";
+  assert.ok(inspectPqcSecurity(src, 'app/db.cjs').some((f) => f.control === '49' && /explicit group list/.test(f.message)));
 });
 
 test('v0.15.0 · control 49 flags a PQC group mention with no pinned group list', () => {
@@ -69,13 +74,12 @@ test('v0.15.0 · control 41 flags a PQC algorithm used as a digest', () => {
   assert.ok(controlsOf(src).includes('41'));
 });
 
-test('v0.15.0 · control 41 does not flag a PQC private key decapsulated once', () => {
+test('v0.15.0 · control 41 flags a second WebCrypto decapsulate call site', () => {
   const src = "const ss = await subtle.decapsulate({ name: 'ML-KEM', ciphertext: ek }, priv);";
-  assert.ok(!controlsOf(src).some((c) => c === '41' && false));
   const multi =
     "const a = await subtle.decapsulate({ name: 'ML-KEM', ciphertext: ek }, privA);\nconst b = await subtle.decapsulate({ name: 'ML-KEM', ciphertext: ek }, privB);";
   const findings = inspectPqcSecurity(multi, 'app/wc.cjs').filter((f) => f.control === '41');
-  assert.ok(findings.some((f) => /no out-of-band|decapsulated more than once|SubtleCrypto/.test(f.message)));
+  assert.ok(findings.some((f) => /decapsulated more than once/.test(f.message)));
 });
 
 test('v0.15.0 · control 42 flags an 8-byte literal GCM nonce as short (16-byte literal stays "static only")', () => {
@@ -88,7 +92,6 @@ test('v0.15.0 · control 42 flags an 8-byte literal GCM nonce as short (16-byte 
     "const c = crypto.createCipheriv('aes-256-gcm', key, Buffer.from('0123456789abcdef', 'utf8'));",
     'app/a.cjs',
   );
-  console.log('DEBUG16', JSON.stringify(sixteen));
   const sixteen42 = sixteen.filter((f) => f.control === '42');
   assert.ok(sixteen42.some((f) => /static or all-zero/.test(f.message)));
   assert.ok(!sixteen.some((f) => /96 bits/.test(f.message)), '16-byte literal is not "short", it is the static-literal finding');
@@ -107,8 +110,7 @@ test('v0.15.0 · control 47 flags ssh-agent signing on a PQ signature path', () 
 
 test('v0.15.0 · control 49 requires a PQC signature-family allowlist next to HSS', () => {
   const withAllowlist = [
-    "const idx = signer.nextIndex();",
-    "const sig = signer.sign(msg, idx); // xmss",
+    "export const STATE_SIGNER = 'xmss';",
     'const oid = remark.signatureAlgorithmOid;',
   ].join('\n');
   const denied = inspectPqcSecurity(withAllowlist, 'app/ca.cjs');

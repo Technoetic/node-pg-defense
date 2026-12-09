@@ -163,7 +163,7 @@ test('every documented table row corresponds to exactly one of the 49 runtime co
   );
 });
 
-test('all 48 controls can point a reviewer to a benign source or configuration example', () => {
+test('all 49 controls can point a reviewer to a benign source or configuration example', () => {
   const examples = [
     ['01', 'db.ts', 'client.query(text)'],
     ['02', 'db.ts', 'const options = {name: "report", text: sql};'],

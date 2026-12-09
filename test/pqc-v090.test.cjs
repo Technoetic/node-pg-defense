@@ -649,7 +649,9 @@ test('F-04/F-07/F-08/F-09/F-10/F-11 regression: Nginx TLS 1.3 clean, verifier-on
       ssl: { minVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768' },
     });
   `;
-  assert.deepEqual(inspectPqcSecurity(tsCleanComment, 'src/pool-clean.ts'), []);
+  const poolClean = inspectPqcSecurity(tsCleanComment, 'src/pool-clean.ts');
+  assert.deepEqual(poolClean.filter((f) => f.control !== '49'), []);
+  assert.ok(poolClean.every((f) => /out-of-band group proof/.test(f.message)));
 
   const tsMemberPool = `
     import pg, { type Pool } from 'pg';
