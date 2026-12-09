@@ -1,6 +1,22 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense `v0.13.0`의 46개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+Node PG Defense `v0.15.0`의 49개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+
+## v0.15.0 통제 49·CBOM·키 교환 증명 근거
+
+| 적용 범위 | 공개 출처 | 사용 맥락 |
+| --- | --- | --- |
+| 49 · PQ 인증서 체인(공개 PKI) | [Chrome Quantum-resistant Root Program policy v1.0.0](https://googlechrome.github.io/chromerootprogram/cqrp/policy/) | 공개 PKI는 X.509 PQ 인증서 대신 Merkle Tree Certificate 경로를 계획하므로, 사설 PKI(Node↔PostgreSQL)는 ML-DSA X.509를, 공개 말단은 별도 경로를 전제로 판정한다 |
+| 49 · PQC 신뢰 앵커·혼합 체인 | [draft-ietf-uta-pqc-app §6.5–§6.6 (PQC Recommendations for TLS-based Applications)](https://datatracker.ietf.org/doc/draft-ietf-uta-pqc-app/) | PQC 인증서를 고전 CA 아래 두면 경로는 고전이고, 클라이언트는 복합·PQ 전용 체인을 고전 체인보다 높게 정렬해야 한다는 판정 기준(제어 39·40의 기존 인용은 MTU 단편화·채널 바인딩에만 썼다) |
+| 49 · 그룹 핀 | [RFC 10024 (PQ/T Hybrid Key Agreement for TLS 1.3)](https://www.rfc-editor.org/rfc/rfc10024.html) · [PostgreSQL 18 — ssl_groups](https://www.postgresql.org/docs/18/runtime-config-connection.html) | 명시 그룹 목록이 OpenSSL 기본을 대체하므로 PostgreSQL 18/19 기본 `X25519:prime256v1`은 하이브리드를 조용히 밀어낸다; 고전 그룹 전용 목록 탐지 |
+| 49 · 그룹 증명 | [node:tls — socket.getEphemeralKeyInfo()](https://nodejs.org/api/tls.html) · [PostgreSQL — pg_stat_ssl](https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-PG-STATS-SSL-VIEW) | `pg_stat_ssl`에는 키 교환 그룹 칼럼이 없어 SQL 조회만으로 협상 그룹을 증명할 수 없다 |
+| 40 · 커스텀 신원 검사 | [node:tls — checkServerIdentity](https://nodejs.org/api/tls.html#tls_tlssocket_checkserveridentity_host_cert) | 커스텀 `checkServerIdentity`가 `undefined`를 반환하면 호스트명 검증이 생략된다 |
+| 41 · WebCrypto·키 형식 | [Node.js WebCrypto — encapsulate·getPublicKey·supports](https://nodejs.org/api/webcrypto.html) · [Node.js crypto — KeyObject export](https://nodejs.org/api/crypto.html) | ML-KEM 공개키는 `raw-public` export가 아니라 `subtle.getPublicKey()`로 받고, `subtle.supports()`로 런타임 지원을 먼저 확인한다 |
+| 42 · AEAD nonce | [NIST SP 800-38D §8.2 (GCM IV)](https://csrc.nist.gov/pubs/sp/800/38/d/final) | GCM은 임의 길이 nonce를 받지만 96비트를 권장하므로 8·10·16바이트 리터럴 nonce를 표시 |
+| 44 · KMIP 3.0 | [OASIS KMIP Profiles v3.0 (CSD02)](https://docs.oasis-open.org/kmip/kmip-profiles/v3.0/kmip-profiles-v3.0.pdf) | Quantum Safe Authentication Suite는 세 하이브리드 그룹만 MUST 지원; KMIP 2.1의 "Quantum Safe"는 ML-KEM 이전(McEliece/SPHINCS-256)이다 |
+| 46 · CBOM | [CycloneDX 1.6 cryptoProperties](https://cyclonedx.org/docs/1.6/json/) | `assetType`·`primitive`(kem·combiner)·`nistQuantumSecurityLevel`(0–6)·`state`로 CBOM을 기계 대조 |
+| 46 · 한국 전환 | [NCSC 양자내성암호 전환 가이드북 초안 (2026-11-16)](https://www.ncsc.go.kr/) · [KpqC 연구단](https://www.kpqc.or.kr/) | 핵심 시스템 2031년·고전 단독 금지 2036년, KpqC 4종은 표준화 중 사양이 바뀐다(AIMer AIM2→AIM3) |
+| 47 · 상태 서명·에이전트 | [RFC 9802 §4 (HSS index 관리)](https://www.rfc-editor.org/rfc/rfc9802.html) · [SP 800-208 §7](https://csrc.nist.gov/pubs/sp/800/208/final) | 메모리 카운터는 SIGKILL·스냅숏 복원 후 재사용을 막지 못하므로 영속 원장이 필요; ssh-agent의 키 선택 순서가 고전 서명기로 떨어질 수 있다 |
 
 ## v0.11.0 PQC 서명·HPKE·키 커밋 AEAD·KNVD 2026 근거
 

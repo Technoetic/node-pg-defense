@@ -71,10 +71,9 @@ test('A2: CA alias keys next to ssl options are flagged so system trust cannot s
       `expected a CA alias finding for ${jsonLine(code)}`,
     );
   }
-  assert.deepEqual(
-    inspectPqcSecurity("const pool = new Pool({ host: 'db', ssl: { ca: fs.readFileSync('ca.pem'), ecdhCurve: 'X25519MLKEM768' } });", 'src/db.js'),
-    [],
-  );
+  const aliasClean = inspectPqcSecurity("const pool = new Pool({ host: 'db', ssl: { ca: fs.readFileSync('ca.pem'), ecdhCurve: 'X25519MLKEM768' } });", 'src/db.js');
+  assert.deepEqual(aliasClean.filter((f) => f.control !== '49'), []);
+  assert.ok(aliasClean.every((f) => /out-of-band group proof/.test(f.message)));
 });
 
 test('A3: certificate signature families are read from the OID, with a name fallback and an unknown default', () => {

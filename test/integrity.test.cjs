@@ -130,7 +130,7 @@ test('CLI runs cleanly from an unrelated current working directory (relocated-CW
   });
   assert.equal(res.status, 0, res.stderr);
   const data = JSON.parse(res.stdout);
-  assert.equal(data.controls.length, 48);
+  assert.equal(data.controls.length, 49);
   assert.equal(data.summary.plannedEdits, 1);
   assert.equal(fs.existsSync(path.join(foreignCwd, '.node-pg-defense')), false);
 });

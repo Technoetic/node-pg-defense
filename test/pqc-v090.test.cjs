@@ -109,7 +109,9 @@ test('control 39 catches node-postgres connectionString SSL overwrite trap in bo
       ssl: { minVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768:SecP256r1MLKEM768' },
     });
   `;
-  assert.deepEqual(inspectPqcSecurity(cleanJs, 'src/db.js'), []);
+  const cleanFindings = inspectPqcSecurity(cleanJs, 'src/db.js');
+  assert.deepEqual(cleanFindings.filter((f) => f.control !== '49'), []);
+  assert.ok(cleanFindings.every((f) => /out-of-band group proof/.test(f.message)));
 });
 
 test('control 40 flags enableChannelBinding, SCRAM + ML-DSA cert mismatch, non-TLSv1.3 pgbouncer, and old cloud-sql-proxy images', () => {
@@ -159,7 +161,9 @@ test('control 41 catches missing KDF/zeroization on KEM, wrong raw-seed type pro
       }
     }
   `;
-  assert.deepEqual(inspectPqcSecurity(cleanKem, 'src/kem.js'), []);
+  const kemFindings = inspectPqcSecurity(cleanKem, 'src/kem.js');
+  assert.deepEqual(kemFindings.filter((f) => f.control !== '49'), []);
+  assert.ok(kemFindings.every((f) => /no ecdhCurve\/ssl_groups option/.test(f.message)));
 });
 
 test('control 42 flags pgcrypto, missing STORAGE EXTERNAL, Base64 TEXT PQC columns, B-tree 2704 B index, and missing AES-GCM AAD', () => {
@@ -289,7 +293,7 @@ test('end-to-end check + CBOM scans edge/crypto configs and never leaks raw valu
   fs.writeFileSync(path.join(dir, 'private.yaml'), 'should_not_be_scanned: true\n');
 
   const report = runDefense('check', dir);
-  assert.equal(report.controls.length, 48);
+  assert.equal(report.controls.length, 49);
   assert.ok(!JSON.stringify(report).includes(canary), 'canary leaked into report JSON');
   assert.ok(report.findings.some((f) => f.control === '39' && f.file === 'postgresql.conf'));
   assert.ok(report.findings.some((f) => f.control === '42' && f.file === 'schema.sql'));

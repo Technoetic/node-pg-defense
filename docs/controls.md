@@ -1,4 +1,4 @@
-# Node.js + PostgreSQL 방어 통제 48개
+# Node.js + PostgreSQL 방어 통제 49개
 
 보고서는 분석기에 전달한 프로젝트 파일을 대상으로 각 통제의 적용 방법과 확인 방법을 반환한다. `evidence`에는 해당 위치를 열어 볼 수 있는 상대 경로, 1부터 시작하는 줄 번호, 고정된 짧은 설명만 담는다. 같은 파일의 같은 줄은 한 번만 표시하며, 각 통제에 최대 다섯 곳을 제공한다. 각 통제가 참고한 공식 문서·프로젝트·논문·보안 공지 목록은 [공개 참고 출처](references.md)에 정리했다.
 
@@ -65,6 +65,7 @@
 | 46 | FIPS 140-3 모듈 경계, ACVP·CBOM과 국내외 전환 민첩성 | 외부 증거 | 알고리즘 표준 준수(FIPS 203–205)와 FIPS 140-3 검증 모듈 배포를 엄격히 구분한다. 규제 워크로드는 기본 정적 Node.js 바이너리 대신 검증된 OpenSSL FIPS Provider 3.5.9(CMVP #5586)가 링크된 환경에서 fips=yes를 강제하고, OpenSSL 3.5.10 보안 패치(CVE-2026-35190 등)와 #5586 모듈 버전 경계 및 FIPS 모드에서의 X25519 제외(SecP256r1MLKEM768 우선)를 증적화한다. CI에 NIST ACVP JSON 테스트 벡터 검증과 CBOM 생성을 통합하고, NIST IR 8547(2030 폐지 예고·2035 금지)과 대한민국 국정원 초안(핵심 2031·2036 고전 단독 금지) 및 KpqC 4종(SMAUG-T·NTRU+·HAETAE·AIMer)을 스키마 변경 없이 수용할 수 있도록 알고리즘 식별자를 추상화한다. | 배포 이미지에서 openssl list -providers -verbose·crypto.getFips()·node scripts/verify-pqc.cjs --runtime --json·ACVP 벡터 통과 및 CBOM 출력을 릴리스 증적으로 보관한다. |
 | 47 | 하이브리드 KEM 컴바이너 구성과 상태 기반 해시 서명 재사용 | 코드 검토 | 하이브리드 KEM 컴바이너는 NIST SP 800-227과 RFC 9629 §5·§7에 따라 입력 순서(ML-KEM 공유 비밀·고전 공유 비밀·암호문·양쪽 공개키)·도메인 분리자·길이를 승인 KDF에 모두 바인딩하고, 공유 비밀을 대칭 키로 직결하거나 한 메시지에서 두 번 쓰지 않으며 복호화 직후 제로화한다. 상태 기반 해시 서명(HSS/XMSS, RFC 9802·SP 800-208)은 서명마다 일회용 키 index를 비행 중 소진 표시로 먼저 예약한 뒤 서명하고, 병렬 워커·백업 복원·컨테이너 재기동이 서명기 상태를 되돌려 OTS를 재사용하지 않도록 단일 서명기·영속 카운터를 강제한다. | 컴바이너 입력 하나(순서 교환·도메인 제거·길이 변조)를 바꾼 결과가 같은 키로 수렴하지 않는지 단위 시험으로 확인하고, HSS/XMSS 서명기에서 동시 요청 2건과 백업 복원 뒤 재서명이 같은 index를 재사용하지 않는지 확인한다. |
 | 48 | 키 묶음·인증서 폐기 서명의 PQC 전환(PKCS#12 PBMAC1·CRL/OCSP 서명 계열) | 외부 증거 | 디스크로 내리는 키 묶음은 RFC 9879의 PBMAC1(PBKDF2 또는 scrypt + HMAC-SHA-256 이상, keyLength 생략 거절)으로 만들고 레거시 PBE-SHA1-3DES 허용 여부를 기록한다. 인증서를 ML-DSA로 바꾼 뒤에도 CRL·OCSP 응답 서명이 RSA/ECDSA로 남으면 폐기 확인 경로가 고전 알고리즘에 묶이므로, 배포하는 CRL·OCSP 응답의 signatureAlgorithm과 nextUpdate 신선도를 함께 증적화한다(RFC 9794 §6 혼합 체인). | 생성한 PKCS#12를 openssl pkcs12 -info로 열어 MAC 알고리즘이 PBMAC1(HMAC-SHA-256 이상)인지 확인하고, 배포 CRL의 서명 계열과 nextUpdate가 전환 계획 안에 있는지 릴리스 증적으로 남긴다. |
+| 49 | PQC 신뢰 앵커·혼합 체인 판정과 키 교환 그룹 핀 | 코드 검토 | PQC 전송은 리프 인증서 하나가 아니라 신뢰 앵커까지 PQ여야 한다(draft-ietf-uta-pqc-app §6.5). PQ 인증서를 고전 CA 아래 두면 PQ 서명 검증은 넘어가도 경로는 고전이므로, 체인 각 인증서의 signatureAlgorithmOid(또는 signature_algorithms_cert)를 승인한 서명 계열(ML-DSA·SLH-DSA)과 대조하고 고전 혼합 체인은 전환기로만 허용한다. 서버 TLS 그룹 목록은 명시적으로 핀한다 — PostgreSQL 18/19 ssl_groups 기본값 X25519:prime256v1은 명시 목록이 OpenSSL 기본을 대체하므로 X25519MLKEM768을 추가해야 하고, Node.js ecdhCurve에도 하이브리드 그룹을 넣는다. 협상된 그룹은 pg_stat_ssl에 칼럼이 없으므로 SQL 조회가 아니라 socket.getEphemeralKeyInfo()·openssl s_client -groups·ssl_exporter serverinfo로 대역 밖에서 증명한다. 라이브러리 버전만 올리는 것으로는 부족하다. | openssl s_client -starttls postgres -groups X25519MLKEM768로 서버가 하이브리드 그룹을 협상하는지, PQC 필수 정책에서 고전 단독 클라이언트가 핸드셰이크 경보로 거절되는지 확인한다. 체인은 각 인증서의 signatureAlgorithmOid와 루트의 알고리즘을 릴리스 증적으로 보관하고, 루프백에서 getEphemeralKeyInfo().name이 X25519MLKEM768인지, 커스텀 checkServerIdentity가 SAN·체인을 여전히 대조하는지 시험한다. |
 
 19·26번의 [풀 연결 재사용 시험](rls-verification.md)은 합성 정책을 사용한다. 서비스 정책은 해당 서비스의 역할과 기대 결과를 넣어 별도로 검사한다. [JS·TS 비교 시험](ts-coverage.md)은 24번의 래퍼 인자 위치를 검증하고, 36번의 TLS 옵션을 포함한 고정 예제에서 버전별 탐지와 수동 검토 결과를 대조한다. 30번의 [잠금 파일과 libpq 증거 검사](dependency-evidence.md)는 별도 보고서를 생성한다. 39–48번의 [PQC 런타임·루프백 TLS·ACVP·CBOM 검증](pqc-verification.md)은 `scripts/verify-pqc.cjs`로 실행한다.
 
@@ -83,4 +84,4 @@ JSON 결과의 각 통제에는 숫자 `categoryId`와 한국어 분류명 `cate
 | 7 | 운영 탐지와 유지관리 | 27–30 | 4 |
 | 8 | 서버 기능과 권한 상승 경로 | 31–34 | 4 |
 | 9 | 전송 암호화·인증·자격증명과 백업 경계 | 35–38 | 4 |
-| 10 | 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 | 39–48 | 10 |
+| 10 | 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 | 39–49 | 11 |
