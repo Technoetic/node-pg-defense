@@ -4,7 +4,7 @@
   <rect width="510" height="504" rx="12" fill="#101B25" stroke="#354A56" stroke-width="1.5" />
   <rect x="0" y="0" width="510" height="3" rx="2" fill="#64EAD0" />
   <text x="21" y="40" fill="#F8FAFC" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="24" font-weight="700">분류별 점검 항목</text>
-  <text x="486" y="39" text-anchor="end" fill="#89F1D8" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="16" font-weight="700">총 48개</text>
+  <text x="486" y="39" text-anchor="end" fill="#89F1D8" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="16" font-weight="700">총 49개</text>
   <text x="86" y="101" text-anchor="start" fill="#F1F6FA" font-family="system-ui, -apple-system, Segoe UI, Malgun Gothic, sans-serif" font-size="18" font-weight="550">SQL 값 바인딩</text>
   <rect x="308" y="90" width="150.00" height="9" rx="4.5" fill="#263945" />
   <rect x="308" y="90" width="56.25" height="9" rx="4.5" fill="#64EAD0" />

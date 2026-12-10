@@ -155,7 +155,7 @@ test('verify-postgres fixture rewrites all 3 queries idempotently and rejects un
   }
 });
 
-test('none of the 48 controls echo source literals into report JSON (zero-leakage sweep)', () => {
+test('none of the 49 controls echo source literals into report JSON (zero-leakage sweep)', () => {
   const examples = [
     ['01', 'db.ts', 'client.query(text)'],
     ['02', 'db.ts', 'const options = {name: "report", text: sql};'],
@@ -205,8 +205,9 @@ test('none of the 48 controls echo source literals into report JSON (zero-leakag
     ['46', 'openssl.cnf', 'default_properties = fips=yes'],
     ['47', 'kem.js', 'const out = combineSecrets(parts, domain);'],
     ['48', 'bundle.js', 'const pfx = createPkcs12(key, cert, passphrase);'],
+    ['49', 'postgresql.conf', "ssl_groups = 'X25519MLKEM768'"],
   ];
-  assert.equal(examples.length, 48);
+  assert.equal(examples.length, 49);
   for (const [id, file, line] of examples) {
     const marker = 'SYNTHETIC_CANARY_TOKEN_' + id;
     const text = file.endsWith('.json')

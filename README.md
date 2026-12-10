@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.15.1"><img src="docs/art/badge-release.svg" alt="릴리스 v0.13.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.15.2"><img src="docs/art/badge-release.svg" alt="릴리스 v0.15.2"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -25,7 +25,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.15.1 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.15.2 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
@@ -94,7 +94,7 @@ pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 
 | 점검 항목의 분포 | 파일을 다루는 명령 |
 | :---: | :---: |
-| <img src="docs/art/controls-by-category.svg" width="420" alt="SQL 값 바인딩 3개, 안전한 데이터 접근 API 3개, 입력 검증 3개, 동적 SQL 처리 7개, DB 권한과 피해 범위 5개, 배포 전 검증 5개, 운영 탐지와 유지관리 4개, 서버 기능과 권한 상승 경로 4개, 전송 암호화·인증·자격증명과 백업 경계 4개, 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 8개"> | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/art/refactor-flow.png"><img src="docs/art/refactor-flow.gif" width="420" alt="check는 미리보기, apply는 원본 보관 후 자동 변환, restore는 필요할 때 최근 자동 변환 복구"></picture> |
+| <img src="docs/art/controls-by-category.svg" width="420" alt="SQL 값 바인딩 3개, 안전한 데이터 접근 API 3개, 입력 검증 3개, 동적 SQL 처리 7개, DB 권한과 피해 범위 5개, 배포 전 검증 5개, 운영 탐지와 유지관리 4개, 서버 기능과 권한 상승 경로 4개, 전송 암호화·인증·자격증명과 백업 경계 4개, 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 11개"> | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/art/refactor-flow.png"><img src="docs/art/refactor-flow.gif" width="420" alt="check는 미리보기, apply는 원본 보관 후 자동 변환, restore는 필요할 때 최근 자동 변환 복구"></picture> |
 | [49개 항목별 적용·확인 방법](docs/controls.md) | [미리보기·적용·복구 명령](#commands) |
 
 </details>

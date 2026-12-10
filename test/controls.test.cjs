@@ -213,8 +213,9 @@ test('all 49 controls can point a reviewer to a benign source or configuration e
     ['46', 'openssl.cnf', 'default_properties = fips=yes'],
     ['47', 'kem.js', 'const out = combineSecrets(parts, domain);'],
     ['48', 'bundle.js', 'const pfx = createPkcs12(key, cert, passphrase);'],
+    ['49', 'postgresql.conf', "ssl_groups = 'X25519MLKEM768'"],
   ];
-  assert.equal(examples.length, 48);
+  assert.equal(examples.length, 49);
   for (const [id, path, line] of examples) {
     const item = byId(assessControls([{ path, text: '\n' + line }]), id);
     assert.equal(item.evidence[0]?.line, 2, id);

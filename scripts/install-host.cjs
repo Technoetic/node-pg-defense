@@ -12,7 +12,7 @@ const skillNames = {
   codex: '$node-pg-defense:node-pg-defense',
 };
 const reviewRequest = [
-  'Review all 48 defense controls for the Node.js and PostgreSQL application in the current directory.',
+  'Review all 49 defense controls for the Node.js and PostgreSQL application in the current directory.',
   'The installer already applied the deterministic edits. Recheck the project and preserve its existing changes.',
   'Use existing policies and code evidence to refactor applicable paths. Ask before choosing missing business or tenant permissions.',
   'Run relevant local tests and report each control, evidence, changes, and open decisions. Use synthetic fixtures for database tests.',

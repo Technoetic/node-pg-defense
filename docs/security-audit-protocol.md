@@ -41,7 +41,7 @@ Enforced mechanically by `node scripts/check-doc-parity.cjs` and `test/integrity
 
 - **CLI flags (`README.md` / `SKILL.md` / `docs/*.md` ↔ `scripts/*.cjs`)**: zero phantom documented flags and zero undocumented public CLI flags.
 - **Emitted error codes (`lib/workspace.cjs` & `scripts/pg-defense.cjs` ↔ `NEXT_LEGAL_STEPS`)**: every emitted CLI error code (`INVALID_OPTIONS`, `INVALID_PROJECT`, `INVALID_MANIFEST`, `MISSING_PG_EVIDENCE`, `FILE_LIMIT_EXCEEDED`, `BUDGET_EXCEEDED`, `GIT_REQUIRED`, `LOCK_PRESENT`, `UNFINISHED_CHANGESET`, `CONFLICT_CHANGED`, `BACKUP_INTEGRITY`, `INVALID_JOURNAL`, `UNSAFE_STATE_DIR`, `UNSAFE_PATH`, `DUPLICATE_TARGET`, `OVERSIZED_EDIT`, `INVALID_APPEND_LINE`) has deterministic recovery guidance, and `SKIP_REASONS` (`symlink`, `not_regular_file`, `oversized`, `binary`, `invalid_utf8`, `unreadable`) stay aligned.
-- **46-control catalogue (`lib/controls.cjs` ↔ `docs/controls.md`)**: every control ID (`01`–`46`), title, and category (`1`–`10`) matches bidirectionally.
+- **49-control catalogue (`lib/controls.cjs` ↔ `docs/controls.md`)**: every control ID (`01`–`49`), title, and category (`1`–`10`) matches bidirectionally.
 - **`SECURITY.md` claims ↔ code & tests**: every cited repo file exists and every core defense module has test coverage.
 
 ## 5. Three-State Coverage Matrix
