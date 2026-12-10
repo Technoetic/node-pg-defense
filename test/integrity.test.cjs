@@ -130,7 +130,7 @@ test('CLI runs cleanly from an unrelated current working directory (relocated-CW
   });
   assert.equal(res.status, 0, res.stderr);
   const data = JSON.parse(res.stdout);
-  assert.equal(data.controls.length, 49);
+  assert.equal(data.controls.length, 55);
   assert.equal(data.summary.plannedEdits, 1);
   assert.equal(fs.existsSync(path.join(foreignCwd, '.node-pg-defense')), false);
 });
@@ -155,7 +155,7 @@ test('verify-postgres fixture rewrites all 3 queries idempotently and rejects un
   }
 });
 
-test('none of the 49 controls echo source literals into report JSON (zero-leakage sweep)', () => {
+test('none of the 55 controls echo source literals into report JSON (zero-leakage sweep)', () => {
   const examples = [
     ['01', 'db.ts', 'client.query(text)'],
     ['02', 'db.ts', 'const options = {name: "report", text: sql};'],
@@ -206,8 +206,14 @@ test('none of the 49 controls echo source literals into report JSON (zero-leakag
     ['47', 'kem.js', 'const out = combineSecrets(parts, domain);'],
     ['48', 'bundle.js', 'const pfx = createPkcs12(key, cert, passphrase);'],
     ['49', 'postgresql.conf', "ssl_groups = 'X25519MLKEM768'"],
+    ['50', 'policy.ts', "const policy = { profile: 'cnsa2', sig: 'ml-dsa-65' };"],
+    ['51', 'cert.ts', "const oid = '1.3.6.1.5.5.7.6.39';"],
+    ['52', 'hpke.ts', 'const hpke = { kemId: 0x0041, aeadId: 0x0003, kdfId: 0x0001 };'],
+    ['53', 'sshd_config', 'KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256'],
+    ['54', 'kms.ts', 'const policy = { allowClassical: true };'],
+    ['55', 'sign.ts', "const alg = 'slh-dsa-sha2-256s';"],
   ];
-  assert.equal(examples.length, 49);
+  assert.equal(examples.length, 55);
   for (const [id, file, line] of examples) {
     const marker = 'SYNTHETIC_CANARY_TOKEN_' + id;
     const text = file.endsWith('.json')

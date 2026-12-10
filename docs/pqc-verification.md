@@ -1,6 +1,6 @@
 # 포스트퀀텀 암호(PQC) 검증과 전환 계약
 
-`scripts/verify-pqc.cjs`는 외부 런타임 의존성 없이 Node.js 내장 `node:crypto`·`node:tls`만으로 **통제 39–49번**의 PQC 런타임 적합성, 로컬 `127.0.0.1` 루프백 TLS 1.3 하이브리드 협상, NIST ACVP 공식 JSON 테스트 벡터 대조, 그리고 프로젝트 오프라인 CBOM(Cryptographic Bill of Materials) 요약을 검증합니다. 외부 호스트나 운영 데이터베이스에 접속하지 않으며 비밀키·원문 소스를 출력하지 않습니다.
+`scripts/verify-pqc.cjs`는 외부 런타임 의존성 없이 Node.js 내장 `node:crypto`·`node:tls`만으로 **통제 39–55번**의 PQC 런타임 적합성, 로컬 `127.0.0.1` 루프백 TLS 1.3 하이브리드 협상, NIST ACVP 공식 JSON 테스트 벡터 대조, 그리고 프로젝트 오프라인 CBOM(Cryptographic Bill of Materials) 요약을 검증합니다. 외부 호스트나 운영 데이터베이스에 접속하지 않으며 비밀키·원문 소스를 출력하지 않습니다.
 
 ## 1. 검증 명령과 옵션
 
@@ -22,7 +22,7 @@ node scripts/verify-pqc.cjs --acvp-prompt "prompt.json" --acvp-expected "expecte
 # 5) 프로젝트 오프라인 PQC CBOM(암호화 자재 명세서) 요약 생성
 node scripts/verify-pqc.cjs --cbom --project "../my-service" --json
 
-# 6) 동봉한 NIST·C2SP·Wycheproof·X-Wing·HPKE 정답 36건을 현재 런타임에서 대조
+# 6) 동봉한 NIST·C2SP·Wycheproof·X-Wing·HPKE 정답 38건을 현재 런타임에서 대조
 node scripts/verify-pqc.cjs --kat --json
 
 # 7) 인증서 서명까지 PQC인 루프백 핸드셰이크(ML-DSA-65 인증서 + X25519MLKEM768)
@@ -41,7 +41,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 
 | 옵션 | 설명 |
 | --- | --- |
-| `--runtime` | 현재 Node.js/OpenSSL 런타임의 `ML-KEM-768`, SP 800-227 하이브리드 컴바이너(입력 순서·도메인 분리자·길이 바인딩, 통제 47)과 OTS index 원장의 재사용·역행 탐지,  **CTX 키 커밋 AEAD**(잘못된 키·변조 태그·변조 AAD 거절), `ML-DSA-65`, `SLH-DSA-SHA2-128s`, `ZeroizingDekCache`, SHA-384 머클 배치 서명과 OpenSSL·Node.js 2026년 패치 범위(`advisoryBaselineAsOf`)를 검증합니다. 옵션을 생략하면 기본 실행됩니다. |
+| `--runtime` | 현재 Node.js/OpenSSL 런타임의 `ML-KEM-768`, SP 800-227 하이브리드 컴바이너(입력 순서·도메인 분리자·길이 바인딩, 통제 47)과 OTS index 원장의 재사용·역행 탐지,  **CTX 키 커밋 AEAD**(잘못된 키·변조 태그·변조 AAD 거절), `ML-DSA-65`, `SLH-DSA-SHA2-128s`, CNSA 2.0 최상위 파라미터셋 `ML-KEM-1024`(암호문 1,568 B)·`ML-DSA-87`(서명 4,627 B, 통제 50), `SLH-DSA-SHA2-192s`(16,224 B)·`SLH-DSA-SHA2-256s`(29,792 B, 통제 55), 폐기 키 재사용 탐지(폐기 원장, 통제 54)와 복합 ML-DSA 서명 계열 판정(통제 51), `ZeroizingDekCache`, SHA-384 머클 배치 서명과 OpenSSL·Node.js 2026년 패치 범위(`advisoryBaselineAsOf`)를 검증합니다. 옵션을 생략하면 기본 실행됩니다. |
 | `--require-native` | 네이티브 PQC API가 없는 구버전 Node.js(예: 22.x)에서 `unsupported-runtime` 대신 종료 코드 `2`로 실패합니다(실제 검증 실패·인자 오류는 종료 코드 `1`). |
 | `--loopback-tls` | 임시 ECDSA P-384 및 (OpenSSL 3.5+ CLI 지원 시) 네이티브 `ML-DSA-65` X.509(`RFC 9881`) 자체 서명 인증서로 `127.0.0.1` 루프백 TLS 1.3 서버를 열어 RFC 10024 하이브리드 3종 협상, 고전 `X25519` 단독 거절, OpenSSL 3.5 `:` 대 `/` HRR 동작, `DEFAULT` 튜플 평탄화 프로브(`CVE-2026-2673`), `TLS_AES_256_GCM_SHA384` 단독 강제, `RFC 9266` `tls-exporter` 클라이언트·서버 일치 및 `draft-ietf-uta-pqc-app` 인증서 MTU 단편화 진단을 실증합니다. `openssl` CLI가 없으면 안전하게 `skipped`를 반환합니다. |
 | `--openssl <path>` | `--loopback-tls`(또는 `--pqc-cert`)에서 임시 인증서 생성에 사용할 `openssl` 실행 파일의 **절대 경로**를 명시합니다(존재하지 않거나 실행할 수 없는 경로는 오류로 중단). |
@@ -52,7 +52,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 | `--verify <file> --signature <b64> --public-key <pem>` | 성적서와 서명을 검증합니다. 공개키가 PQC가 아니거나 본문이 1바이트라도 바뀌면 `ok: false`입니다. |
 | `--consistency <file>` | 같은 성적서의 두 인벤토리(런타임 기본값 `inventory.*`와 CBOM `cbom.*`)에서 **공통 키의 값이 모두 같은지** 대조합니다. 한쪽에만 있는 키는 `onlyInInventory`/`onlyInEvidence`로 따로 보고하며 합의로 세지 않습니다. 결과를 보고하는 모드로, `ok`·`mismatched`로 판단합니다. |
 | `--claim <text> --attestation <file>` | 주장 문장의 숫자가 두 인벤토리에 실제 있는지, 맨 문장(`verified` 등)에 근거 키가 붙었는지 검사합니다. 없는 숫자는 `number-not-in-inventory`로 남고 종료 코드 1입니다. |
-| `--kat` | 7개 코퍼스의 ML-KEM·ML-DSA·SLH-DSA·X-Wing·HPKE-ML-KEM 시험 36건(정상 및 변조 음성 대조 포함)을 출처별로 대조합니다. 전부 일치하면 종료 코드 0, 검증 실패는 1, 필요한 네이티브 연산 미지원은 2입니다. |
+| `--kat` | 8개 코퍼스의 ML-KEM·ML-DSA·SLH-DSA·X-Wing·HPKE-ML-KEM 시험 38건(정상 및 변조 음성 대조 포함)을 출처별로 대조합니다. 전부 일치하면 종료 코드 0, 검증 실패는 1, 필요한 네이티브 연산 미지원은 2입니다. |
 | `--cbom --project <dir>` | 지정한 Node.js + PostgreSQL 패키지의 소스·SQL·인프라 설정을 읽기 전용으로 스캔해 `node-pg-defense/pqc-cbom/v1` JSON 요약을 출력합니다. |
 | `--json` | 기계 판독용 JSON 형식으로 결과를 출력합니다. |
 | `--help` | 지원 옵션과 사용법을 출력합니다. |
@@ -65,18 +65,23 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 - **NIST ML-DSA 6건과 Wycheproof ML-DSA 6건**. FIPS 204 `ML-DSA-44`·`65`·`87` 각각에서 정상 서명(컨텍스트 바인딩 포함)과 정형 변조 서명 음성 대조(`ModifiedSignature` 등)의 실패-폐쇄 거절을 검증합니다. 독립 CI는 고정한 `mldsa-native` 커밋을 `make acvp OPT=0`으로 빌드해 Node.js·C·NIST 3자 일치를 대조합니다. [NIST ML-DSA 사례](../test/fixtures/mldsa-acvp/README.md) · [Wycheproof ML-DSA/HPKE 사례](../vendor/wycheproof-pqc/README.md) · [ML-DSA CI 교차 검증 코드](../scripts/crosscheck-mldsa.cjs)
 - **NIST SLH-DSA 4건**. FIPS 205 양대 해시 계열(`SLH-DSA-SHA2-128s`·`SLH-DSA-SHAKE-128s`)의 정상 서명 및 정형 음성 대조를 검증합니다. [NIST SLH-DSA 사례](../test/fixtures/slhdsa-acvp/README.md)
 - **Wycheproof HPKE-ML-KEM-768 5건**. RFC 9180 + `draft-ietf-hpke-pq`(`ML-KEM-768` + `HKDF-SHA256` + `ChaCha20Poly1305`) 기본 모드 복호화에서 정상 복호화, FIPS 203 암묵적 거부 비밀 기반 봉인(`ImplicitRejection`), 그리고 변조된 `enc`·Poly1305 태그·AAD 음성 대조 거절을 검증합니다. [Wycheproof HPKE 사례](../vendor/wycheproof-pqc/README.md)
+- **HPKE-ML-KEM-1024 + AES-256-GCM 자체 일관성 2건(통제 52)**. 이 조합의 공개 Wycheproof 벡터가 없으므로 고정 시드 키쌍의 캡슐화·역캡슐화 일치, RFC 9180 키 스케줄(`kemId 0x0042`·`kdfId 0x0001`·`aeadId 0x0002`) 봉인·개봉 왕복과 변조 태그 거절을 자체 대조로 검증합니다.
 
 `--runtime`의 `runtime.tls`는 현재 Node.js 프로세스의 TLS 최소·최대 기본 버전과 그룹 선택 방식을 표시합니다. `runtime.advisoryBaselineAsOf`는 내장 공지 기준일을 기록하며, `runtime.advisories`는 내장 OpenSSL 버전을 5개 2026년 공지(`CVE-2026-2673`·`CVE-2026-34182`·`CVE-2026-88823`·`CVE-2026-35190`·`CVE-2026-120665`)와 대조합니다(기존 `runtime.advisory` 호환 필드 유지). `runtime.nodeAdvisories`는 `process.versions.node`를 2026년 10–11월 OpenJS/KISA KNVD 보안 패치 하한(`22.23.5`·`24.22.3`·`26.13.1`)과 비교합니다. 실제 서버 설정과 공급자 백포트는 프로세스 기본값으로 확인할 수 없어 `unknown`으로 표시합니다. [OpenSSL 공지](https://openssl-library.org/news/vulnerabilities-3.5/) · [Node.js 2026-11 보안 공지](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases)
 
 외부 ACVP 파일을 지정하면 지원하는 시험과 기대 결과가 대응해야 합니다. 누락되거나 중복된 식별자, 기대값 불일치, 지원 그룹과 건너뛴 그룹이 섞인 경우에는 CI가 성공하지 않습니다. 전체 공식 파일에는 캡슐화 등 다른 연산도 들어 있으므로 역캡슐화만 검증하려면 문제와 기대 결과에서 동일한 그룹을 선택합니다.
 
-## 2. 표준 바이트 규격과 인프라 임계치 기준 (통제 39–46)
+## 2. 표준 바이트 규격과 인프라 임계치 기준 (통제 39–55)
 
 | 알고리즘 / 그룹 | 표준 · OID / IANA | 공개키 / KeyShare | 암호문 / 서명 | 인프라 임계치 및 실무 규칙 |
 | --- | --- | ---: | ---: | --- |
 | `ML-KEM-768` *(기본)* | FIPS 203 · `2.16.840.1.101.3.4.4.2` | 1,184 B | 1,088 B (ss 32 B) | `raw-seed` 64 B, Node 24.8+/26 PKCS#8 DER 시드 전용(`86 B`), `BYTEA STORAGE EXTERNAL` 권장 |
 | `ML-DSA-65` *(기본)* | FIPS 204 · `2.16.840.1.101.3.4.3.18` | 1,952 B | 3,309 B | **PostgreSQL TOAST(~2,032 B) 및 B-tree v4(2,704 B) 초과** → `STORAGE EXTERNAL` + 코어 `sha256(col)` 생성 컬럼 인덱싱; JWT 시 4,096 B 쿠키 초과 |
 | `SLH-DSA-SHA2-128s` | FIPS 205 · `2.16.840.1.101.3.4.3.20` | 32 B | 7,856 B | 서명 약 `250 ms`(~500배 지연) → 실시간 요청 경로 금지, `worker_threads`/오프라인 배치 워커 격리 |
+| `ML-KEM-1024` *(CNSA 2.0 최상위, 통제 50)* | FIPS 203 · `2.16.840.1.101.3.4.4.3` | 1,568 B | 1,568 B (ss 32 B) | 고가치·NSS 경계 필수; `raw-seed` 64 B, `BYTEA STORAGE EXTERNAL` 권장 |
+| `ML-DSA-87` *(CNSA 2.0 최상위, 통제 50)* | FIPS 204 · `2.16.840.1.101.3.4.3.19` | 2,592 B | 4,627 B | **PostgreSQL TOAST(~2,032 B) 및 B-tree v4(2,704 B) 초과** → `STORAGE EXTERNAL` + 코어 `sha256(col)` 생성 컬럼 인덱싱; JWT 시 4,096 B 쿠키 초과 |
+| `SLH-DSA-SHA2-192s` *(통제 55)* | FIPS 205 · `2.16.840.1.101.3.4.3.22` | 48 B | 16,224 B | 서명 약 `1.1 s` → 오프라인 배치 전용, `BYTEA STORAGE EXTERNAL` + `sha256(col)` 인덱싱; 4 KB 쿠키·소형 HTTP 헤더 불가 |
+| `SLH-DSA-SHA2-256s` *(통제 55)* | FIPS 205 · `2.16.840.1.101.3.4.3.24` | 64 B | 29,792 B | 서명 약 `1.0 s` → 오프라인 배치 전용, `BYTEA STORAGE EXTERNAL` + `sha256(col)` 인덱싱; 4 KB 쿠키·소형 HTTP 헤더 불가 |
 | `X25519MLKEM768` | RFC 10024 · `0x11EC` (4588) | 1,216 B | 1,120 B | TLS 1.3 필수; `ssl_groups`·`ecdhCurve`에서 `KyberDraft` 대신 최종 명칭 사용 |
 | `SecP256r1MLKEM768` | RFC 10024 · `0x11EB` (4587) | 1,249 B | 1,153 B | **양측 모두 FIPS 승인** 조합; FIPS 모드에서는 일반 `X25519` 제거 후 우선 검증 |
 | `SecP384r1MLKEM1024` | RFC 10024 · `0x11ED` (4589) | 1,665 B | 1,665 B | 보안 등급 5(CNSA 2.0/고가치 경계) 강제 시 OpenSSL 3.5 슬래시(`/`) 튜플 적용 |
@@ -91,6 +96,12 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 - **통제 44 (KMS·Vault·HSM·백업 보존):** AWS KMS ML-KEM 잘못된 파라미터명(`KeyEncapsulationAlgorithm` → `EncapsulationAlgorithm: 'ML_KEM'`, `CiphertextBlob` → `SharedSecretCiphertextBlob`), `DecapsulateCommand`의 FIPS 203 암묵적 거부(AEAD 키 확인 누락), `ScheduleKeyDeletionCommand`와 최장 백업·WAL(PITR) 보존 기간 결합.
 - **통제 45 (이벤트 루프·DEK 캐시):** 메인 스레드 동기 `generateKeyPairSync('ml-kem-*'|'ml-dsa-*'|'slh-dsa-*')` 및 동기 `SLH-DSA` 서명 호출(이벤트 루프 정지 위험).
 - **통제 46 (FIPS 140-3·ACVP·국내외 민첩성):** `openssl.cnf`의 `fips=yes` + `fipsmodule.cnf` 누락, FIPS 설정과 `X25519` 병존, OpenSSL `3.5.10` 보안 패치(`CVE-2026-35190`)와 CMVP `#5586`(`3.5.9`) 경계 구분, NIST IR 8547(2030/2035) 및 대한민국 국정원 초안(핵심 2031·2036 고전 단독 금지)·KpqC 4종(`SMAUG-T`·`NTRU+`·`HAETAE`·`AIMer`) 수용을 위한 알고리즘 민첩성 점검.
+- **통제 50 (CNSA 2.0 최상위 파라미터셋):** 고가치·NSS 경계 표식(`cnsa2`·`top-secret`·`high-value`)과 `ML-KEM-768`·`ML-DSA-65` 단독 사용의 대조, 최상위 파라미터셋(`ML-KEM-1024`·`ML-DSA-87`, TLS `SecP384r1MLKEM1024`) 누락. NSA PP-26-4956은 2027-01-01부터 신규 NSS 구매에 CNSA 2.0을 의무화한다.
+- **통제 51 (복합 ML-DSA X.509):** 복합 OID(`1.3.6.1.5.5.7.6` 하위)·`COMPSIG-MLDSA` 표식을 순수 ML-DSA(RFC 9881)와 혼동하는 판정. 복합 서명은 EUF-CMA만 보장하므로 SUF-CMA 민감 용도에는 NOT RECOMMENDED이다.
+- **통제 52 (HPKE-ML-KEM 앱 사용):** `kemId`·`aeadId`·`kdfId` 표식에서 `DHKEM(X25519)`(`kemId 0x0020`) 단독 사용, `ML-KEM-768`(`0x0041`)·`ML-KEM-1024`(`0x0042`) 미지정.
+- **통제 53 (PQ SSH):** `sshd_config`·`ssh_config`의 `KexAlgorithms` 고전 전용(`curve25519-sha256`·`ecdh-sha2-nistp*`·`diffie-hellman-group*`), RFC 10042 하이브리드(`mlkem768x25519-sha256` 등) 누락, `WarnWeakCrypto: no`로 비-PQ 협상 경고 끄기. 외부 증거는 `ssh -Q kex`로 확인한다(OpenSSH 10.0 기본 PQ KEX, 10.1 경고, 10.6 `WarnWeakCrypto` 로깅).
+- **통제 54 (PQC 키 폐기·재캡슐화·고전 폴백 금지):** `allowClassical`·`classicalFallback`·`fallbackToClassical` 등 고전 폴백 허용 표식, 폐기된 PQ 키 재사용. 44번(회전)·48번(CRL)과 달리 "폐기 후 재사용 금지"가 범위이며, 외부 증거는 폐기 원장이다.
+- **통제 55 (SLH-DSA 전 파라미터셋·크기 한계):** `slh-dsa-sha2/shake-192/256[s f]` 사용 시 서명 크기(192s 16,224 B, 256s 29,792 B, f형 최대 49,856 B)·지연·TOAST/B-tree·헤더 한계 미고려.
 
 ## 4. 전환 증거와 성적서 (defect classes, coverage, unresolved)
 
@@ -100,7 +111,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 | --- | --- | --- | --- |
 | `tls-key-exchange` | `loopback-tls` | 측정 | 루프백 TLS 1.3에서 하이브리드 그룹 협상 통과 |
 | `certificate-signature` | `loopback-cert` | 측정 | ML-DSA-65 인증서 + 하이브리드 KEX 루프백 통과 (ECDSA 인증서로의 후퇴는 실패) |
-| `stored-signature` | `kat` | 측정 | 동봉 KAT 36건 전부 일치 |
+| `stored-signature` | `kat` | 측정 | 동봉 KAT 38건 전부 일치 |
 | `runtime-state` | `runtime` | 측정 | 런타임 검사 통과 |
 | `advisory-baseline` | `advisory-baseline` | 진술 | 기준선 `asOf`가 `advisoryBaselineMaxAgeDays`(45일) 이내이고 미래 날짜 아님 |
 | `service-certificate` | `external-evidence` | 미관측 | 운영 서비스 인증서 체인 증적 필요 |

@@ -1,6 +1,6 @@
 {
   "name": "node-pg-defense-local",
-  "description": "Node.js and PostgreSQL query refactoring with a 49-control defensive and PQC review.",
+  "description": "Node.js and PostgreSQL query refactoring with a 55-control defensive and PQC review.",
   "owner": {
     "name": "Technoetic"
   },
@@ -8,8 +8,8 @@
     {
       "name": "node-pg-defense",
       "source": "./",
-      "description": "Refactor Node.js PostgreSQL access and review 49 defense controls including NIST/IETF PQC.",
-      "version": "0.15.2"
+      "description": "Refactor Node.js PostgreSQL access and review 55 defense controls including NIST/IETF PQC.",
+      "version": "0.16.0"
     }
   ]
 }

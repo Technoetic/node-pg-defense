@@ -9,7 +9,7 @@ const test = require('node:test');
 
 const cli = path.resolve(__dirname, '../scripts/verify-pqc.cjs');
 
-test('the offline PQC gate verifies all seven bundled corpora from outside the checkout', () => {
+test('the offline PQC gate verifies all eight bundled corpora from outside the checkout', () => {
   const result = spawnSync(process.execPath, [cli, '--kat', '--json'], {
     cwd: os.tmpdir(),
     encoding: 'utf8',
@@ -24,9 +24,9 @@ test('the offline PQC gate verifies all seven bundled corpora from outside the c
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.equal(report.status, 'pass');
   assert.equal(report.kat.status, 'pass');
-  assert.equal(report.kat.total, 36);
-  assert.equal(report.kat.passed, 36);
-  assert.equal(report.kat.checked, 36);
+  assert.equal(report.kat.total, 38);
+  assert.equal(report.kat.passed, 38);
+  assert.equal(report.kat.checked, 38);
   assert.equal(report.kat.nist.passed, 6);
   assert.equal(report.kat.cctvAndWycheproof.passed, 6);
   assert.equal(report.kat.xwing.passed, 3);
@@ -38,6 +38,11 @@ test('the offline PQC gate verifies all seven bundled corpora from outside the c
   assert.equal(report.kat.wycheproofHpkeMlKem.passed, 5);
   assert.equal(report.kat.wycheproofHpkeMlKem.validPassed, 2);
   assert.equal(report.kat.wycheproofHpkeMlKem.negativeRejected, 3);
+  // Control 52: HPKE-ML-KEM-1024 + AES-256-GCM self-consistency suite (no published vectors).
+  assert.equal(report.kat.selfConsistencyHpkeMlKem1024.algorithm, 'HPKE-ML-KEM-1024');
+  assert.equal(report.kat.selfConsistencyHpkeMlKem1024.passed, 2);
+  assert.equal(report.kat.selfConsistencyHpkeMlKem1024.validPassed, 1);
+  assert.equal(report.kat.selfConsistencyHpkeMlKem1024.negativeRejected, 1);
   assert.equal(report.runtime, undefined);
   assert.doesNotMatch(result.stdout, /[0-9a-f]{64}/i);
 });

@@ -18,7 +18,7 @@ const { buildCbom } = require('../lib/pqc-scan.cjs');
 const { runCctvKat } = require('../lib/cctv-kat.cjs');
 const { runXwingKat } = require('../lib/xwing-kat.cjs');
 const { runWycheproofMlDsaKat } = require('../lib/mldsa-kat.cjs');
-const { runHpkeMlKemKat } = require('../lib/hpke-kat.cjs');
+const { runHpkeMlKemKat, runHpkeMlKem1024Aes256Gcm } = require('../lib/hpke-kat.cjs');
 const { collectPqcRuntimeEvidence } = require('../lib/pqc-runtime-evidence.cjs');
 const { importExpandedMlKemPrivateKey } = require('../lib/mlkem-kat.cjs');
 const transition = require('../lib/pqc-transition-evidence.cjs');
@@ -261,6 +261,40 @@ function verifyOtsLedger(entries) {
     entries: Array.isArray(entries) ? entries.length : 0,
     settled,
     inflight,
+    problems: [...new Set(problems)],
+  };
+}
+
+// Control 54 runtime evidence: a revoked-key ledger. Unlike the OTS ledger (which guards index
+// reuse), this ledger guards key reuse after revocation: any 'use' or 'active' entry for a key
+// that was already revoked is a failure, and a key revoked twice is a ledger error.
+function verifyRevokedKeyLedger(entries) {
+  const revoked = new Set();
+  const problems = [];
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (!entry || typeof entry !== 'object') {
+      problems.push('malformed-entry');
+      continue;
+    }
+    const keyId = entry.keyId;
+    const state = entry.state;
+    if (typeof keyId !== 'string' || !keyId) {
+      problems.push('bad-key-id');
+      continue;
+    }
+    if (state === 'revoked') {
+      if (revoked.has(keyId)) problems.push('key-revoked-twice');
+      revoked.add(keyId);
+    } else if (state === 'use' || state === 'active') {
+      if (revoked.has(keyId)) problems.push('revoked-key-reused');
+    } else {
+      problems.push('unknown-state');
+    }
+  }
+  return {
+    ok: problems.length === 0,
+    entries: Array.isArray(entries) ? entries.length : 0,
+    revoked: revoked.size,
     problems: [...new Set(problems)],
   };
 }
@@ -802,6 +836,78 @@ async function runRuntimeVerification() {
       slhSupported = false;
     }
 
+    // 4b. Control 50 (CNSA 2.0 top parameter set): FIPS 203 ML-KEM-1024 round-trip +
+    // implicit rejection. Ciphertext 1,568 B, shared secret 32 B.
+    let mlKem1024 = { ok: false, ciphertextBytes: 0, implicitRejectionObserved: false };
+    try {
+      const kp1024 = await generateKeyPairAsync('ml-kem-1024');
+      const enc1024 = crypto.encapsulate(kp1024.publicKey);
+      const dec1024 = crypto.decapsulate(kp1024.privateKey, enc1024.ciphertext);
+      const badCt1024 = Buffer.from(enc1024.ciphertext);
+      badCt1024[0] ^= 0x01;
+      const implicit1024 = crypto.decapsulate(kp1024.privateKey, badCt1024);
+      const implicitRejection1024 = implicit1024.length === 32 && !implicit1024.equals(enc1024.sharedKey);
+      mlKem1024 = {
+        ok: dec1024.equals(enc1024.sharedKey) && enc1024.ciphertext.length === 1568 && implicitRejection1024,
+        ciphertextBytes: enc1024.ciphertext.length,
+        implicitRejectionObserved: implicitRejection1024,
+      };
+    } catch {
+      mlKem1024 = { ok: false, ciphertextBytes: 0, implicitRejectionObserved: false };
+    }
+
+    // 4c. Control 50 (CNSA 2.0 top parameter set): FIPS 204 ML-DSA-87 sign/verify +
+    // wrong-context and tampered-signature rejection. Signature 4,627 B.
+    let mlDsa87 = { ok: false, signatureBytes: 0, wrongContextRejected: false, tamperedSignatureRejected: false };
+    try {
+      const kp87 = await generateKeyPairAsync('ml-dsa-87');
+      const sig87 = await signAsync(null, msg, { key: kp87.privateKey, context: ctx });
+      const ok87 = await verifyAsync(null, msg, { key: kp87.publicKey, context: ctx }, sig87);
+      const wrongCtx87 = !(await verifyAsync(null, msg, { key: kp87.publicKey, context: Buffer.from('wrong-ctx', 'utf8') }, sig87));
+      const tampered87 = Buffer.from(sig87);
+      tampered87[0] ^= 0x01;
+      const tamperedRejected87 = !(await verifyAsync(null, msg, { key: kp87.publicKey, context: ctx }, tampered87));
+      mlDsa87 = {
+        ok: ok87 && wrongCtx87 && tamperedRejected87 && sig87.length === 4627,
+        signatureBytes: sig87.length,
+        wrongContextRejected: wrongCtx87,
+        tamperedSignatureRejected: tamperedRejected87,
+      };
+    } catch {
+      mlDsa87 = { ok: false, signatureBytes: 0, wrongContextRejected: false, tamperedSignatureRejected: false };
+    }
+
+    // 4d. Control 55: FIPS 205 SLH-DSA-SHA2-192s / 256s availability + signature sizes
+    // (192s 16,224 B, 256s 29,792 B). SHA2 only, to keep runtime cost bounded.
+    const slhParamCheck = async (name, expectedBytes) => {
+      try {
+        const kp = await generateKeyPairAsync(name);
+        const s = await signAsync(null, msg, { key: kp.privateKey, context: ctx });
+        const ok = await verifyAsync(null, msg, { key: kp.publicKey, context: ctx }, s);
+        return { ok: ok && s.length === expectedBytes, signatureBytes: s.length };
+      } catch {
+        return { ok: false, signatureBytes: 0 };
+      }
+    };
+    const slhDsaSha2192s = await slhParamCheck('slh-dsa-sha2-192s', 16224);
+    const slhDsaSha2256s = await slhParamCheck('slh-dsa-sha2-256s', 29792);
+
+    // 4e. Control 54: a revoked PQ key must never be used again. A deliberately reused key
+    // after revocation proves the ledger detector fires.
+    const revokedLedger = verifyRevokedKeyLedger([
+      { keyId: 'mlkem-1024-key-1', state: 'active' },
+      { keyId: 'mlkem-1024-key-1', state: 'revoked' },
+      { keyId: 'mlkem-1024-key-1', state: 'use' },
+    ]);
+    const revokedKeyReuseDetected =
+      revokedLedger.ok === false && revokedLedger.problems.includes('revoked-key-reused');
+
+    // 4f. Control 51: a composite ML-DSA OID (RFC 10073) classifies as composite, never as
+    // pure ML-DSA (RFC 9881).
+    const compositeFamily = compositeSignatureFamily('1.3.6.1.5.5.7.6.39');
+    const pureFamily = compositeSignatureFamily('2.16.840.1.101.3.4.3.18');
+    const compositeDistinct = compositeFamily === 'composite-ml-dsa' && pureFamily === 'ml-dsa';
+
     // 5. ZeroizingDekCache eviction zeroization check
     const cache = new ZeroizingDekCache(2, 60_000);
     const dek1Ref = cache.set('tenant-1:v1', crypto.randomBytes(32));
@@ -870,6 +976,38 @@ async function runRuntimeVerification() {
         ok: slhSupported,
         signatureBytes: slhSigBytes,
       },
+      // Control 50 runtime evidence: CNSA 2.0 top parameter set (ML-KEM-1024 / ML-DSA-87).
+      mlKem1024: {
+        ok: mlKem1024.ok,
+        ciphertextBytes: mlKem1024.ciphertextBytes,
+        implicitRejectionObserved: mlKem1024.implicitRejectionObserved,
+      },
+      mlDsa87: {
+        ok: mlDsa87.ok,
+        signatureBytes: mlDsa87.signatureBytes,
+        wrongContextRejected: mlDsa87.wrongContextRejected,
+        tamperedSignatureRejected: mlDsa87.tamperedSignatureRejected,
+      },
+      // Control 55 runtime evidence: SLH-DSA 192s / 256s signature sizes.
+      slhDsaSha2192s: {
+        ok: slhDsaSha2192s.ok,
+        signatureBytes: slhDsaSha2192s.signatureBytes,
+      },
+      slhDsaSha2256s: {
+        ok: slhDsaSha2256s.ok,
+        signatureBytes: slhDsaSha2256s.signatureBytes,
+      },
+      // Control 54 runtime evidence: reuse after revocation is detected by the ledger.
+      revokedKeyLedger: {
+        ok: revokedKeyReuseDetected,
+        reuseAfterRevocationDetected: revokedKeyReuseDetected,
+      },
+      // Control 51 runtime evidence: composite ML-DSA is classified apart from pure ML-DSA.
+      compositeSignatureFamily: {
+        ok: compositeDistinct,
+        composite: compositeFamily,
+        pure: pureFamily,
+      },
       zeroizingDekCache: {
         ok: dekCacheEvictionZeroized,
       },
@@ -885,6 +1023,10 @@ async function runRuntimeVerification() {
       ...base,
       status: allPassed ? 'pass' : 'fail',
       checks,
+      // Control 53 external evidence (informational only): the local `ssh -Q kex` list.
+      // It never changes this status — the installed OpenSSH version is an environment
+      // fact, not a property of this repository.
+      sshKex: probeSshKex(),
     };
   } finally {
     for (const buf of [rawSeed, pkcs8Der, sharedKey, decapped, implicitRejectSecret, kX1, kX2, hybridKey1, hybridKey2, mldsaPkcs8]) {
@@ -901,6 +1043,22 @@ const SIGNATURE_FAMILY_OIDS = Object.freeze([
   ['ml-dsa', '2.16.840.1.101.3.4.3.18'],
   ['ml-dsa', '2.16.840.1.101.3.4.3.19'],
   ['ml-dsa', '2.16.840.1.101.3.4.3.20'],
+  // Control 51: RFC 10073 composite ML-DSA OIDs (arc 1.3.6.1.5.5.7.6.*). Verified leaf
+  // numbers: MLDSA44-RSA2048-PSS-SHA256 .37, MLDSA44-RSA2048-PKCS15-SHA256 .38,
+  // MLDSA44-Ed25519-SHA512 .39, MLDSA44-ECDSA-P256-SHA256 .40, MLDSA65-RSA3072-PSS-SHA512 .41,
+  // MLDSA65-ECDSA-P256-SHA512 .45, MLDSA65-Ed25519-SHA512 .48, MLDSA87-ECDSA-P384-SHA512 .49,
+  // MLDSA87-Ed448-SHAKE256 .51, MLDSA87-RSA3072-PSS-SHA512 .52. A composite signature is
+  // EUF-CMA only and must never be counted as pure ML-DSA (RFC 9881).
+  ['composite-ml-dsa', '1.3.6.1.5.5.7.6.37'],
+  ['composite-ml-dsa', '1.3.6.1.5.5.7.6.38'],
+  ['composite-ml-dsa', '1.3.6.1.5.5.7.6.39'],
+  ['composite-ml-dsa', '1.3.6.1.5.5.7.6.40'],
+  ['composite-ml-dsa', '1.3.6.1.5.5.7.6.41'],
+  ['composite-ml-dsa', '1.3.6.1.5.5.7.6.45'],
+  ['composite-ml-dsa', '1.3.6.1.5.5.7.6.48'],
+  ['composite-ml-dsa', '1.3.6.1.5.5.7.6.49'],
+  ['composite-ml-dsa', '1.3.6.1.5.5.7.6.51'],
+  ['composite-ml-dsa', '1.3.6.1.5.5.7.6.52'],
   ['slh-dsa', '2.16.840.1.101.3.4.3.21'],
   ['slh-dsa', '2.16.840.1.101.3.4.3.22'],
   ['slh-dsa', '2.16.840.1.101.3.4.3.23'],
@@ -955,6 +1113,15 @@ function certificateSignatureFamily(cert) {
   return signatureFamily(oid, cert.signatureAlgorithm);
 }
 
+// Control 51: classifies an OID as composite ML-DSA when it sits under the RFC 10073 arc
+// (1.3.6.1.5.5.7.6.*), otherwise falls back to the pure-signature classification. A composite
+// OID never returns 'ml-dsa', so a chain reader cannot mistake it for pure ML-DSA (RFC 9881).
+const COMPOSITE_MLDSA_OID_ARC = '1.3.6.1.5.5.7.6.';
+function compositeSignatureFamily(oid) {
+  if (typeof oid === 'string' && oid.startsWith(COMPOSITE_MLDSA_OID_ARC)) return 'composite-ml-dsa';
+  return signatureFamily(oid, undefined);
+}
+
 const PQC_SIGNATURE_FAMILIES = new Set(['ml-dsa', 'slh-dsa']);
 const CLASSICAL_SIGNATURE_FAMILIES = new Set(['ecdsa', 'rsa', 'rsa-pss', 'eddsa']);
 
@@ -991,6 +1158,42 @@ function chainSignatureFamilies(leaf) {
     classicalIssuer: classicalIntermediate,
     rows,
   };
+}
+
+// Control 53 external evidence: classifies `ssh -Q kex` output (RFC 10042). Pure function so
+// unit tests can feed canned output; probeSshKex runs the binary when available. The result is
+// informational evidence only — it never changes the --runtime pass/fail, because the local
+// OpenSSH version is an environment fact, not a property of this repository.
+const SSH_PQ_KEX_NAMES = new Set([
+  'mlkem768x25519-sha256',
+  'mlkem768nistp256-sha256',
+  'mlkem1024nistp384-sha384',
+  'sntrup761x25519-sha512@openssh.com',
+]);
+function classifySshKex(output) {
+  const names = String(output || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const pq = names.filter((n) => SSH_PQ_KEX_NAMES.has(n));
+  return {
+    available: names.length > 0,
+    total: names.length,
+    pq,
+    hasMlKem768X25519: names.includes('mlkem768x25519-sha256'),
+    hasSntrup761: names.includes('sntrup761x25519-sha512@openssh.com'),
+  };
+}
+function probeSshKex() {
+  try {
+    const res = spawnSync('ssh', ['-Q', 'kex'], { encoding: 'utf8', timeout: 10_000 });
+    if (res.error || typeof res.stdout !== 'string' || res.status !== 0) {
+      return { available: false, reason: 'ssh-unavailable' };
+    }
+    return classifySshKex(res.stdout);
+  } catch {
+    return { available: false, reason: 'ssh-unavailable' };
+  }
 }
 
 function findOpensslBinary(explicitPath) {
@@ -1793,6 +1996,9 @@ function runBundledKnownAnswers() {
     path.join(fixturesRoot, 'slhdsa-acvp', 'expectedResults.json'),
   );
   const wycheproofHpkeMlKem = runHpkeMlKemKat();
+  // Control 52: HPKE-ML-KEM-1024 + AES-256-GCM self-consistency suite (no published
+  // Wycheproof vectors exist for this combination).
+  const selfConsistencyHpkeMlKem1024 = runHpkeMlKem1024Aes256Gcm();
   const suites = [
     nist,
     cctvAndWycheproof,
@@ -1801,6 +2007,7 @@ function runBundledKnownAnswers() {
     wycheproofMlDsa,
     nistSlhDsa,
     wycheproofHpkeMlKem,
+    selfConsistencyHpkeMlKem1024,
   ];
   let status = 'pass';
   if (
@@ -1811,6 +2018,7 @@ function runBundledKnownAnswers() {
     wycheproofMlDsa.total !== 6 ||
     nistSlhDsa.algorithm !== 'SLH-DSA' || nistSlhDsa.total !== 4 ||
     wycheproofHpkeMlKem.total !== 5 ||
+    selfConsistencyHpkeMlKem1024.algorithm !== 'HPKE-ML-KEM-1024' || selfConsistencyHpkeMlKem1024.total !== 2 ||
     suites.some((suite) => !['pass', 'unsupported-runtime'].includes(suite.status) ||
       (suite.status === 'pass' && (suite.checked !== suite.total || suite.passed !== suite.total)))
   ) {
@@ -1830,6 +2038,7 @@ function runBundledKnownAnswers() {
     wycheproofMlDsa,
     nistSlhDsa,
     wycheproofHpkeMlKem,
+    selfConsistencyHpkeMlKem1024,
   };
 }
 
@@ -2019,6 +2228,11 @@ module.exports = {
   verifyOtsLedger,
   pkcs12MacFamily,
   crlSignatureEvidence,
+  verifyOtsLedger,
+  verifyRevokedKeyLedger,
+  compositeSignatureFamily,
+  classifySshKex,
+  probeSshKex,
   parseOptions,
   runRuntimeVerification,
   runLoopbackTlsVerification,
