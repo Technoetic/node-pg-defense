@@ -25,14 +25,14 @@ function pqcControlsFor(text, file) {
   return inspectPqcSecurity(text, file).map((f) => f.control);
 }
 
-test('v0.16.0/v0.17.0: category 10 grows through controls 50–56', () => {
+test('v0.16.0/v0.17.0/v0.18.0: category 10 grows through controls 50–61', () => {
   const report = assessControls([]);
-  assert.equal(report.length, 56);
+  assert.equal(report.length, 61);
   const cat10 = report.filter((c) => c.categoryId === 10);
-  assert.equal(cat10.length, 18);
+  assert.equal(cat10.length, 23);
   assert.deepEqual(
     cat10.map((c) => c.id),
-    ['39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51', '52', '53', '54', '55', '56'],
+    ['39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51', '52', '53', '54', '55', '56', '57', '58', '59', '60', '61'],
   );
   for (const id of ['50', '51', '52', '53', '54', '55']) {
     const item = report.find((c) => c.id === id);

@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.17.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.17.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.18.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.18.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -11,7 +11,7 @@
 **Node.js + PostgreSQL** 프로젝트의 SQL 인젝션 방어를 리팩터링하는 **Antigravity CLI(agy) · Claude Code · Codex** 플러그인입니다. 설치기는 기존 코드에서 단순한 `pg` 조회를 찾아 매개변수 쿼리로 고칩니다. 이어서 에이전트가 프로젝트의 정책과 테스트를 근거로 후속 변경을 적용합니다.
 
 > [!IMPORTANT]
-> **10개 분류의 56개 항목**(SQL 방어·권한·TLS·자격증명 + **NIST FIPS 203/204/205 · RFC 10024/9964/9909/9846/10073/10082/10042 · SP 800-227 · PostgreSQL TOAST/B-tree · AWS KMS ML-KEM · 국정원/KpqC 포스트퀀텀 암호(PQC) · draft-ietf-uta-pqc-app 신뢰 앵커·혼합 체인 · CycloneDX CBOM · CNSA 2.0 최상위 파라미터셋 · KEM MAL-BIND·BUFF 바인딩 · 공개 PEM DoS·TLS 1.2 재협상 차단**)을 점검하며, 설치기가 직접 고치는 범위는 **01번 ‘SQL 본문과 값 분리’의 일부**입니다. 테넌트 간 접근이나 호스트 인증·감사 로그 보존 기간·KMS/FIPS 운영 정책이 필요한 항목은 보고서에 확인할 근거를 남깁니다. [56개 항목과 확인 방법](docs/controls.md)
+> **10개 분류의 61개 항목**(SQL 방어·권한·TLS·자격증명 + **NIST FIPS 203/204/205 · RFC 10024/9964/9909/9846/10073/10082/10042 · SP 800-227 · PostgreSQL TOAST/B-tree · AWS KMS ML-KEM · 국정원/KpqC 포스트퀀텀 암호(PQC) · draft-ietf-uta-pqc-app 신뢰 앵커·혼합 체인 · CycloneDX CBOM · CNSA 2.0 최상위 파라미터셋 · KEM MAL-BIND·BUFF 바인딩 · 공개 PEM DoS·TLS 1.2 재협상 차단 · 백업·WAL PQ 래핑 · ML-DSA 서명 릴리스 · PQ QUIC/DoH/DoT/DoQ · PQ VPN/IPsec · KpqC 식별자·HNDL 인벤토리**)을 점검하며, 설치기가 직접 고치는 범위는 **01번 ‘SQL 본문과 값 분리’의 일부**입니다. 테넌트 간 접근이나 호스트 인증·감사 로그 보존 기간·KMS/FIPS 운영 정책이 필요한 항목은 보고서에 확인할 근거를 남깁니다. [61개 항목과 확인 방법](docs/controls.md)
 
 [설치](#install) · [코드 예시](#example) · [10개 분류](#coverage) · [미리보기와 복구](#commands) · [검증](#verification)
 
@@ -25,7 +25,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.17.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.18.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
@@ -63,7 +63,7 @@ node scripts/install.cjs --host codex --project "../my-service" --start-agent
 | Claude Code | `/node-pg-defense:node-pg-defense` |
 | Codex | `$node-pg-defense:node-pg-defense` |
 
-“이 프로젝트의 56개 항목을 검토하고, 기존 테스트로 확인할 수 있는 변경을 적용해 줘. 운영 증거가 필요한 항목은 따로 표시해 줘”라고 요청할 수 있습니다.
+“이 프로젝트의 61개 항목을 검토하고, 기존 테스트로 확인할 수 있는 변경을 적용해 줘. 운영 증거가 필요한 항목은 따로 표시해 줘”라고 요청할 수 있습니다.
 
 </details>
 
@@ -94,12 +94,12 @@ pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 
 | 점검 항목의 분포 | 파일을 다루는 명령 |
 | :---: | :---: |
-| <img src="docs/art/controls-by-category.svg" width="420" alt="SQL 값 바인딩 3개, 안전한 데이터 접근 API 3개, 입력 검증 3개, 동적 SQL 처리 7개, DB 권한과 피해 범위 5개, 배포 전 검증 5개, 운영 탐지와 유지관리 4개, 서버 기능과 권한 상승 경로 4개, 전송 암호화·인증·자격증명과 백업 경계 4개, 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 18개"> | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/art/refactor-flow.png"><img src="docs/art/refactor-flow.gif" width="420" alt="check는 미리보기, apply는 원본 보관 후 자동 변환, restore는 필요할 때 최근 자동 변환 복구"></picture> |
-| [56개 항목별 적용·확인 방법](docs/controls.md) | [미리보기·적용·복구 명령](#commands) |
+| <img src="docs/art/controls-by-category.svg" width="420" alt="SQL 값 바인딩 3개, 안전한 데이터 접근 API 3개, 입력 검증 3개, 동적 SQL 처리 7개, DB 권한과 피해 범위 5개, 배포 전 검증 5개, 운영 탐지와 유지관리 4개, 서버 기능과 권한 상승 경로 4개, 전송 암호화·인증·자격증명과 백업 경계 4개, 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 23개"> | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/art/refactor-flow.png"><img src="docs/art/refactor-flow.gif" width="420" alt="check는 미리보기, apply는 원본 보관 후 자동 변환, restore는 필요할 때 최근 자동 변환 복구"></picture> |
+| [61개 항목별 적용·확인 방법](docs/controls.md) | [미리보기·적용·복구 명령](#commands) |
 
 </details>
 
-8번 분류 ‘서버 기능과 권한 상승 경로’(31–34번)와 9번 분류 ‘전송 암호화·인증·자격증명과 백업 경계’(35–38번)는 서버 파일·프로그램 실행 SQL, 서버 밖에 닿는 확장·절차 언어, 고위험 역할 속성, ALTER SYSTEM, 하드코딩 DB 자격증명(값 비노출, 패키지 루트나 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `.pgpass`·`pg_service.conf`/`.pg_service.conf`와 `package.json` 스크립트의 `PGPASSWORD` 포함), TLS 비활성화와 검증 우회(`rejectUnauthorized: false`·`sslmode=require` 약화, node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값 포함), `pg_hba.conf`/`postgresql.conf`/`postgresql.auto.conf`/`pgbouncer.ini` 인증·TLS 설정, 논리 복제 슬롯과 비신뢰 `psql` 덤프 메타명령의 줄을 검토 위치로 알려 줍니다. 10번 분류 ‘포스트퀀텀 암호(PQC) 전환과 암호 민첩성’(39–56번)은 RFC 10024 하이브리드 TLS 1.3(`X25519MLKEM768`·`SecP256r1MLKEM768`·`SecP384r1MLKEM1024`)·Kyber draft 그룹·`node-postgres` `connectionString` SSL 덮어쓰기, SCRAM 채널 바인딩과 ML-DSA 인증서(`CVE-2026-54291` 유형)·DB 프록시(`PgBouncer`·`Cloud SQL Auth Proxy`·`RDS Proxy`), SP 800-227 하이브리드 KEM 컴바이너·메모리 제로화(`Buffer.fill(0)`), `pgcrypto` 배제(`CVE-2026-2005`)·TOAST `STORAGE EXTERNAL`·B-tree 2,704 B 해시 인덱스, Pure `ML-DSA`/`SLH-DSA`·RFC 9964 PQ-JWT 4 KB 쿠키 한계, AWS KMS ML-KEM 공식 API(`EncapsulationAlgorithm: 'ML_KEM'`·`SharedSecretCiphertextBlob`)·암묵적 거부·백업/WAL 키 수명주기, 이벤트 루프 비동기 격리, 그리고 FIPS 140-3(`#5586`)·ACVP·CBOM·국정원/KpqC 민첩성 경계를 점검합니다. 50–56번은 CNSA 2.0 최상위 파라미터셋(`ML-KEM-1024`·`ML-DSA-87`), 복합 ML-DSA X.509(RFC 10073·10082), HPKE-ML-KEM 앱 사용, PQ SSH(RFC 10042), PQC 키 폐기·재캡슐화·고전 폴백 금지, `SLH-DSA` 192/256s 크기 한계, 그리고 **56번(KEM MAL-BIND·BUFF 키·서명 바인딩, `RSA_PKCS1_PADDING` 역방향 패딩 오라클 차단, RFC 9846 TLS 1.0/1.1 금지, 암호화 공개 PEM DoS `CVE-2026-143948` 선차단, TLS 1.2 mTLS 재협상 인증 우회 `CVE-2026-143942`·대괄호 IPv6 우회 `CVE-2026-143943` 및 Node.js `22.24.0/24.24.0/26.15.0`·OpenSSL `CVE-2026-84786` 2026-12 공지 기준선)**을 점검합니다. 49번은 PQC 신뢰 앵커부터 판정합니다 — PQ 리프 인증서를 고전 CA 아래 두면 경로는 고전이므로(`draft-ietf-uta-pqc-app` §6.5) 체인 각 인증서의 `signatureAlgorithmOid`를 승인 서명 계열과 대조하고, PostgreSQL 18/19의 기본 `ssl_groups = X25519:prime256v1`이나 명시 고전 그룹 목록, 그룹을 증명하지 않은 상태를 표시하며, `pg_stat_ssl`에 그룹 칼럼이 없어 SQL 조회만으로는 협상 그룹을 증명할 수 없음을 보고합니다. 또한 `package.json`에 고정한 정확한 버전, npm 잠금 파일(`package-lock.json`·`npm-shrinkwrap.json`)과 컨테이너 설정의 이미지 태그를 2023–2026 주요 PostgreSQL·PgBouncer·ORM CVE의 오프라인 패치 하한과 대조합니다. `pnpm-lock.yaml`·`yarn.lock`은 버전 단서로만 읽고 패치 하한과 대조하지 않으므로, pnpm·Yarn 프로젝트는 별도 CI에서 [OSV-Scanner의 잠금 파일 검사 결과](docs/dependency-evidence.md)를 확인할 수 있습니다.
+8번 분류 ‘서버 기능과 권한 상승 경로’(31–34번)와 9번 분류 ‘전송 암호화·인증·자격증명과 백업 경계’(35–38번)는 서버 파일·프로그램 실행 SQL, 서버 밖에 닿는 확장·절차 언어, 고위험 역할 속성, ALTER SYSTEM, 하드코딩 DB 자격증명(값 비노출, 패키지 루트나 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `.pgpass`·`pg_service.conf`/`.pg_service.conf`와 `package.json` 스크립트의 `PGPASSWORD` 포함), TLS 비활성화와 검증 우회(`rejectUnauthorized: false`·`sslmode=require` 약화, node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값 포함), `pg_hba.conf`/`postgresql.conf`/`postgresql.auto.conf`/`pgbouncer.ini` 인증·TLS 설정, 논리 복제 슬롯과 비신뢰 `psql` 덤프 메타명령의 줄을 검토 위치로 알려 줍니다. 10번 분류 ‘포스트퀀텀 암호(PQC) 전환과 암호 민첩성’(39–61번)은 RFC 10024 하이브리드 TLS 1.3(`X25519MLKEM768`·`SecP256r1MLKEM768`·`SecP384r1MLKEM1024`)·Kyber draft 그룹·`node-postgres` `connectionString` SSL 덮어쓰기, SCRAM 채널 바인딩과 ML-DSA 인증서(`CVE-2026-54291` 유형)·DB 프록시(`PgBouncer`·`Cloud SQL Auth Proxy`·`RDS Proxy`), SP 800-227 하이브리드 KEM 컴바이너·메모리 제로화(`Buffer.fill(0)`), `pgcrypto` 배제(`CVE-2026-2005`)·TOAST `STORAGE EXTERNAL`·B-tree 2,704 B 해시 인덱스, Pure `ML-DSA`/`SLH-DSA`·RFC 9964 PQ-JWT 4 KB 쿠키 한계, AWS KMS ML-KEM 공식 API(`EncapsulationAlgorithm: 'ML_KEM'`·`SharedSecretCiphertextBlob`)·암묵적 거부·백업/WAL 키 수명주기, 이벤트 루프 비동기 격리, 그리고 FIPS 140-3(`#5586`)·ACVP·CBOM·국정원/KpqC 민첩성 경계를 점검합니다. 50–56번은 CNSA 2.0 최상위 파라미터셋(`ML-KEM-1024`·`ML-DSA-87`), 복합 ML-DSA X.509(RFC 10073·10082), HPKE-ML-KEM 앱 사용, PQ SSH(RFC 10042), PQC 키 폐기·재캡슐화·고전 폴백 금지, `SLH-DSA` 192/256s 크기 한계, 그리고 **56번(KEM MAL-BIND·BUFF 키·서명 바인딩, `RSA_PKCS1_PADDING` 역방향 패딩 오라클 차단, RFC 9846 TLS 1.0/1.1 금지, 암호화 공개 PEM DoS `CVE-2026-143948` 선차단, TLS 1.2 mTLS 재협상 인증 우회 `CVE-2026-143942`·대괄호 IPv6 우회 `CVE-2026-143943` 및 Node.js `22.24.0/24.24.0/26.15.0`·OpenSSL `CVE-2026-84786` 2026-12 공지 기준선)**을 점검합니다. 57–61번은 백업·WAL 아카이브의 ML-KEM 하이브리드 래핑(고전 `openssl enc aes-*-cbc` 래핑 배제), ML-DSA 서명 릴리스 아티팩트 검증(미서명 아티팩트·해시 전용 검증 거절), QUIC·DoH·DoT·DoQ 연결의 PQC KEM 협상, VPN/IPsec(IKEv2·ESP)의 ML-KEM 하이브리드 KEX, 그리고 KpqC 4종 식별자 매핑과 HNDL 장기 보존 데이터 인벤토리(PQ 보호 여부 보고)를 점검합니다. 49번은 PQC 신뢰 앵커부터 판정합니다 — PQ 리프 인증서를 고전 CA 아래 두면 경로는 고전이므로(`draft-ietf-uta-pqc-app` §6.5) 체인 각 인증서의 `signatureAlgorithmOid`를 승인 서명 계열과 대조하고, PostgreSQL 18/19의 기본 `ssl_groups = X25519:prime256v1`이나 명시 고전 그룹 목록, 그룹을 증명하지 않은 상태를 표시하며, `pg_stat_ssl`에 그룹 칼럼이 없어 SQL 조회만으로는 협상 그룹을 증명할 수 없음을 보고합니다. 또한 `package.json`에 고정한 정확한 버전, npm 잠금 파일(`package-lock.json`·`npm-shrinkwrap.json`)과 컨테이너 설정의 이미지 태그를 2023–2026 주요 PostgreSQL·PgBouncer·ORM CVE의 오프라인 패치 하한과 대조합니다. `pnpm-lock.yaml`·`yarn.lock`은 버전 단서로만 읽고 패치 하한과 대조하지 않으므로, pnpm·Yarn 프로젝트는 별도 CI에서 [OSV-Scanner의 잠금 파일 검사 결과](docs/dependency-evidence.md)를 확인할 수 있습니다.
 
 | 처리 방식 | 적용할 수 있는 범위 |
 | --- | --- |
@@ -196,14 +196,14 @@ node scripts/verify-pqc.cjs --runtime --json
 node scripts/verify-postgres.cjs --help
 ```
 
-두 번째 명령은 문서↔코드 양방향 CLI 플래그·오류 코드·56개 통제 목록·`SECURITY.md` 일치를 검증합니다([적대적 보안 감사 규약](docs/security-audit-protocol.md)). 세 번째 명령은 현재 Node.js 런타임의 네이티브 PQC(`ML-KEM-768`·`ML-KEM-1024`·`ML-DSA-65`·`ML-DSA-87`·`SLH-DSA` 128s·192s·256s), SP 800-227 하이브리드 컴바이너, 제로화 DEK 캐시 및 SHA-384 머클 배치 서명을 검증합니다([PQC 검증 계약](docs/pqc-verification.md)). 네 번째 명령은 일회용 PostgreSQL에서 변환 결과를 대조하는 방법을 안내합니다(`--disposable <postgres-url>`과 `--pg-module <pg-path>`로 대상 DB와 드라이버 경로를 명시). 테스트 DB와 드라이버를 명시하면 변환된 쿼리를 세션 임시 테이블에서 실행합니다. 일반 이름·따옴표·빈 문자열·역슬래시·공백·유니코드·문자열 강제 변환(`null`·`undefined`)·없는 이름과 다중 `AND` 조건(값 하나에 인젝션 페이로드를 넣은 경우 포함)은 결과 행을 매개변수 기준 쿼리와 기대한 행 ID에 비교하고, SQL 인젝션 페이로드 3개는 기준 쿼리 없이 결과가 0행인지와 실행 뒤 시드 행 8개가 모두 남아 있는지만 확인합니다. [GitHub Actions 검증 기록](https://github.com/Technoetic/node-pg-defense/actions/workflows/verify.yml) · [보안 정책](SECURITY.md) · [공개 참고 출처](docs/references.md)
+두 번째 명령은 문서↔코드 양방향 CLI 플래그·오류 코드·61개 통제 목록·`SECURITY.md` 일치를 검증합니다([적대적 보안 감사 규약](docs/security-audit-protocol.md)). 세 번째 명령은 현재 Node.js 런타임의 네이티브 PQC(`ML-KEM-768`·`ML-KEM-1024`·`ML-DSA-65`·`ML-DSA-87`·`SLH-DSA` 128s·192s·256s), SP 800-227 하이브리드 컴바이너, 제로화 DEK 캐시 및 SHA-384 머클 배치 서명을 검증합니다([PQC 검증 계약](docs/pqc-verification.md)). 네 번째 명령은 일회용 PostgreSQL에서 변환 결과를 대조하는 방법을 안내합니다(`--disposable <postgres-url>`과 `--pg-module <pg-path>`로 대상 DB와 드라이버 경로를 명시). 테스트 DB와 드라이버를 명시하면 변환된 쿼리를 세션 임시 테이블에서 실행합니다. 일반 이름·따옴표·빈 문자열·역슬래시·공백·유니코드·문자열 강제 변환(`null`·`undefined`)·없는 이름과 다중 `AND` 조건(값 하나에 인젝션 페이로드를 넣은 경우 포함)은 결과 행을 매개변수 기준 쿼리와 기대한 행 ID에 비교하고, SQL 인젝션 페이로드 3개는 기준 쿼리 없이 결과가 0행인지와 실행 뒤 시드 행 8개가 모두 남아 있는지만 확인합니다. [GitHub Actions 검증 기록](https://github.com/Technoetic/node-pg-defense/actions/workflows/verify.yml) · [보안 정책](SECURITY.md) · [공개 참고 출처](docs/references.md)
 
 <details>
 <summary><strong>저장소 구조</strong></summary>
 
 ```text
 node-pg-defense/  ← 플러그인 저장소
-├── docs/         ← 56개 방어 항목과 확인 방법
+├── docs/         ← 61개 방어 항목과 확인 방법
 ├── lib/          ← 소스 분석·자동 변환·복구
 ├── scripts/      ← 설치·점검·PostgreSQL 검증 명령
 ├── skills/       ← 에이전트의 점검·리팩터링 지침

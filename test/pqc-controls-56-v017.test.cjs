@@ -276,7 +276,7 @@ test('v0.17.0: advisoryVintage, ADVISORY_NOT_ANSWERED, buildReadinessGate, and C
   fs.writeFileSync(path.join(dir, 'Dockerfile'), `FROM node:24.23.0-alpine # ${canary}\n`);
   fs.writeFileSync(path.join(dir, 'tls.js'), `const o = { padding: crypto.constants.RSA_PKCS1_PADDING }; // ${canary}\n`);
   const report = runDefense('check', dir);
-  assert.equal(report.controls.length, 56);
+  assert.equal(report.controls.length, 61);
   assert.equal(report.advisoryVintage.asOf, '2026-12-11');
   assert.ok(report.findings.some((f) => f.control === '30' && /CVE-2026-143942/.test(f.message)));
   assert.ok(report.findings.some((f) => f.control === '56'));

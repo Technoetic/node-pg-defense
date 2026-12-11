@@ -293,7 +293,7 @@ test('end-to-end check + CBOM scans edge/crypto configs and never leaks raw valu
   fs.writeFileSync(path.join(dir, 'private.yaml'), 'should_not_be_scanned: true\n');
 
   const report = runDefense('check', dir);
-  assert.equal(report.controls.length, 56);
+  assert.equal(report.controls.length, 61);
   assert.ok(!JSON.stringify(report).includes(canary), 'canary leaked into report JSON');
   assert.ok(report.findings.some((f) => f.control === '39' && f.file === 'postgresql.conf'));
   assert.ok(report.findings.some((f) => f.control === '42' && f.file === 'schema.sql'));

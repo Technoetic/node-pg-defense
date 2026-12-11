@@ -1,6 +1,6 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense `v0.17.0`의 56개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+Node PG Defense `v0.18.0`의 61개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
 
 ## v0.17.0 통제 56·Node.js 2026-12 공지·KEM/BUFF 바인딩 근거
 
@@ -13,6 +13,16 @@ Node PG Defense `v0.17.0`의 56개 통제와 검증 절차에 사용한 공개 1
 | 56 · 역방향 패딩 오라클 | [Reverse-Bleichenbacher Attack (ePrint 2026/2414)](https://eprint.iacr.org/2026/2414) | 레거시 `RSA_PKCS1_PADDING` 사용 시 약 1,801회 질의 복구 위험 탐지 및 `RSA_PKCS1_OAEP_PADDING`/ML-KEM 전환 안내(`lib/pqc-scan.cjs`) |
 | 39, 43, 51, 55, 56 · IETF 2026 최종 RFC | [RFC 9846 (TLS 1.3)](https://www.rfc-editor.org/info/rfc9846) · [RFC 9909 (SLH-DSA X.509)](https://www.rfc-editor.org/info/rfc9909) · [RFC 9814 (SLH-DSA CMS)](https://www.rfc-editor.org/info/rfc9814) · [RFC 9882 (ML-DSA CMS)](https://www.rfc-editor.org/info/rfc9882) | TLS 1.0/1.1 금지(`RFC 9846`), CBOM IETF 최종 표준 기준선 확장(`lib/pqc-scan.cjs`), NIST CSOR/RFC 9909 OID 표 오류 수정(`.20`–`.31` `slh-dsa`, `.32`–`.34` `hash-ml-dsa`, `scripts/verify-pqc.cjs`) |
 | 보고서 설계 계약 | [BioQ API Docs (`/variant`·`/cooccur`·`/ot_stage_basis`)](https://bioq.bio/docs) · [AstroQ API Docs (`openapi.json`)](https://astroq.ai3discovery.com/docs) | 외부 런타임 호출·코드 복사 없이 출력 계약만 참고: 오프라인 공지 기준선의 신선도·미답변 선언(`advisoryVintage`·`ADVISORY_NOT_ANSWERED`), 전환 주장 허용 대 서술 요약 분리(`buildReadinessGate`: `claimAllowed` vs `descriptiveClaimAllowed`), AST 200,000단계 상한 도달 시 명시적 보고(`lib/advisories.cjs`, `lib/pqc-transition-evidence.cjs`, `lib/pqc-scan.cjs`) |
+
+## v0.18.0 통제 57–61 근거
+
+| 적용 범위 | 공개 출처 | 사용 맥락 |
+| --- | --- | --- |
+| 57 · 백업·WAL PQ 래핑 | [NIST SP 800-227 (Draft, Hybrid Key Establishment)](https://csrc.nist.gov/pubs/sp/800/227/draft) · [PostgreSQL — Continuous Archiving and Point-in-Time Recovery (PITR)](https://www.postgresql.org/docs/current/continuous-archiving.html) | 백업·WAL 아카이브 DEK 래핑을 ML-KEM 하이브리드 봉투 암호화(AES-256-GCM + ML-KEM-768/1024, SP 800-227 컴바이너)로 판정한다. `archive_command`·`pg_basebackup` 경로의 고전 전용 `openssl enc aes-*-cbc` 래핑을 탐지하고(`lib/pqc-scan.cjs`), 런타임 래핑 봉인·개봉과 변조 거절을 검증한다(`scripts/verify-pqc.cjs`, `verifyBackupWalWrapping`). 키 수명주기 자체는 44번 범위이다 |
+| 58 · 서명된 릴리스 | [NIST FIPS 204 (ML-DSA)](https://csrc.nist.gov/publications/detail/fips/204/final) | 릴리스 아티팩트는 ML-DSA-65/87 Pure 모드 서명 + `SHA256SUMS` 해시 목록으로 서명하고 설치 전에 둘 다 검증한다([서명 절차](release-signing.md)). 미서명 아티팩트 내려받기와 해시 전용 검증을 탐지하고(`lib/pqc-scan.cjs`), 런타임 매니페스트 서명·검증과 변조 거절을 검증한다(`scripts/verify-pqc.cjs`, `verifyReleaseSigning`) |
+| 59 · PQ QUIC·DoH·DoT·DoQ | [IETF RFC 9000 (QUIC)](https://www.rfc-editor.org/info/rfc9000) · [RFC 8484 (DNS over HTTPS)](https://www.rfc-editor.org/info/rfc8484) · [RFC 7858 (DNS over TLS)](https://www.rfc-editor.org/info/rfc7858) · [RFC 9250 (DNS over QUIC)](https://www.rfc-editor.org/info/rfc9250) · [RFC 10024 (PQ/T Hybrid Key Agreement for TLS 1.3)](https://www.rfc-editor.org/rfc/rfc10024.html) | QUIC·DoH·DoT·DoQ 연결이 TLS 1.3 하이브리드 그룹(`X25519MLKEM768`·`SecP256r1MLKEM768`·`SecP384r1MLKEM1024`)으로 PQC KEM을 협상하는지 판정한다. JS/TS 설정은 `lib/pqc-scan.cjs`와 `lib/js-scan.cjs`가 함께 탐지한다 |
+| 60 · PQ VPN·IPsec | [IETF RFC 7296 (IKEv2)](https://www.rfc-editor.org/info/rfc7296) | VPN/IPsec(IKEv2·ESP) 제안이 ML-KEM 하이브리드 KEX를 쓰는지 판정한다. `ipsec.conf`·`strongswan.conf`·`swanctl.conf`의 `ike`/`esp`/`proposals` 값에서 고전 DH/ECDH(`modp`·`ecp`·`diffie-hellman-group`) 전용을 탐지한다(`lib/pqc-scan.cjs`, `lib/workspace.cjs` 스캔 범위) |
+| 61 · KpqC 식별자·HNDL 인벤토리 | [NIST IR 8547 (Transition to Post-Quantum Cryptography Standards, Final 2026-10-27)](https://csrc.nist.gov/pubs/ir/8547/final) | KpqC 4종(`SMAUG-T`·`NTRU+`·`HAETAE`·`AIMer`)을 NIST 대응 식별자(ML-KEM·ML-DSA)에 매핑하고(`lib/pqc-runtime-evidence.cjs`), HNDL 대상 장기 보존 데이터(백업·WAL 아카이브·감사 로그)를 인벤토리로 목록화해 `pg-defense check` 출력에 PQ 보호 여부를 보고한다(`scripts/pg-defense.cjs`, `buildHndlInventory`). IR 8547의 전환 일정(2030 폐지 예고·2035 금지)은 46번과 공유한다 |
 
 ## v0.16.0 통제 50–55 근거
 

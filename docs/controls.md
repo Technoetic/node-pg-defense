@@ -1,4 +1,4 @@
-# Node.js + PostgreSQL 방어 통제 56개
+# Node.js + PostgreSQL 방어 통제 61개
 
 보고서는 분석기에 전달한 프로젝트 파일을 대상으로 각 통제의 적용 방법과 확인 방법을 반환한다. `evidence`에는 해당 위치를 열어 볼 수 있는 상대 경로, 1부터 시작하는 줄 번호, 고정된 짧은 설명만 담는다. 같은 파일의 같은 줄은 한 번만 표시하며, 각 통제에 최대 다섯 곳을 제공한다. 각 통제가 참고한 공식 문서·프로젝트·논문·보안 공지 목록은 [공개 참고 출처](references.md)에 정리했다.
 
@@ -73,8 +73,13 @@
 | 54 | PQC 키 폐기·재캡슐화와 고전 폴백 금지 | 외부 증거 | 손상·폐기된 PQ 키는 CRL·폐기 원장에 기록하고 폐기 뒤 재사용하지 않는다(44번 회전·48번 CRL과 달리 "폐기 후 재사용 금지"가 이 통제의 범위). ML-KEM 키 교체는 재캡슐화로 수행하고, 알고리즘 폐기 시 고전 알고리즘으로의 폴백(allowClassical 등)을 금지한다. 킬스위치(전환 중단·구 키 무효화) 절차와 책임자를 문서화한다. | 폐기 원장에서 폐기된 키 ID의 재사용이 탐지되는지, 고전 폴백 허용 설정이 없는지, 재캡슐화 뒤 구 키로 복호화되지 않는지 확인한다. |
 | 55 | SLH-DSA 전 파라미터셋과 서명 크기 한계 | 코드 검토 | SLH-DSA 192/256 파라미터셋을 쓸 때는 서명 크기(192s 16,224 B, 256s 29,792 B, f형은 최대 49,856 B)와 서명 지연을 예산에 넣는다. 대형 서명은 BYTEA STORAGE EXTERNAL로 저장하고 직접 B-tree 인덱스 대신 sha256 생성 컬럼으로 인덱싱하며, HTTP 헤더·쿠키·TOAST 한계를 함께 확인한다(FIPS 205 12개 파라미터셋 전체는 ACVP로 검증). | SLH-DSA-SHA2-192s·256s 서명·검증이 scripts/verify-pqc.cjs --runtime에서 통과하고, 서명 바이트(16,224·29,792 B)가 저장·전송 한계 안에 드는지 확인한다. |
 | 56 | PQC 키·서명 바인딩(KEM MAL-BIND·BUFF), PEM DoS와 TLS 1.2 재협상 차단 | 코드 검토 | 하이브리드 KEM 컴바이너는 Cremers 등(ePrint 2023/1933)의 MAL-BIND·LEAK-BIND 기준에 따라 공개키(ek)와 암호문(ct)을 KDF에 모두 바인딩하고, 복합 PQC 서명(RFC 10073·10082)은 두 구성 요소가 모두 통과하는 엄격 AND 검증과 BUFF(ePrint 2020/1525) 서명자 공개키 컨텍스트 바인딩을 적용한다. 비신뢰 공개키 PEM은 createPublicKey·verify·publicEncrypt 호출 전에 Proc-Type: 4,ENCRYPTED·DEK-Info 헤더를 거절해 이벤트 루프 정지(CVE-2026-143948)를 막고, requestCert: true + rejectUnauthorized: false 조합은 TLS 1.3(RFC 9846)으로 고정해 TLS 1.2 재협상 인증 우회(CVE-2026-143942)와 RSA_PKCS1_PADDING 역방향 패딩 오라클(ePrint 2026/2414)을 제거한다. | scripts/verify-pqc.cjs --runtime에서 KEM pk/ct 치환 거절, 복합 서명 엄격 AND·BUFF 컨텍스트 바인딩, 암호화 공개 PEM 선차단, RFC 9909 SLH-DSA OID 분류가 모두 통과하고 Node.js 22.24.0/24.24.0/26.15.0 이상인지 확인한다. |
+| 57 | 백업·WAL PQ 래핑(하이브리드 ML-KEM 봉투 암호화) | 코드 검토 | 백업(pg_basebackup)·WAL 아카이브(archive_command, wal-g, pgBackRest, barman) 경로의 암호화 래핑을 ML-KEM 하이브리드 봉투 암호화(AES-256-GCM + ML-KEM-768/1024 래핑 DEK, SP 800-227 컴바이너)로 적용하고 openssl enc aes-*-cbc 같은 고전 대칭 래핑만 쓰지 않는다. 44번이 백업·WAL 키 수명주기(회전·보존·폐기)를 다루는 것과 달리 이 통제는 래핑 알고리즘 자체(PQ 여부)만 판정한다. | scripts/verify-pqc.cjs --runtime에서 ML-KEM 하이브리드 래핑 봉인·개봉이 통과하고, 백업·WAL 아카이브 명령에 고전 전용 래핑이 없는지 확인한다. |
+| 58 | 서명된 릴리스(ML-DSA 릴리스 아티팩트 서명 검증) | 코드 검토 | 릴리스 아티팩트는 ML-DSA-65/87 서명과 SHA256SUMS 해시 목록으로 서명하고(docs/release-signing.md), 설치·배포 전에 서명과 해시를 모두 검증한다. 미서명 아티팩트 사용과 해시만으로 확인하는 검증은 거절한다. 서명 검증은 ML-DSA Pure 모드(sign/verify 첫 인자 null, 업무별 context)로 수행한다. | ML-DSA 서명 검증이 scripts/verify-pqc.cjs --runtime에서 통과하고, 릴리스 절차(docs/release-signing.md)대로 서명·해시 검증이 기록되는지 확인한다. |
+| 59 | PQ QUIC·DoH·DoT·DoQ(PQC KEM 전송) | 코드 검토 | QUIC(HTTP/3)·DNS-over-HTTPS(DoH)·DNS-over-TLS(DoT)·DNS-over-QUIC(DoQ) 연결은 TLS 1.3 하이브리드 그룹(X25519MLKEM768·SecP256r1MLKEM768·SecP384r1MLKEM1024)으로 PQC KEM을 협상하고 고전 TLS만 쓰는 설정을 쓰지 않는다. DNS 쿼리 자체가 평문으로 남지 않도록 DoH/DoT/DoQ 중 하나를 고정하고, QUIC의 0-RTT 재전송 구간에도 하이브리드 그룹을 적용한다. | QUIC·DoH·DoT·DoQ 연결 설정에 하이브리드 그룹이 있고 고전 전용 그룹이 없는지, 협상 그룹이 루프백·패킷 캡처로 증명되는지 확인한다. |
+| 60 | PQ VPN·IPsec(PQC KEM 키 교환) | 코드 검토 | VPN/IPsec(IKEv2·ESP)은 ML-KEM 하이브리드 KEX를 쓰고 고전 DH/ECDH(modp·ecp·diffie-hellman-group)만 쓰는 ike/esp 제안을 제거한다. ipsec.conf·strongswan.conf·swanctl.conf의 ike/esp 제안에 ML-KEM 하이브리드 그룹이 있는지 확인하고, 고전 전용 제안을 남긴 터널은 HNDL 수집 대상으로 인벤토리에 기록한다. | ipsec.conf·strongswan.conf·swanctl.conf의 ike/esp 제안에 ML-KEM 하이브리드 KEX가 있고 고전 전용 DH 그룹이 없는지, 실제 협상(SA)이 PQ 하이브리드인지 확인한다. |
+| 61 | KpqC 식별자 매핑과 HNDL 장기 보존 인벤토리 | 외부 증거 | KpqC 4종(SMAUG-T·NTRU+·HAETAE·AIMer) 식별자를 NIST 식별자(ML-KEM·ML-DSA·SLH-DSA)와 함께 매핑표에 기록하고(lib/pqc-runtime-evidence.cjs), HNDL(지금 수집하고 나중에 해독) 대상 장기 보존 데이터(백업·WAL 아카이브·감사 로그 등)를 인벤토리로 목록화해 PQ 보호 여부를 pg-defense check 출력에 보고한다. 보존 기간이 긴 데이터부터 PQ 래핑 전환 우선순위를 정한다. | lib/pqc-runtime-evidence.cjs의 KpqC 매핑과 pg-defense check의 HNDL 인벤토리 섹션에 장기 보존 대상과 PQ 보호 여부가 나오는지 확인한다. |
 
-19·26번의 [풀 연결 재사용 시험](rls-verification.md)은 합성 정책을 사용한다. 서비스 정책은 해당 서비스의 역할과 기대 결과를 넣어 별도로 검사한다. [JS·TS 비교 시험](ts-coverage.md)은 24번의 래퍼 인자 위치를 검증하고, 36번의 TLS 옵션을 포함한 고정 예제에서 버전별 탐지와 수동 검토 결과를 대조한다. 30번의 [잠금 파일과 libpq 증거 검사](dependency-evidence.md)는 별도 보고서를 생성한다. 39–56번의 [PQC 런타임·루프백 TLS·ACVP·CBOM 검증](pqc-verification.md)은 `scripts/verify-pqc.cjs`로 실행한다.
+19·26번의 [풀 연결 재사용 시험](rls-verification.md)은 합성 정책을 사용한다. 서비스 정책은 해당 서비스의 역할과 기대 결과를 넣어 별도로 검사한다. [JS·TS 비교 시험](ts-coverage.md)은 24번의 래퍼 인자 위치를 검증하고, 36번의 TLS 옵션을 포함한 고정 예제에서 버전별 탐지와 수동 검토 결과를 대조한다. 30번의 [잠금 파일과 libpq 증거 검사](dependency-evidence.md)는 별도 보고서를 생성한다. 39–61번의 [PQC 런타임·루프백 TLS·ACVP·CBOM 검증](pqc-verification.md)은 `scripts/verify-pqc.cjs`로 실행한다.
 
 ## 분류별 번호
 
@@ -91,4 +96,4 @@ JSON 결과의 각 통제에는 숫자 `categoryId`와 한국어 분류명 `cate
 | 7 | 운영 탐지와 유지관리 | 27–30 | 4 |
 | 8 | 서버 기능과 권한 상승 경로 | 31–34 | 4 |
 | 9 | 전송 암호화·인증·자격증명과 백업 경계 | 35–38 | 4 |
-| 10 | 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 | 39–56 | 18 |
+| 10 | 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 | 39–61 | 23 |

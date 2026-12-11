@@ -311,6 +311,102 @@ async function verifyCompositeAndBuffBinding() {
   return { ok: Object.values(controls).every(Boolean), controls };
 }
 
+// Control 57 (v0.18.0): ML-KEM hybrid wrapping for backup/WAL archives. A synthetic
+// backup DEK is sealed with a wrapping key derived from an ML-KEM-768 encapsulation
+// (SP 800-227 style: the KEM shared secret and ciphertext both feed the KDF, with a
+// backup-specific domain separator) under AES-256-GCM, then unsealed; a tampered tag
+// and a tampered ciphertext must both be rejected, and the wrapping key is zeroized.
+async function verifyBackupWalWrapping() {
+  const kp = await generateKeyPairAsync('ml-kem-768');
+  const encap = crypto.encapsulate(kp.publicKey);
+  const wrapKey = crypto
+    .createHash('sha3-256')
+    .update(encap.sharedKey)
+    .update(encap.ciphertext)
+    .update(Buffer.from('NODE-PG-DEFENSE-BACKUP-WAL-WRAP-v1', 'utf8'))
+    .digest();
+  const dek = crypto.randomBytes(32);
+  const iv = crypto.randomBytes(12);
+  const aad = Buffer.from('backup-wal|pg_basebackup|archive_command', 'utf8');
+  const cipher = crypto.createCipheriv('aes-256-gcm', wrapKey, iv);
+  cipher.setAAD(aad);
+  const wrapped = Buffer.concat([cipher.update(dek), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const decipher = crypto.createDecipheriv('aes-256-gcm', wrapKey, iv);
+  decipher.setAAD(aad);
+  decipher.setAuthTag(tag);
+  const unwrapped = Buffer.concat([decipher.update(wrapped), decipher.final()]);
+  const roundTripOk = unwrapped.equals(dek);
+  const badTag = Buffer.from(tag);
+  badTag[0] ^= 0x01;
+  let tamperedTagRejected = false;
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', wrapKey, iv);
+    d.setAAD(aad);
+    d.setAuthTag(badTag);
+    Buffer.concat([d.update(wrapped), d.final()]);
+  } catch {
+    tamperedTagRejected = true;
+  }
+  const badCt = Buffer.from(wrapped);
+  badCt[0] ^= 0x01;
+  let tamperedCiphertextRejected = false;
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', wrapKey, iv);
+    d.setAAD(aad);
+    d.setAuthTag(tag);
+    Buffer.concat([d.update(badCt), d.final()]);
+  } catch {
+    tamperedCiphertextRejected = true;
+  }
+  const decapped = crypto.decapsulate(kp.privateKey, encap.ciphertext);
+  const kemRoundTripOk = decapped.equals(encap.sharedKey);
+  for (const buf of [wrapKey, dek, unwrapped, decapped]) buf.fill(0);
+  return {
+    ok: roundTripOk && tamperedTagRejected && tamperedCiphertextRejected && kemRoundTripOk,
+    ciphertextBytes: encap.ciphertext.length,
+    wrappedDekBytes: wrapped.length,
+    tamperedTagRejected,
+    tamperedCiphertextRejected,
+    kemRoundTripOk,
+  };
+}
+
+// Control 58 (v0.18.0): ML-DSA signed-release verification. A synthetic release manifest
+// (version line + SHA256SUMS-style hash list, docs/release-signing.md) is signed with
+// ML-DSA-65 in Pure mode (sign/verify first argument null, release-specific context);
+// verification must pass, and a wrong context, a tampered signature, or a tampered
+// manifest must all be rejected. A hash list alone never authenticates the publisher.
+async function verifyReleaseSigning() {
+  const kp = await generateKeyPairAsync('ml-dsa-65');
+  const manifest = Buffer.from(
+    'node-pg-defense v0.18.0\nSHA256SUMS: <redacted>  node-pg-defense-v0.18.0.tar.gz\n',
+    'utf8',
+  );
+  const ctx = Buffer.from('node-pg-defense-release-signing-v1', 'utf8');
+  const sig = await signAsync(null, manifest, { key: kp.privateKey, context: ctx });
+  const ok = await verifyAsync(null, manifest, { key: kp.publicKey, context: ctx }, sig);
+  const wrongCtxRejected = !(await verifyAsync(
+    null,
+    manifest,
+    { key: kp.publicKey, context: Buffer.from('wrong-release-ctx', 'utf8') },
+    sig,
+  ));
+  const badSig = Buffer.from(sig);
+  badSig[0] ^= 0x01;
+  const tamperedSigRejected = !(await verifyAsync(null, manifest, { key: kp.publicKey, context: ctx }, badSig));
+  const badManifest = Buffer.from(manifest);
+  badManifest[badManifest.length - 2] ^= 0x01;
+  const tamperedManifestRejected = !(await verifyAsync(null, badManifest, { key: kp.publicKey, context: ctx }, sig));
+  return {
+    ok: ok && wrongCtxRejected && tamperedSigRejected && tamperedManifestRejected,
+    signatureBytes: sig.length,
+    wrongContextRejected: wrongCtxRejected,
+    tamperedSignatureRejected: tamperedSigRejected,
+    tamperedManifestRejected,
+  };
+}
+
 // An OTS index ledger is the only durable proof that a stateful signature was not reused: the
 // index is written before signing (in flight), then settled. A restore that rewinds the ledger, or
 // a second worker that never saw it, shows up as a replayed index.
@@ -1004,6 +1100,11 @@ async function runRuntimeVerification() {
       validPublicPemAccepted,
     };
 
+    // 4h. Control 57 runtime evidence: ML-KEM hybrid wrapping for backup/WAL archives.
+    const backupWalWrapping = await verifyBackupWalWrapping();
+    // 4i. Control 58 runtime evidence: ML-DSA signed-release verification.
+    const releaseSigning = await verifyReleaseSigning();
+
     // 5. ZeroizingDekCache eviction zeroization check
     const cache = new ZeroizingDekCache(2, 60_000);
     const dek1Ref = cache.set('tenant-1:v1', crypto.randomBytes(32));
@@ -1111,6 +1212,23 @@ async function runRuntimeVerification() {
         controls: compositeAndBuff.controls,
       },
       encryptedPublicPemGuard: pemDosGuard,
+      // Control 57 runtime evidence: ML-KEM hybrid backup/WAL wrapping.
+      backupWalWrapping: {
+        ok: backupWalWrapping.ok,
+        ciphertextBytes: backupWalWrapping.ciphertextBytes,
+        wrappedDekBytes: backupWalWrapping.wrappedDekBytes,
+        tamperedTagRejected: backupWalWrapping.tamperedTagRejected,
+        tamperedCiphertextRejected: backupWalWrapping.tamperedCiphertextRejected,
+        kemRoundTripOk: backupWalWrapping.kemRoundTripOk,
+      },
+      // Control 58 runtime evidence: ML-DSA signed-release verification.
+      releaseSigning: {
+        ok: releaseSigning.ok,
+        signatureBytes: releaseSigning.signatureBytes,
+        wrongContextRejected: releaseSigning.wrongContextRejected,
+        tamperedSignatureRejected: releaseSigning.tamperedSignatureRejected,
+        tamperedManifestRejected: releaseSigning.tamperedManifestRejected,
+      },
       zeroizingDekCache: {
         ok: dekCacheEvictionZeroized,
       },
@@ -2343,6 +2461,8 @@ module.exports = {
   certificateSignatureFamily,
   hybridKeyWith,
   verifyCombinerBinding,
+  verifyBackupWalWrapping,
+  verifyReleaseSigning,
   rejectEncryptedPublicPem,
   verifyCompositeAndBuffBinding,
   verifyOtsLedger,

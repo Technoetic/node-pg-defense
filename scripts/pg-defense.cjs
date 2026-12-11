@@ -118,6 +118,43 @@ function countSkippedByReason(skipped) {
   return counts;
 }
 
+// Control 61 (v0.18.0): HNDL (harvest-now-decrypt-later) inventory. Long-term retention
+// surfaces — backups, WAL archives and audit logs — are listed with their PQ-protection
+// status so a harvested copy cannot be silently decrypted later. A surface counts as
+// PQ-protected only when the same file carries an ML-KEM hybrid wrapping marker; the
+// inventory is descriptive (it reports what the scanned files show), never a pass/fail
+// verdict on data the scanner cannot see.
+const HNDL_BACKUP_RE = /\b(?:pg_basebackup|wal-g|pgbackrest|barman)\b/i;
+const HNDL_WAL_ARCHIVE_RE = /\b(?:archive_command|archive_timeout|restore_command)\b/i;
+const HNDL_AUDIT_LOG_RE = /\b(?:pgaudit(?:\.log)?|audit\.log|log_destination)\b/i;
+const HNDL_PQ_PROTECTED_RE =
+  /\bml-kem-(?:512|768|1024)\b|ML-KEM|X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024/i;
+
+function buildHndlInventory(files) {
+  const items = [];
+  for (const f of files) {
+    if (!f || typeof f.text !== 'string' || typeof f.path !== 'string') continue;
+    const pqProtected = HNDL_PQ_PROTECTED_RE.test(f.text);
+    const categories = new Set();
+    if (HNDL_BACKUP_RE.test(f.text)) categories.add('backup');
+    if (HNDL_WAL_ARCHIVE_RE.test(f.text)) categories.add('wal-archive');
+    if (HNDL_AUDIT_LOG_RE.test(f.text)) categories.add('audit-log');
+    for (const category of [...categories].sort()) {
+      items.push({ file: f.path, category, pqProtected });
+    }
+  }
+  items.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.category < b.category ? -1 : 1));
+  return {
+    schema: 'node-pg-defense/hndl-inventory/v1',
+    items,
+    summary: {
+      total: items.length,
+      pqProtected: items.filter((i) => i.pqProtected).length,
+      unprotected: items.filter((i) => !i.pqProtected).length,
+    },
+  };
+}
+
 function runDefense(command, project) {
   if (!project) {
     const err = new Error('Choose an explicit application package with --project');
@@ -247,6 +284,7 @@ function runDefense(command, project) {
     locations.push(...result.edits.map((e) => ({ file: f.path, control: e.control, line: e.line })));
   }
   const controls = assessControls(files, { changes: locations, findings: controlFindings });
+  const hndlInventory = buildHndlInventory(files);
   const tx = command === 'apply' ? atomicApply(root, changes) : null;
   return {
     schemaVersion: 1,
@@ -255,6 +293,7 @@ function runDefense(command, project) {
     driverEligibleForAutomaticEdit: canTransformPg,
     assessment: 'source-before-edit',
     advisoryVintage: assessAdvisoryVintage(),
+    hndlInventory,
     transaction: tx,
     summary: {
       scannedFiles: files.length,
@@ -299,7 +338,16 @@ function format(report) {
   for (const sk of report.skipped)
     lines.push('skipped ' + sk.file + ' [' + (sk.reasonCode || 'unreadable') + '] — ' + sk.reason);
   if (report.transaction) lines.push('Local change set ' + report.transaction);
-  lines.push('Use --json for evidence, next actions and verification for all 56 controls.');
+  if (report.hndlInventory) {
+    const h = report.hndlInventory.summary;
+    lines.push(
+      'HNDL inventory: ' + h.total + ' long-term item(s), ' + h.pqProtected + ' PQ-protected, ' + h.unprotected + ' unprotected.',
+    );
+    for (const item of report.hndlInventory.items) {
+      lines.push('hndl ' + item.file + ' [' + item.category + '] ' + (item.pqProtected ? 'pq-protected' : 'unprotected'));
+    }
+  }
+  lines.push('Use --json for evidence, next actions and verification for all 61 controls.');
   return lines.join('\n');
 }
 function main(argv) {
@@ -330,4 +378,4 @@ function main(argv) {
   }
 }
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { runDefense, parseOptions, format, nextLegalStepsFor, NEXT_LEGAL_STEPS };
+module.exports = { runDefense, parseOptions, format, nextLegalStepsFor, NEXT_LEGAL_STEPS, buildHndlInventory };

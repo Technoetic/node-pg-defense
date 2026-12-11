@@ -1,6 +1,6 @@
 # 포스트퀀텀 암호(PQC) 검증과 전환 계약
 
-`scripts/verify-pqc.cjs`는 외부 런타임 의존성 없이 Node.js 내장 `node:crypto`·`node:tls`만으로 **통제 39–56번**의 PQC 런타임 적합성, 로컬 `127.0.0.1` 루프백 TLS 1.3 하이브리드 협상, NIST ACVP 공식 JSON 테스트 벡터 대조, 그리고 프로젝트 오프라인 CBOM(Cryptographic Bill of Materials) 요약을 검증합니다. 외부 호스트나 운영 데이터베이스에 접속하지 않으며 비밀키·원문 소스를 출력하지 않습니다.
+`scripts/verify-pqc.cjs`는 외부 런타임 의존성 없이 Node.js 내장 `node:crypto`·`node:tls`만으로 **통제 39–61번**의 PQC 런타임 적합성, 로컬 `127.0.0.1` 루프백 TLS 1.3 하이브리드 협상, NIST ACVP 공식 JSON 테스트 벡터 대조, 그리고 프로젝트 오프라인 CBOM(Cryptographic Bill of Materials) 요약을 검증합니다. 외부 호스트나 운영 데이터베이스에 접속하지 않으며 비밀키·원문 소스를 출력하지 않습니다.
 
 ## 1. 검증 명령과 옵션
 
@@ -41,7 +41,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 
 | 옵션 | 설명 |
 | --- | --- |
-| `--runtime` | 현재 Node.js/OpenSSL 런타임의 `ML-KEM-768`, SP 800-227 하이브리드 컴바이너(입력 순서·도메인 분리자·길이·`pk`/`ct` MAL-BIND 바인딩, 통제 47·56)와 OTS index 원장의 재사용·역행 탐지, **CTX 키 커밋 AEAD**(잘못된 키·변조 태그·변조 AAD 거절), `ML-DSA-65`, `SLH-DSA-SHA2-128s`, CNSA 2.0 최상위 파라미터셋 `ML-KEM-1024`(암호문 1,568 B)·`ML-DSA-87`(서명 4,627 B, 통제 50), `SLH-DSA-SHA2-192s`(16,224 B)·`SLH-DSA-SHA2-256s`(29,792 B, 통제 55), 폐기 키 재사용 탐지(폐기 원장, 통제 54), 복합 ML-DSA·RFC 9909 SLH-DSA OID 분류 및 엄격 AND·BUFF 공개키 컨텍스트 바인딩(통제 51·56), 암호화 공개 PEM 선차단(`CVE-2026-143948`, 통제 56), `ZeroizingDekCache`, SHA-384 머클 배치 서명과 OpenSSL·Node.js 2026년 12월 패치 범위(`advisoryBaselineAsOf`)를 검증합니다. 옵션을 생략하면 기본 실행됩니다. |
+| `--runtime` | 현재 Node.js/OpenSSL 런타임의 `ML-KEM-768`, SP 800-227 하이브리드 컴바이너(입력 순서·도메인 분리자·길이·`pk`/`ct` MAL-BIND 바인딩, 통제 47·56)와 OTS index 원장의 재사용·역행 탐지, **CTX 키 커밋 AEAD**(잘못된 키·변조 태그·변조 AAD 거절), `ML-DSA-65`, `SLH-DSA-SHA2-128s`, CNSA 2.0 최상위 파라미터셋 `ML-KEM-1024`(암호문 1,568 B)·`ML-DSA-87`(서명 4,627 B, 통제 50), `SLH-DSA-SHA2-192s`(16,224 B)·`SLH-DSA-SHA2-256s`(29,792 B, 통제 55), 폐기 키 재사용 탐지(폐기 원장, 통제 54), 복합 ML-DSA·RFC 9909 SLH-DSA OID 분류 및 엄격 AND·BUFF 공개키 컨텍스트 바인딩(통제 51·56), 암호화 공개 PEM 선차단(`CVE-2026-143948`, 통제 56), 백업·WAL ML-KEM 하이브리드 래핑 봉인·개봉과 변조 태그·암호문 거절(통제 57), ML-DSA-65 서명 릴리스 매니페스트 검증과 잘못된 context·변조 서명·변조 매니페스트 거절(통제 58), `ZeroizingDekCache`, SHA-384 머클 배치 서명과 OpenSSL·Node.js 2026년 12월 패치 범위(`advisoryBaselineAsOf`)를 검증합니다. 옵션을 생략하면 기본 실행됩니다. |
 | `--require-native` | 네이티브 PQC API가 없는 구버전 Node.js(예: 22.x)에서 `unsupported-runtime` 대신 종료 코드 `2`로 실패합니다(실제 검증 실패·인자 오류는 종료 코드 `1`). |
 | `--loopback-tls` | 임시 ECDSA P-384 및 (OpenSSL 3.5+ CLI 지원 시) 네이티브 `ML-DSA-65` X.509(`RFC 9881`) 자체 서명 인증서로 `127.0.0.1` 루프백 TLS 1.3 서버를 열어 RFC 10024 하이브리드 3종 협상, 고전 `X25519` 단독 거절, OpenSSL 3.5 `:` 대 `/` HRR 동작, `DEFAULT` 튜플 평탄화 프로브(`CVE-2026-2673`), `TLS_AES_256_GCM_SHA384` 단독 강제, `RFC 9266` `tls-exporter` 클라이언트·서버 일치 및 `draft-ietf-uta-pqc-app` 인증서 MTU 단편화 진단을 실증합니다. `openssl` CLI가 없으면 안전하게 `skipped`를 반환합니다. |
 | `--openssl <path>` | `--loopback-tls`(또는 `--pqc-cert`)에서 임시 인증서 생성에 사용할 `openssl` 실행 파일의 **절대 경로**를 명시합니다(존재하지 않거나 실행할 수 없는 경로는 오류로 중단). |
@@ -71,7 +71,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 
 외부 ACVP 파일을 지정하면 지원하는 시험과 기대 결과가 대응해야 합니다. 누락되거나 중복된 식별자, 기대값 불일치, 지원 그룹과 건너뛴 그룹이 섞인 경우에는 CI가 성공하지 않습니다. 전체 공식 파일에는 캡슐화 등 다른 연산도 들어 있으므로 역캡슐화만 검증하려면 문제와 기대 결과에서 동일한 그룹을 선택합니다.
 
-## 2. 표준 바이트 규격과 인프라 임계치 기준 (통제 39–56)
+## 2. 표준 바이트 규격과 인프라 임계치 기준 (통제 39–61)
 
 | 알고리즘 / 그룹 | 표준 · OID / IANA | 공개키 / KeyShare | 암호문 / 서명 | 인프라 임계치 및 실무 규칙 |
 | --- | --- | ---: | ---: | --- |
@@ -103,6 +103,11 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 - **통제 54 (PQC 키 폐기·재캡슐화·고전 폴백 금지):** `allowClassical`·`classicalFallback`·`fallbackToClassical` 등 고전 폴백 허용 표식, 폐기된 PQ 키 재사용. 44번(회전)·48번(CRL)과 달리 "폐기 후 재사용 금지"가 범위이며, 외부 증거는 폐기 원장이다.
 - **통제 55 (SLH-DSA 전 파라미터셋·크기 한계):** `slh-dsa-sha2/shake-192/256[s f]` 사용 시 서명 크기(192s 16,224 B, 256s 29,792 B, f형 최대 49,856 B)·지연·TOAST/B-tree·헤더 한계 미고려.
 - **통제 56 (PQC 키·서명 바인딩, PEM DoS와 TLS 1.2 재협상 차단):** KEM 컴바이너의 공개키(`pk`)·암호문(`ct`) MAL-BIND/LEAK-BIND 바인딩(`ePrint 2023/1933`), 복합 서명(RFC 10073·10082)의 논리합(`||`) 검증 차단 및 BUFF 서명자 공개키 컨텍스트 바인딩(`ePrint 2020/1525`), `RSA_PKCS1_PADDING` 역방향 패딩 오라클(`ePrint 2026/2414`), `RFC 9846` 폐기 `minVersion: 'TLSv1'|'TLSv1.1'`, 공개 PEM 파싱 전 `Proc-Type: 4,ENCRYPTED`/`DEK-Info` 선차단(`CVE-2026-143948`), `requestCert: true` + `rejectUnauthorized: false`의 TLS 1.2 재협상 우회(`CVE-2026-143942`), 그리고 AST 200,000단계 상한 도달 시 무음 종료 대신 명시적 상한 도달 보고.
+- **통제 57 (백업·WAL PQ 래핑):** `pg_basebackup`·`archive_command`·`wal-g`·`pgBackRest`·`barman` 경로의 고전 전용 래핑(`openssl enc aes-*-cbc`·`DES-EDE3`)과 ML-KEM 하이브리드 래핑 표식 부재. 래핑 알고리즘(PQ 여부)만 판정하며, 키 수명주기(회전·보존·폐기)는 44번 범위이다. 런타임은 ML-KEM-768 캡슐화에서 유도한 래핑 키로 합성 백업 DEK를 AES-256-GCM 봉인·개봉하고 변조 태그·암호문을 거절하는지 검증한다.
+- **통제 58 (서명된 릴리스):** 서명 검증 없이 릴리스 아티팩트(`.tar.gz`/`.tgz`/`.zip`/`.whl`)를 내려받거나 `SHA256SUMS` 해시만 확인하는 경로. 릴리스는 ML-DSA-65/87 서명 + `SHA256SUMS` 해시 목록으로 서명하고([서명 절차](release-signing.md)) 설치 전에 둘 다 검증한다. 런타임은 ML-DSA-65 Pure 모드 매니페스트 서명·검증과 잘못된 context·변조 서명·변조 매니페스트 거절을 검증한다.
+- **통제 59 (PQ QUIC·DoH·DoT·DoQ):** QUIC(HTTP/3)·DoH·DoT·DoQ 설정에 ML-KEM 하이브리드 TLS 그룹이 없고 고전 그룹만 있는 경우. `lib/pqc-scan.cjs`가 JS/TS 설정에서, `lib/js-scan.cjs`가 명시적 고전 전용 `ecdhCurve`/`groups` 목록이 있는 경우를 각각 탐지한다(RFC 9000·8484·7858·9250, RFC 10024 하이브리드 그룹).
+- **통제 60 (PQ VPN·IPsec):** `ipsec.conf`·`strongswan.conf`·`swanctl.conf`와 JS/TS의 IKEv2·ESP 제안에 고전 DH/ECDH(`modp`·`ecp`·`diffie-hellman-group`)만 있고 ML-KEM 하이브리드 KEX가 없는 경우(RFC 7296). 고전 전용 제안을 남긴 터널은 HNDL 수집 대상으로 인벤토리에 기록한다.
+- **통제 61 (KpqC 식별자 매핑과 HNDL 인벤토리):** KpqC 4종(`SMAUG-T`·`NTRU+`·`HAETAE`·`AIMer`)의 NIST 대응 식별자 매핑(`lib/pqc-runtime-evidence.cjs`, 네이티브 KpqC 제공자가 없어 `nativeSupport: 'unknown'`)과 장기 보존 데이터(백업·WAL 아카이브·감사 로그)의 HNDL 인벤토리. `pg-defense check` 출력에 장기 보존 대상과 PQ 보호 여부를 보고한다.
 - **준비도 분리 (`readiness` / `advisoryVintage`):** JSON 보고서의 `readiness`는 `claimAllowed`(운영·인증서·피어·신선도 등 외부 증거까지 닫힌 전환 주장 허용)와 `descriptiveClaimAllowed`(측정된 로컬 검사만 요약 가능)를 구분하고 근거별(`measured_passed`/`measured_open`/`stated_passed`/`stated_open`/`not_observed`) 건수를 분리해 기록합니다. `advisoryVintage`는 기준일(`asOf`), 경과 일수, 신선도 상태(`fresh`/`stale`/`future`)와 오프라인 검사가 답하지 못하는 영역(`notAnswered`)을 함께 보고합니다.
 
 ## 4. 전환 증거와 성적서 (defect classes, coverage, unresolved)

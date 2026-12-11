@@ -130,7 +130,7 @@ test('CLI runs cleanly from an unrelated current working directory (relocated-CW
   });
   assert.equal(res.status, 0, res.stderr);
   const data = JSON.parse(res.stdout);
-  assert.equal(data.controls.length, 56);
+  assert.equal(data.controls.length, 61);
   assert.equal(data.summary.plannedEdits, 1);
   assert.equal(fs.existsSync(path.join(foreignCwd, '.node-pg-defense')), false);
 });
@@ -155,7 +155,7 @@ test('verify-postgres fixture rewrites all 3 queries idempotently and rejects un
   }
 });
 
-test('none of the 56 controls echo source literals into report JSON (zero-leakage sweep)', () => {
+test('none of the 61 controls echo source literals into report JSON (zero-leakage sweep)', () => {
   const examples = [
     ['01', 'db.ts', 'client.query(text)'],
     ['02', 'db.ts', 'const options = {name: "report", text: sql};'],
@@ -213,8 +213,13 @@ test('none of the 56 controls echo source literals into report JSON (zero-leakag
     ['54', 'kms.ts', 'const policy = { allowClassical: true };'],
     ['55', 'sign.ts', "const alg = 'slh-dsa-sha2-256s';"],
     ['56', 'rsa.ts', 'const opts = { padding: crypto.constants.RSA_PKCS1_PADDING };'],
+    ['57', 'backup.ts', "const cmd = 'pg_basebackup -D /backup --wal-method=stream';"],
+    ['58', 'release.ts', 'const ok = await verifyReleaseSignature(artifact, sig);'],
+    ['59', 'quic.ts', "const transport = { quic: true, alpn: 'h3' };"],
+    ['60', 'vpn.ts', "const ike = { proposal: 'aes256-sha256-modp2048', dhGroup: 'modp2048' };"],
+    ['61', 'inventory.ts', 'const hndl = listLongTermRetentionData();'],
   ];
-  assert.equal(examples.length, 56);
+  assert.equal(examples.length, 61);
   for (const [id, file, line] of examples) {
     const marker = 'SYNTHETIC_CANARY_TOKEN_' + id;
     const text = file.endsWith('.json')
