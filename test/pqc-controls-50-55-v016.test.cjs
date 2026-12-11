@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -202,6 +203,11 @@ test('control 52: HPKE-ML-KEM-1024 + AES-256-GCM self-consistency suite passes',
   const suite = runHpkeMlKem1024Aes256Gcm();
   assert.equal(suite.algorithm, 'HPKE-ML-KEM-1024');
   assert.equal(suite.total, 2);
+  if (typeof crypto.encapsulate !== 'function') {
+    assert.equal(suite.status, 'unsupported-runtime');
+    assert.equal(suite.checked, 0);
+    return;
+  }
   assert.equal(suite.status, 'pass');
   assert.equal(suite.checked, 2);
   assert.equal(suite.passed, 2);
