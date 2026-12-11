@@ -1,6 +1,18 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense `v0.16.0`의 55개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+Node PG Defense `v0.17.0`의 56개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+
+## v0.17.0 통제 56·Node.js 2026-12 공지·KEM/BUFF 바인딩 근거
+
+| 적용 범위 | 공개 출처 | 사용 맥락 |
+| --- | --- | --- |
+| 30, 36, 45, 56 · Node.js 2026-12 공지 | [Node.js December 9, 2026 Security Releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) (`CVE-2026-143942`·`CVE-2026-143943`·`CVE-2026-143948`) | Node.js 패치 하한을 `22.24.0`·`24.24.0`·`26.15.0`으로 상향(`lib/advisories.cjs`, `lib/pqc-runtime-evidence.cjs`). `CVE-2026-143942`(TLS 1.2 mTLS 재협상 인증 우회)·`CVE-2026-143943`(대괄호 IPv6 리터럴 호스트명 검증 우회, `lib/js-scan.cjs`)·`CVE-2026-143948`(암호화 공개 PEM `PEM_def_callback` stdin 정지 DoS, `lib/pqc-scan.cjs`, `scripts/verify-pqc.cjs`) 정적·런타임 가드 |
+| 30, 46 · OpenSSL DANE/TLSA 공지 | [OpenSSL SecAdv 2026-12-01 (`CVE-2026-84786`)](https://openssl-library.org/news/secadv/20261201.txt) · [KISA KNVD](https://knvd.krcert.or.kr/info/cve) | DANE/TLSA `SSL_dane_tlsa_add` NULL 역참조 DoS(`3.0.24`·`3.5.10`·`4.0.4`·`4.1.1` 수정)를 OpenSSL 6종 공지 대조표에 추가(`lib/pqc-runtime-evidence.cjs`) |
+| 47, 56 · KEM 키·암호문 바인딩 | [Cremers, Dax & Medinger, Keeping Up with the KEMs: Stronger Security Notions for KEMs and Automated Analysis of KEM-based Protocols (ACM CCS 2024, ePrint 2023/1933)](https://eprint.iacr.org/2023/1933) | `MAL-BIND`·`LEAK-BIND` 정의에 따라 하이브리드 KEM 컴바이너 런타임 검증에 공개키(`pkBound`)·암호문(`ctBound`) 치환 거절 확인을 추가(`scripts/verify-pqc.cjs`) |
+| 51, 56 · 서명 BUFF·복합 CMS | [Cremers et al., Beyond Unforgeability: Security Properties of Signature Schemes (IEEE S&P 2021, ePrint 2020/1525)](https://eprint.iacr.org/2020/1525) · [IETF RFC 10082 (Composite ML-DSA for Use in CMS)](https://www.rfc-editor.org/info/rfc10082) | 복합 ML-DSA(RFC 10073/10082) 논리합(`||`) 검증 차단, 엄격 AND 검증 및 서명자 공개키를 컨텍스트에 묶는 BUFF 런타임 검증(`verifyCompositeAndBuffBinding`, `lib/pqc-scan.cjs`, `scripts/verify-pqc.cjs`) |
+| 56 · 역방향 패딩 오라클 | [Reverse-Bleichenbacher Attack (ePrint 2026/2414)](https://eprint.iacr.org/2026/2414) | 레거시 `RSA_PKCS1_PADDING` 사용 시 약 1,801회 질의 복구 위험 탐지 및 `RSA_PKCS1_OAEP_PADDING`/ML-KEM 전환 안내(`lib/pqc-scan.cjs`) |
+| 39, 43, 51, 55, 56 · IETF 2026 최종 RFC | [RFC 9846 (TLS 1.3)](https://www.rfc-editor.org/info/rfc9846) · [RFC 9909 (SLH-DSA X.509)](https://www.rfc-editor.org/info/rfc9909) · [RFC 9814 (SLH-DSA CMS)](https://www.rfc-editor.org/info/rfc9814) · [RFC 9882 (ML-DSA CMS)](https://www.rfc-editor.org/info/rfc9882) | TLS 1.0/1.1 금지(`RFC 9846`), CBOM IETF 최종 표준 기준선 확장(`lib/pqc-scan.cjs`), NIST CSOR/RFC 9909 OID 표 오류 수정(`.20`–`.31` `slh-dsa`, `.32`–`.34` `hash-ml-dsa`, `scripts/verify-pqc.cjs`) |
+| 보고서 설계 계약 | [BioQ API Docs (`/variant`·`/cooccur`·`/ot_stage_basis`)](https://bioq.bio/docs) · [AstroQ API Docs (`openapi.json`)](https://astroq.ai3discovery.com/docs) | 외부 런타임 호출·코드 복사 없이 출력 계약만 참고: 오프라인 공지 기준선의 신선도·미답변 선언(`advisoryVintage`·`ADVISORY_NOT_ANSWERED`), 전환 주장 허용 대 서술 요약 분리(`buildReadinessGate`: `claimAllowed` vs `descriptiveClaimAllowed`), AST 200,000단계 상한 도달 시 명시적 보고(`lib/advisories.cjs`, `lib/pqc-transition-evidence.cjs`, `lib/pqc-scan.cjs`) |
 
 ## v0.16.0 통제 50–55 근거
 

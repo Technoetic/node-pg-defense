@@ -21,6 +21,7 @@ const { runWycheproofMlDsaKat } = require('../lib/mldsa-kat.cjs');
 const { runHpkeMlKemKat, runHpkeMlKem1024Aes256Gcm } = require('../lib/hpke-kat.cjs');
 const { collectPqcRuntimeEvidence } = require('../lib/pqc-runtime-evidence.cjs');
 const { importExpandedMlKemPrivateKey } = require('../lib/mlkem-kat.cjs');
+const { assessAdvisoryVintage } = require('../lib/advisories.cjs');
 const transition = require('../lib/pqc-transition-evidence.cjs');
 const attestation = require('../lib/pqc-attestation.cjs');
 
@@ -29,7 +30,7 @@ const MAX_ACVP_BYTES = 16 * 1024 * 1024;
 // The offline advisory baseline is reviewed monthly; past this age the report says it cannot
 // confirm a defect class rather than implying the baseline is current.
 const BASELINE_MAX_AGE_DAYS = 45;
-const BASELINE_VERSION = '2026-12-05';
+const BASELINE_VERSION = '2026-12-11';
 const PQC_CERT_COMMON_NAME = 'node-pg-defense-pqc-loopback';
 const USAGE =
   'node scripts/verify-pqc.cjs [--runtime] [--kat] [--require-native] [--loopback-tls] [--openssl <path>] [--pqc-cert] [--acvp-prompt <prompt.json> --acvp-expected <expected.json>] [--cbom --project <package-directory>] [--baseline-as-of <YYYY-MM-DD>] [--attest --sign-key <private-key> --out <file> | --verify <file> --signature <b64> --public-key <pem> | --claim <text> --attestation <file> | --consistency <file>] [--json]';
@@ -221,13 +222,92 @@ function verifyCombinerBinding(parts) {
   const noDomain = hybridKeyWith(copy(), Buffer.alloc(0));
   const emptyDomain = hybridKeyWith(copy(), Buffer.alloc(DOMAIN_SEP.length));
   const shortLength = hybridKeyWith({ ...copy(), kX25519: parts.kX25519.subarray(0, 31) }, DOMAIN_SEP);
+  // Control 56 (ePrint 2023/1933 MAL-BIND / LEAK-BIND): flipping any bit of public keys (ek)
+  // or ciphertexts (ct) must yield a distinct derived key.
+  const flipFirst = (buf) => {
+    const out = Buffer.from(buf);
+    if (out.length > 0) out[0] ^= 0x01;
+    return out;
+  };
+  const altEkMlkem = hybridKeyWith({ ...copy(), ekMlkem: flipFirst(parts.ekMlkem) }, DOMAIN_SEP);
+  const altEkX25519 = hybridKeyWith({ ...copy(), ekX25519Static: flipFirst(parts.ekX25519Static) }, DOMAIN_SEP);
+  const altCtMlkem = hybridKeyWith({ ...copy(), cMlkem: flipFirst(parts.cMlkem) }, DOMAIN_SEP);
+  const altCtX25519 = hybridKeyWith({ ...copy(), cX25519Eph: flipFirst(parts.cX25519Eph) }, DOMAIN_SEP);
   const controls = {
     orderSwapPreserved: !base.equals(swapped),
     domainSeparatorUsed: !base.equals(noDomain) && !base.equals(emptyDomain),
     lengthBound: !base.equals(shortLength),
+    pkBound: !base.equals(altEkMlkem) && !base.equals(altEkX25519),
+    ctBound: !base.equals(altCtMlkem) && !base.equals(altCtX25519),
     deterministic: base.equals(hybridKeyWith(copy(), DOMAIN_SEP)),
   };
-  for (const buf of [base, swapped, noDomain, emptyDomain, shortLength]) buf.fill(0);
+  for (const buf of [base, swapped, noDomain, emptyDomain, shortLength, altEkMlkem, altEkX25519, altCtMlkem, altCtX25519]) {
+    buf.fill(0);
+  }
+  return { ok: Object.values(controls).every(Boolean), controls };
+}
+
+// Control 56 (CVE-2026-143948 pre-parser guard): reject encrypted PEM headers inside any PEM
+// block passed to public-key/certificate parsing BEFORE calling OpenSSL/crypto.createPublicKey
+// (including legacy labels like X509 CERTIFICATE / TRUSTED CERTIFICATE accepted by PEM_read_bio_X509)
+// so unpatched runtimes (< 22.24.0 / 24.24.0 / 26.15.0) cannot block the event loop waiting on stdin.
+function rejectEncryptedPublicPem(pem) {
+  if (typeof pem !== 'string' && !Buffer.isBuffer(pem)) {
+    return { ok: false, reason: 'invalid-pem-input' };
+  }
+  const text = Buffer.isBuffer(pem) ? pem.toString('utf8') : pem;
+  const hasPemBlock = /-----BEGIN\s+[A-Z0-9 ._-]{1,64}-----/.test(text);
+  const hasEncHeader = /(?:^|[\r\n])(?:Proc-Type:\s{0,8}4\s{0,8},\s{0,8}ENCRYPTED\b|DEK-Info:)/i.test(text);
+  if (hasPemBlock && hasEncHeader) {
+    return { ok: false, reason: 'encrypted-public-pem-rejected' };
+  }
+  return { ok: true, reason: null };
+}
+
+// Control 56 (RFC 10073/10082 strict AND + ePrint 2020/1525 BUFF public-key context binding):
+// proves tampering either component breaks strict AND verification, and binding signer SPKI
+// digest into the FIPS 204 context rejects cross-key / unbound verification.
+async function verifyCompositeAndBuffBinding() {
+  const [mldsaA, mldsaB, ed] = await Promise.all([
+    generateKeyPairAsync('ml-dsa-65'),
+    generateKeyPairAsync('ml-dsa-65'),
+    generateKeyPairAsync('ed25519'),
+  ]);
+  const msg = Buffer.from('node-pg-defense-composite-buff-probe-v1', 'utf8');
+  const spkiA = mldsaA.publicKey.export({ type: 'spki', format: 'der' });
+  const spkiB = mldsaB.publicKey.export({ type: 'spki', format: 'der' });
+  const buffCtxA = Buffer.concat([
+    Buffer.from('NPD-BUFF-v1|', 'utf8'),
+    crypto.createHash('sha256').update(spkiA).digest(),
+  ]);
+  const buffCtxB = Buffer.concat([
+    Buffer.from('NPD-BUFF-v1|', 'utf8'),
+    crypto.createHash('sha256').update(spkiB).digest(),
+  ]);
+  const pqSig = await signAsync(null, msg, { key: mldsaA.privateKey, context: buffCtxA });
+  const clSig = await signAsync(null, msg, ed.privateKey);
+  const verifyStrictAnd = async (pSig, cSig, pubPq, ctxBuf) => {
+    const pqOk = await verifyAsync(null, msg, { key: pubPq, context: ctxBuf }, pSig);
+    const clOk = await verifyAsync(null, msg, ed.publicKey, cSig);
+    return pqOk === true && clOk === true;
+  };
+  const validAnd = await verifyStrictAnd(pqSig, clSig, mldsaA.publicKey, buffCtxA);
+  const badPq = Buffer.from(pqSig);
+  badPq[0] ^= 0x01;
+  const tamperPqRejected = !(await verifyStrictAnd(badPq, clSig, mldsaA.publicKey, buffCtxA));
+  const badCl = Buffer.from(clSig);
+  badCl[0] ^= 0x01;
+  const tamperClassicalRejected = !(await verifyStrictAnd(pqSig, badCl, mldsaA.publicKey, buffCtxA));
+  const crossKeyContextRejected = !(await verifyAsync(null, msg, { key: mldsaA.publicKey, context: buffCtxB }, pqSig));
+  const unboundContextRejected = !(await verifyAsync(null, msg, { key: mldsaA.publicKey }, pqSig));
+  const controls = {
+    bothRequired: validAnd,
+    tamperPqRejected,
+    tamperClassicalRejected,
+    buffContextBound: validAnd && crossKeyContextRejected && unboundContextRejected,
+    crossKeyContextRejected,
+    unboundContextRejected,
+  };
   return { ok: Object.values(controls).every(Boolean), controls };
 }
 
@@ -902,11 +982,27 @@ async function runRuntimeVerification() {
     const revokedKeyReuseDetected =
       revokedLedger.ok === false && revokedLedger.problems.includes('revoked-key-reused');
 
-    // 4f. Control 51: a composite ML-DSA OID (RFC 10073) classifies as composite, never as
-    // pure ML-DSA (RFC 9881).
+    // 4f. Control 51 & 56: a composite ML-DSA OID (RFC 10073) classifies as composite, never as
+    // pure ML-DSA (RFC 9881), and RFC 9909 SLH-DSA-SHA2-128s (.20) classifies as slh-dsa.
     const compositeFamily = compositeSignatureFamily('1.3.6.1.5.5.7.6.39');
     const pureFamily = compositeSignatureFamily('2.16.840.1.101.3.4.3.18');
-    const compositeDistinct = compositeFamily === 'composite-ml-dsa' && pureFamily === 'ml-dsa';
+    const slhFirstFamily = compositeSignatureFamily('2.16.840.1.101.3.4.3.20');
+    const compositeDistinct =
+      compositeFamily === 'composite-ml-dsa' && pureFamily === 'ml-dsa' && slhFirstFamily === 'slh-dsa';
+
+    // 4g. Control 56 runtime evidence: composite strict AND + BUFF signer-pk context binding
+    // (RFC 10073/10082, ePrint 2020/1525) and CVE-2026-143948 encrypted public PEM pre-parser guard.
+    const compositeAndBuff = await verifyCompositeAndBuffBinding();
+    const craftedEncryptedPubPem =
+      '-----BEGIN PUBLIC KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00112233445566778899AABBCCDDEEFF\nAAAA\n-----END PUBLIC KEY-----\n';
+    const validPubPem = mldsa.publicKey.export({ type: 'spki', format: 'pem' });
+    const encryptedPublicPemBlocked = rejectEncryptedPublicPem(craftedEncryptedPubPem).ok === false;
+    const validPublicPemAccepted = rejectEncryptedPublicPem(validPubPem).ok === true;
+    const pemDosGuard = {
+      ok: encryptedPublicPemBlocked && validPublicPemAccepted,
+      encryptedPublicPemBlocked,
+      validPublicPemAccepted,
+    };
 
     // 5. ZeroizingDekCache eviction zeroization check
     const cache = new ZeroizingDekCache(2, 60_000);
@@ -1002,12 +1098,19 @@ async function runRuntimeVerification() {
         ok: revokedKeyReuseDetected,
         reuseAfterRevocationDetected: revokedKeyReuseDetected,
       },
-      // Control 51 runtime evidence: composite ML-DSA is classified apart from pure ML-DSA.
+      // Control 51 & 56 runtime evidence: composite ML-DSA vs pure ML-DSA vs RFC 9909 SLH-DSA.
       compositeSignatureFamily: {
         ok: compositeDistinct,
         composite: compositeFamily,
         pure: pureFamily,
+        slhDsaFirstOid: slhFirstFamily,
       },
+      // Control 56 runtime evidence: composite strict AND + BUFF signer-pk binding + PEM DoS guard.
+      compositeAndBuffBinding: {
+        ok: compositeAndBuff.ok,
+        controls: compositeAndBuff.controls,
+      },
+      encryptedPublicPemGuard: pemDosGuard,
       zeroizingDekCache: {
         ok: dekCacheEvictionZeroized,
       },
@@ -1038,11 +1141,14 @@ async function runRuntimeVerification() {
 // Classifies an X.509 signature algorithm by OID. Node.js 24.22+ exposes signatureAlgorithmOid;
 // older runtimes fall back to the printed signatureAlgorithm name, and anything unrecognised is
 // reported as unknown rather than silently counted as classical.
+// NIST CSOR sigAlgs (2.16.840.1.101.3.4.3.*):
+//   .17..19 = Pure ML-DSA-44/65/87 (RFC 9881)
+//   .20..31 = Pure SLH-DSA-SHA2/SHAKE-128s..256f (RFC 9909, 12 FIPS 205 parameter sets)
+//   .32..34 = HashML-DSA-44/65/87-with-SHA512 (RFC 9882 pre-hash)
 const SIGNATURE_FAMILY_OIDS = Object.freeze([
   ['ml-dsa', '2.16.840.1.101.3.4.3.17'],
   ['ml-dsa', '2.16.840.1.101.3.4.3.18'],
   ['ml-dsa', '2.16.840.1.101.3.4.3.19'],
-  ['ml-dsa', '2.16.840.1.101.3.4.3.20'],
   // Control 51: RFC 10073 composite ML-DSA OIDs (arc 1.3.6.1.5.5.7.6.*). Verified leaf
   // numbers: MLDSA44-RSA2048-PSS-SHA256 .37, MLDSA44-RSA2048-PKCS15-SHA256 .38,
   // MLDSA44-Ed25519-SHA512 .39, MLDSA44-ECDSA-P256-SHA256 .40, MLDSA65-RSA3072-PSS-SHA512 .41,
@@ -1059,6 +1165,7 @@ const SIGNATURE_FAMILY_OIDS = Object.freeze([
   ['composite-ml-dsa', '1.3.6.1.5.5.7.6.49'],
   ['composite-ml-dsa', '1.3.6.1.5.5.7.6.51'],
   ['composite-ml-dsa', '1.3.6.1.5.5.7.6.52'],
+  ['slh-dsa', '2.16.840.1.101.3.4.3.20'],
   ['slh-dsa', '2.16.840.1.101.3.4.3.21'],
   ['slh-dsa', '2.16.840.1.101.3.4.3.22'],
   ['slh-dsa', '2.16.840.1.101.3.4.3.23'],
@@ -1070,7 +1177,9 @@ const SIGNATURE_FAMILY_OIDS = Object.freeze([
   ['slh-dsa', '2.16.840.1.101.3.4.3.29'],
   ['slh-dsa', '2.16.840.1.101.3.4.3.30'],
   ['slh-dsa', '2.16.840.1.101.3.4.3.31'],
-  ['slh-dsa', '2.16.840.1.101.3.4.3.32'],
+  ['hash-ml-dsa', '2.16.840.1.101.3.4.3.32'],
+  ['hash-ml-dsa', '2.16.840.1.101.3.4.3.33'],
+  ['hash-ml-dsa', '2.16.840.1.101.3.4.3.34'],
   ['ecdsa', '1.2.840.10045.4.3.2'],
   ['ecdsa', '1.2.840.10045.4.3.3'],
   ['ecdsa', '1.2.840.10045.4.3.4'],
@@ -2150,8 +2259,17 @@ async function main(argv) {
     );
     const evidenceStates = transition.buildEvidenceMap({ checks, baseline });
     const coverage = transition.buildCoverage(evidenceStates);
-    report.evidence = { advisoryBaseline: baseline, classes: Array.from(evidenceStates, ([name, state]) => ({ evidence: name, status: state.status, reason: state.reason })) };
+    report.evidence = {
+      advisoryBaseline: baseline,
+      advisoryVintage: assessAdvisoryVintage({
+        asOf: baseline.asOf,
+        nowMs: now instanceof Date ? now.getTime() : Number(now),
+        maxAgeDays: baseline.maxAgeDays,
+      }),
+      classes: Array.from(evidenceStates, ([name, state]) => ({ evidence: name, status: state.status, reason: state.reason })),
+    };
     report.coverage = { complete: coverage.uncovered.length === 0, covered: coverage.covered, uncovered: coverage.uncovered };
+    report.readiness = transition.buildReadinessGate(coverage, baseline, evidenceStates);
     report.unresolved = transition.buildUnresolved(evidenceStates, baseline);
     report.transition = {
       cryptoAgilityPosture: {
@@ -2225,10 +2343,11 @@ module.exports = {
   certificateSignatureFamily,
   hybridKeyWith,
   verifyCombinerBinding,
+  rejectEncryptedPublicPem,
+  verifyCompositeAndBuffBinding,
   verifyOtsLedger,
   pkcs12MacFamily,
   crlSignatureEvidence,
-  verifyOtsLedger,
   verifyRevokedKeyLedger,
   compositeSignatureFamily,
   classifySshKex,

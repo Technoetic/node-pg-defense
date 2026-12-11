@@ -24,14 +24,14 @@ function pqcControlsFor(text, file) {
   return inspectPqcSecurity(text, file).map((f) => f.control);
 }
 
-test('v0.16.0: category 10 grows from 49 to 55 controls', () => {
+test('v0.16.0/v0.17.0: category 10 grows through controls 50–56', () => {
   const report = assessControls([]);
-  assert.equal(report.length, 55);
+  assert.equal(report.length, 56);
   const cat10 = report.filter((c) => c.categoryId === 10);
-  assert.equal(cat10.length, 17);
+  assert.equal(cat10.length, 18);
   assert.deepEqual(
     cat10.map((c) => c.id),
-    ['39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51', '52', '53', '54', '55'],
+    ['39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51', '52', '53', '54', '55', '56'],
   );
   for (const id of ['50', '51', '52', '53', '54', '55']) {
     const item = report.find((c) => c.id === id);
@@ -80,11 +80,11 @@ test('control 51: composite ML-DSA OIDs classify as composite, never as pure ML-
     assert.equal(compositeSignatureFamily(oid), 'composite-ml-dsa', oid);
     assert.ok(pqcControlsFor(`const oid = '${oid}';`, 'cert.ts').includes('51'));
   }
-  // Pure ML-DSA OIDs stay pure.
+  // Pure ML-DSA OIDs (.17–.19) stay pure; .20 is RFC 9909 SLH-DSA-SHA2-128s.
   assert.equal(compositeSignatureFamily('2.16.840.1.101.3.4.3.17'), 'ml-dsa');
   assert.equal(compositeSignatureFamily('2.16.840.1.101.3.4.3.18'), 'ml-dsa');
   assert.equal(compositeSignatureFamily('2.16.840.1.101.3.4.3.19'), 'ml-dsa');
-  assert.equal(compositeSignatureFamily('2.16.840.1.101.3.4.3.20'), 'ml-dsa');
+  assert.equal(compositeSignatureFamily('2.16.840.1.101.3.4.3.20'), 'slh-dsa');
   assert.ok(!pqcControlsFor("const oid = '2.16.840.1.101.3.4.3.18';", 'cert.ts').includes('51'));
   // A COMPSIG-MLDSA label also fires control 51.
   assert.ok(pqcControlsFor("const alg = 'COMPSIG-MLDSA65-Ed25519';", 'cert.ts').includes('51'));
