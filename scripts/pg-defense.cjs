@@ -7,7 +7,7 @@ const { scanInvisibleUnicode, stripInvisibleUnicode } = require('../lib/unicode.
 const { extractSqlStatements, inspectSqlSecurity } = require('../lib/sql-scan.cjs');
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 const { inspectConfigSecurity } = require('../lib/config-scan.cjs');
-const { inspectAdvisories } = require('../lib/advisories.cjs');
+const { inspectAdvisories, assessAdvisoryVintage } = require('../lib/advisories.cjs');
 const { inspectPqcSecurity } = require('../lib/pqc-scan.cjs');
 const { scanProject, atomicApply, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
 
@@ -254,6 +254,7 @@ function runDefense(command, project) {
     stack,
     driverEligibleForAutomaticEdit: canTransformPg,
     assessment: 'source-before-edit',
+    advisoryVintage: assessAdvisoryVintage(),
     transaction: tx,
     summary: {
       scannedFiles: files.length,
@@ -298,7 +299,7 @@ function format(report) {
   for (const sk of report.skipped)
     lines.push('skipped ' + sk.file + ' [' + (sk.reasonCode || 'unreadable') + '] — ' + sk.reason);
   if (report.transaction) lines.push('Local change set ' + report.transaction);
-  lines.push('Use --json for evidence, next actions and verification for all 55 controls.');
+  lines.push('Use --json for evidence, next actions and verification for all 56 controls.');
   return lines.join('\n');
 }
 function main(argv) {

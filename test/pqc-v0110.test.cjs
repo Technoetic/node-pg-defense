@@ -193,9 +193,9 @@ test('C1: bundled NIST ML-DSA & SLH-DSA fixtures pass ACVP verification and cros
   assert.match(cc.stderr, /Usage:/);
 });
 
-test('C2: OpenSSL 5-CVE matrix, Node.js KNVD baseline, and advisoryBaselineAsOf classify exact upstream ranges', () => {
-  assert.equal(ADVISORY_BASELINE_AS_OF, '2026-12-05');
-  assert.equal(ADV_BASELINE, '2026-12-05');
+test('C2: OpenSSL 6-CVE matrix, Node.js Dec 2026 baseline, and advisoryBaselineAsOf classify exact upstream ranges', () => {
+  assert.equal(ADVISORY_BASELINE_AS_OF, '2026-12-11');
+  assert.equal(ADV_BASELINE, '2026-12-11');
 
   const byId = new Map(OPENSSL_ADVISORIES.map((a) => [a.id, a]));
   assert.equal(classifyOpenSslAdvisoryVersion('3.5.5', byId.get('CVE-2026-2673').fixedByBranch), 'within-listed-range');
@@ -215,27 +215,35 @@ test('C2: OpenSSL 5-CVE matrix, Node.js KNVD baseline, and advisoryBaselineAsOf 
   assert.equal(classifyOpenSslAdvisoryVersion('4.0.3', byId.get('CVE-2026-120665').fixedByBranch), 'within-listed-range');
   assert.equal(classifyOpenSslAdvisoryVersion('4.0.4', byId.get('CVE-2026-120665').fixedByBranch), 'outside-listed-ranges');
 
+  assert.equal(classifyOpenSslAdvisoryVersion('3.5.9', byId.get('CVE-2026-84786').fixedByBranch), 'within-listed-range');
+  assert.equal(classifyOpenSslAdvisoryVersion('3.5.10', byId.get('CVE-2026-84786').fixedByBranch), 'outside-listed-ranges');
+  assert.equal(classifyOpenSslAdvisoryVersion('3.0.23', byId.get('CVE-2026-84786').fixedByBranch), 'within-listed-range');
+  assert.equal(classifyOpenSslAdvisoryVersion('3.0.24', byId.get('CVE-2026-84786').fixedByBranch), 'outside-listed-ranges');
+
   assert.equal(classifyNodeAdvisoryVersion('20.19.0'), 'end-of-life-major');
-  assert.equal(classifyNodeAdvisoryVersion('22.23.4'), 'within-listed-range');
-  assert.equal(classifyNodeAdvisoryVersion('22.23.5'), 'outside-listed-ranges');
+  assert.equal(classifyNodeAdvisoryVersion('22.23.9'), 'within-listed-range');
+  assert.equal(classifyNodeAdvisoryVersion('22.24.0'), 'outside-listed-ranges');
   assert.equal(classifyNodeAdvisoryVersion('23.11.0'), 'within-listed-range');
-  assert.equal(classifyNodeAdvisoryVersion('24.22.2'), 'within-listed-range');
-  assert.equal(classifyNodeAdvisoryVersion('24.22.3'), 'outside-listed-ranges');
+  assert.equal(classifyNodeAdvisoryVersion('24.23.9'), 'within-listed-range');
+  assert.equal(classifyNodeAdvisoryVersion('24.24.0'), 'outside-listed-ranges');
   assert.equal(classifyNodeAdvisoryVersion('25.1.0'), 'within-listed-range');
-  assert.equal(classifyNodeAdvisoryVersion('26.13.0'), 'within-listed-range');
-  assert.equal(classifyNodeAdvisoryVersion('26.13.1'), 'outside-listed-ranges');
+  assert.equal(classifyNodeAdvisoryVersion('26.14.9'), 'within-listed-range');
+  assert.equal(classifyNodeAdvisoryVersion('26.15.0'), 'outside-listed-ranges');
   assert.equal(classifyNodeAdvisoryVersion('invalid'), 'unknown');
 
   const ev = collectPqcRuntimeEvidence();
-  assert.equal(ev.advisoryBaselineAsOf, '2026-12-05');
-  assert.equal(ev.advisories.length, 5);
-  assert.equal(ev.nodeAdvisories.baselineAsOf, '2026-12-05');
+  assert.equal(ev.advisoryBaselineAsOf, '2026-12-11');
+  assert.equal(ev.advisories.length, 6);
+  assert.equal(ev.nodeAdvisories.baselineAsOf, '2026-12-11');
   assert.equal(ev.nodeAdvisories.upstreamVersionRange, classifyNodeAdvisoryVersion(process.versions.node));
   assert.ok(ev.nodeAdvisories.cves.includes('CVE-2026-123864'));
+  assert.ok(ev.nodeAdvisories.cves.includes('CVE-2026-143942'));
+  assert.ok(ev.nodeAdvisories.cves.includes('CVE-2026-143943'));
+  assert.ok(ev.nodeAdvisories.cves.includes('CVE-2026-143948'));
 });
 
 test('C2: inspectAdvisories flags EOL/unpatched Node.js images and keeps supported floating majors clean without leakage', () => {
-  assert.deepEqual(NODE_MIN_VERSION_BY_MAJOR[24], { major: 24, minor: 22, patch: 3 });
+  assert.deepEqual(NODE_MIN_VERSION_BY_MAJOR[24], { major: 24, minor: 24, patch: 0 });
 
   for (const img of [
     'node:20',
@@ -251,32 +259,32 @@ test('C2: inspectAdvisories flags EOL/unpatched Node.js images and keeps support
   }
 
   for (const img of [
-    'node:22.23.4-alpine',
-    'node:22.22',
-    'node:24.22.1-bookworm',
-    'node:24.21',
-    'node:26.13.0',
-    'ghcr.io/canary-org/node:24.22.2-slim',
+    'node:22.23.9-alpine',
+    'node:22.23',
+    'node:24.22.3-bookworm',
+    'node:24.23',
+    'node:26.14.0',
+    'ghcr.io/canary-org/node:24.23.2-slim',
   ]) {
     const f = inspectAdvisories('services:\n  api:\n    image: "' + img + '"\n', 'docker-compose.yml');
     assert.equal(f.length, 1, img);
     assert.equal(f[0].line, 3);
-    assert.match(f[0].message, /CVE-2026-123864/);
+    assert.match(f[0].message, /CVE-2026-143942/);
     assert.ok(!f[0].message.includes('canary-org'), 'registry leaked');
-    assert.ok(!f[0].message.includes('24.22.2'), 'raw version leaked');
+    assert.ok(!f[0].message.includes('24.23.2'), 'raw version leaked');
   }
 
   for (const clean of [
     'node:22',
     'node:22-alpine',
-    'node:22.23',
-    'node:22.23.5-alpine',
+    'node:22.24',
+    'node:22.24.0-alpine',
     'node:24',
     'node:24-slim',
-    'node:24.22',
-    'node:24.22.3-bookworm',
+    'node:24.24',
+    'node:24.24.0-bookworm',
     'node:26',
-    'node:26.13.1',
+    'node:26.15.0',
     'node:lts',
     'my-node:18',
   ]) {

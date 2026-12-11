@@ -1,4 +1,4 @@
-# Node.js + PostgreSQL 방어 통제 55개
+# Node.js + PostgreSQL 방어 통제 56개
 
 보고서는 분석기에 전달한 프로젝트 파일을 대상으로 각 통제의 적용 방법과 확인 방법을 반환한다. `evidence`에는 해당 위치를 열어 볼 수 있는 상대 경로, 1부터 시작하는 줄 번호, 고정된 짧은 설명만 담는다. 같은 파일의 같은 줄은 한 번만 표시하며, 각 통제에 최대 다섯 곳을 제공한다. 각 통제가 참고한 공식 문서·프로젝트·논문·보안 공지 목록은 [공개 참고 출처](references.md)에 정리했다.
 
@@ -72,8 +72,9 @@
 | 53 | PQ SSH 키 교환·호스트키와 약한 암호 경고 | 코드 검토 | SSH는 RFC 10042 하이브리드 KEX(mlkem768x25519-sha256 기본, mlkem768nistp256-sha256·mlkem1024nistp384-sha384, 또는 sntrup761x25519-sha512)를 쓰고, KexAlgorithms에 고전 교환만 남기지 않는다. OpenSSH 10.0 이상에서 mlkem768x25519-sha256이 기본이며, 10.1부터 비-PQ 협상 경고를, 10.6부터 sshd WarnWeakCrypto 로깅을 제공한다. 호스트키는 ssh-mldsa44-ed25519(10.6 이상) 파일럿 여부를 기록한다. | ssh -Q kex에 mlkem768x25519-sha256이 있고, sshd_config의 KexAlgorithms가 고전 전용이 아니며, 실제 협상(kex: algorithm:)이 PQ 하이브리드인지 확인한다. |
 | 54 | PQC 키 폐기·재캡슐화와 고전 폴백 금지 | 외부 증거 | 손상·폐기된 PQ 키는 CRL·폐기 원장에 기록하고 폐기 뒤 재사용하지 않는다(44번 회전·48번 CRL과 달리 "폐기 후 재사용 금지"가 이 통제의 범위). ML-KEM 키 교체는 재캡슐화로 수행하고, 알고리즘 폐기 시 고전 알고리즘으로의 폴백(allowClassical 등)을 금지한다. 킬스위치(전환 중단·구 키 무효화) 절차와 책임자를 문서화한다. | 폐기 원장에서 폐기된 키 ID의 재사용이 탐지되는지, 고전 폴백 허용 설정이 없는지, 재캡슐화 뒤 구 키로 복호화되지 않는지 확인한다. |
 | 55 | SLH-DSA 전 파라미터셋과 서명 크기 한계 | 코드 검토 | SLH-DSA 192/256 파라미터셋을 쓸 때는 서명 크기(192s 16,224 B, 256s 29,792 B, f형은 최대 49,856 B)와 서명 지연을 예산에 넣는다. 대형 서명은 BYTEA STORAGE EXTERNAL로 저장하고 직접 B-tree 인덱스 대신 sha256 생성 컬럼으로 인덱싱하며, HTTP 헤더·쿠키·TOAST 한계를 함께 확인한다(FIPS 205 12개 파라미터셋 전체는 ACVP로 검증). | SLH-DSA-SHA2-192s·256s 서명·검증이 scripts/verify-pqc.cjs --runtime에서 통과하고, 서명 바이트(16,224·29,792 B)가 저장·전송 한계 안에 드는지 확인한다. |
+| 56 | PQC 키·서명 바인딩(KEM MAL-BIND·BUFF), PEM DoS와 TLS 1.2 재협상 차단 | 코드 검토 | 하이브리드 KEM 컴바이너는 Cremers 등(ePrint 2023/1933)의 MAL-BIND·LEAK-BIND 기준에 따라 공개키(ek)와 암호문(ct)을 KDF에 모두 바인딩하고, 복합 PQC 서명(RFC 10073·10082)은 두 구성 요소가 모두 통과하는 엄격 AND 검증과 BUFF(ePrint 2020/1525) 서명자 공개키 컨텍스트 바인딩을 적용한다. 비신뢰 공개키 PEM은 createPublicKey·verify·publicEncrypt 호출 전에 Proc-Type: 4,ENCRYPTED·DEK-Info 헤더를 거절해 이벤트 루프 정지(CVE-2026-143948)를 막고, requestCert: true + rejectUnauthorized: false 조합은 TLS 1.3(RFC 9846)으로 고정해 TLS 1.2 재협상 인증 우회(CVE-2026-143942)와 RSA_PKCS1_PADDING 역방향 패딩 오라클(ePrint 2026/2414)을 제거한다. | scripts/verify-pqc.cjs --runtime에서 KEM pk/ct 치환 거절, 복합 서명 엄격 AND·BUFF 컨텍스트 바인딩, 암호화 공개 PEM 선차단, RFC 9909 SLH-DSA OID 분류가 모두 통과하고 Node.js 22.24.0/24.24.0/26.15.0 이상인지 확인한다. |
 
-19·26번의 [풀 연결 재사용 시험](rls-verification.md)은 합성 정책을 사용한다. 서비스 정책은 해당 서비스의 역할과 기대 결과를 넣어 별도로 검사한다. [JS·TS 비교 시험](ts-coverage.md)은 24번의 래퍼 인자 위치를 검증하고, 36번의 TLS 옵션을 포함한 고정 예제에서 버전별 탐지와 수동 검토 결과를 대조한다. 30번의 [잠금 파일과 libpq 증거 검사](dependency-evidence.md)는 별도 보고서를 생성한다. 39–55번의 [PQC 런타임·루프백 TLS·ACVP·CBOM 검증](pqc-verification.md)은 `scripts/verify-pqc.cjs`로 실행한다.
+19·26번의 [풀 연결 재사용 시험](rls-verification.md)은 합성 정책을 사용한다. 서비스 정책은 해당 서비스의 역할과 기대 결과를 넣어 별도로 검사한다. [JS·TS 비교 시험](ts-coverage.md)은 24번의 래퍼 인자 위치를 검증하고, 36번의 TLS 옵션을 포함한 고정 예제에서 버전별 탐지와 수동 검토 결과를 대조한다. 30번의 [잠금 파일과 libpq 증거 검사](dependency-evidence.md)는 별도 보고서를 생성한다. 39–56번의 [PQC 런타임·루프백 TLS·ACVP·CBOM 검증](pqc-verification.md)은 `scripts/verify-pqc.cjs`로 실행한다.
 
 ## 분류별 번호
 
@@ -90,4 +91,4 @@ JSON 결과의 각 통제에는 숫자 `categoryId`와 한국어 분류명 `cate
 | 7 | 운영 탐지와 유지관리 | 27–30 | 4 |
 | 8 | 서버 기능과 권한 상승 경로 | 31–34 | 4 |
 | 9 | 전송 암호화·인증·자격증명과 백업 경계 | 35–38 | 4 |
-| 10 | 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 | 39–55 | 17 |
+| 10 | 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 | 39–56 | 18 |

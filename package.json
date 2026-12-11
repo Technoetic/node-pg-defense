@@ -1,6 +1,6 @@
 {
   "name": "node-pg-defense",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "private": true,
   "description": "Local SQL injection and post-quantum cryptography (PQC) defense refactoring for Node.js and PostgreSQL agent workspaces",
   "license": "MIT",

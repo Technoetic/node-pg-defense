@@ -241,7 +241,7 @@ test('atomicApply and restoreLatest append content-free crash-safe events.jsonl 
 test('check-doc-parity catches phantom doc flags, missing controls, and validates audit reports fail-closed', (t) => {
   const live = runParityChecks(root);
   assert.equal(live.status, 'pass', JSON.stringify(live, null, 2));
-  assert.equal(checkControlCatalogueParity(root).controlsChecked, 55);
+  assert.equal(checkControlCatalogueParity(root).controlsChecked, 56);
   assert.equal(checkControlCatalogueParity(root).categoriesChecked, 10);
   assert.equal(checkErrorCodeParity(root).ok, true);
   assert.equal(checkSecurityClaimsParity(root).ok, true);
