@@ -212,6 +212,71 @@ function summarize(rows) {
   };
 }
 
+function summarizeControl(rows) {
+  function byLanguage(ext) {
+    const count = (predicate) => rows.filter((row) => predicate(row[ext], row)).length;
+    return {
+      missedEvidence: count((scan, row) => row.expectedEvidence && !scan.evidence),
+      falsePositiveEvidence: count((scan, row) => !row.expectedEvidence && scan.evidence),
+      missedFindings: count((scan, row) => row.expected && !scan.flagged),
+      falsePositiveFindings: count((scan, row) => !row.expected && scan.flagged),
+      ast: count((scan) => scan.analysis === 'ast'),
+      lineFallback: count((scan) => scan.analysis === 'line-fallback'),
+      manualReviews: count((scan) => scan.review),
+    };
+  }
+  return {
+    pairs: rows.length,
+    expectedEvidence: rows.filter((row) => row.expectedEvidence).length,
+    expectedFindings: rows.filter((row) => row.expected).length,
+    matchedEvidence: rows.filter((row) => row.js.evidence === row.ts.evidence).length,
+    matchedFindings: rows.filter((row) => row.js.flagged === row.ts.flagged).length,
+    js: byLanguage('js'),
+    ts: byLanguage('ts'),
+  };
+}
+
+function checkControlPairs(root, failures) {
+  // Keep the v0.7.0 comparison independent of this corpus, including on a historical checkout.
+  const fixtures = require('./control-pairs.cjs');
+  const corpusSha256 = createHash('sha256').update(JSON.stringify(fixtures)).digest('hex');
+  assert.equal(corpusSha256, '51420c07126dc22b8b7d8919ec5728849b8b4676659c2bcbbe702f5e49ecfe61',
+    'control pair sources and labels');
+  const results = [];
+  for (const pair of fixtures) {
+    // A control reports at most five locations. Isolate each pair so the cap
+    // cannot hide matches from later files or get mistaken for a test miss.
+    const project = path.join(root, pair.id);
+    fs.mkdirSync(project);
+    fs.copyFileSync(path.join(root, 'package.json'), path.join(project, 'package.json'));
+    for (const ext of ['js', 'ts']) fs.writeFileSync(path.join(project, pair.id + '.' + ext), pair[ext]);
+    const report = runDefense('check', project);
+    assert.equal(report.summary.scannedFiles, 3, pair.id + ' scanned files');
+    assert.equal(report.summary.skippedFiles, 0, pair.id + ' skipped files');
+    assert.equal(report.summary.plannedEdits, 0, pair.id + ' unexpected edit');
+    const row = measurePair(report.findings, pair);
+    row.expectedEvidence = pair.expectedEvidence;
+    const control = report.controls.find((item) => item.id === pair.control);
+    assert.ok(control, 'missing control ' + pair.control);
+    for (const ext of ['js', 'ts']) {
+      const file = pair.id + '.' + ext;
+      const scan = row[ext];
+      scan.evidence = control.evidence.some((location) => location.file === file);
+      if (scan.evidence !== pair.expectedEvidence) failures.push(file + (scan.evidence ? ' unexpected' : ' missing') + ' evidence');
+      if (scan.flagged !== pair.expected) failures.push(file + (scan.flagged ? ' unexpected' : ' missing') + ' finding');
+      if (scan.review !== (ext === 'ts')) failures.push(file + (scan.review ? ' unexpected' : ' missing') + ' review');
+      if (scan.analysis !== (ext === 'ts' ? 'line-fallback' : 'ast')) failures.push(file + ' changed analysis mode');
+    }
+    row.evidenceComparison = row.js.evidence === row.ts.evidence ? 'match' : 'coverage-gap';
+    results.push(row);
+  }
+  const groups = {};
+  for (const control of new Set(results.map((row) => row.control))) {
+    groups[control] = summarizeControl(results.filter((row) => row.control === control));
+  }
+  return { corpusSha256, groups, total: summarizeControl(results), pairs: results };
+}
+
 function main(args) {
   assert.ok(args.length === 0 || (args.length === 1 && args[0] === '--check-baseline'),
     'Usage: node scripts/ts-coverage/verify.cjs [--check-baseline]');
@@ -256,10 +321,12 @@ function main(args) {
     for (const cohort of ['original', 'held-out']) {
       groups[cohort] = summarize(results.filter((row) => row.cohort === cohort));
     }
+    const controlPairs = checkControlPairs(root, failures);
     console.log(JSON.stringify({
       baseline: { version: baseline.version, commit: baseline.commit, corpusSha256: observations.corpusSha256 },
       groups,
       pairs: results,
+      controlPairs,
       referenceSyntaxRejected: { id: 'incomplete', analysis: invalid.analysis, status: 'unknown', review: invalid.review },
       wrappers,
     }, null, 2));

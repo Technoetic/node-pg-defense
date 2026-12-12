@@ -6,6 +6,7 @@ const path = require('node:path');
 const { assessControls } = require('../lib/controls.cjs');
 const { SKIP_REASONS } = require('../lib/workspace.cjs');
 const { NEXT_LEGAL_STEPS } = require('./pg-defense.cjs');
+const installer = require('./install-host.cjs');
 
 const SCHEMA = 'node-pg-defense/doc-code-parity/v1';
 const AUDIT_REPORT_SCHEMA = 'node-pg-defense/security-audit-report/v1';
@@ -315,6 +316,44 @@ function checkControlCatalogueParity(root) {
   };
 }
 
+function checkHostControlParity(root) {
+  const expectedControls = assessControls([]).length;
+  const issues = [];
+  // Match count claims in the shared skill, manifests and launch prompts. Ignore
+  // individual control IDs, ranges, version numbers and unrelated test counts.
+  const claim = /\b(\d+)(?:-controls?\b|\s+(?:Node\.js\s+(?:and\s+)?PostgreSQL\s+)?(?:defense\s+)?controls?\b|개\s*(?:방어\s*)?(?:항목|통제))/gi;
+  function check(source, value, required = true) {
+    const texts = Array.isArray(value) ? value : [value];
+    const counts = texts.flatMap((text) =>
+      typeof text === 'string' ? Array.from(text.matchAll(claim), (m) => Number(m[1])) : [],
+    );
+    if ((required && !counts.length) || counts.some((n) => n !== expectedControls)) {
+      issues.push({ source, counts });
+    }
+  }
+
+  for (const host of ['agy', 'claude', 'codex']) {
+    check('scripts/install-host.cjs#' + host, installer.reviewPrompt(host));
+  }
+  for (const rel of ['README.md', 'skills/node-pg-defense/SKILL.md']) {
+    check(rel, readText(path.join(root, rel)));
+  }
+  for (const rel of ['plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json',
+    '.claude-plugin/marketplace.json']) {
+    const manifest = JSON.parse(readText(path.join(root, rel)));
+    check(rel + '#description', manifest.description);
+    if (rel === 'plugin.json') {
+      check(rel + '#suggestedPrompts', manifest.suggestedPrompts);
+    } else if (rel === '.codex-plugin/plugin.json') {
+      check(rel + '#interface.shortDescription', manifest.interface?.shortDescription);
+      check(rel + '#interface.defaultPrompt', manifest.interface?.defaultPrompt, false);
+    } else if (rel === '.claude-plugin/marketplace.json') {
+      check(rel + '#plugins[0].description', manifest.plugins?.[0]?.description);
+    }
+  }
+  return { ok: !issues.length, expectedControls, issues };
+}
+
 function checkSecurityClaimsParity(root) {
   const secPath = path.join(root, 'SECURITY.md');
   if (!fs.existsSync(secPath)) {
@@ -505,6 +544,7 @@ function runParityChecks(root, options = {}) {
   const cliFlagParity = checkCliFlagParity(root);
   const errorCodeParity = checkErrorCodeParity(root);
   const controlCatalogueParity = checkControlCatalogueParity(root);
+  const hostControlParity = checkHostControlParity(root);
   const securityClaimsParity = checkSecurityClaimsParity(root);
   const badgeParity = checkBadgeParity(root);
   let auditReport = null;
@@ -516,6 +556,7 @@ function runParityChecks(root, options = {}) {
     cliFlagParity.ok &&
     errorCodeParity.ok &&
     controlCatalogueParity.ok &&
+    hostControlParity.ok &&
     securityClaimsParity.ok &&
     badgeParity.ok &&
     (auditReport === null || (auditReport.ok && auditReport.verdict === 'PASS'));
@@ -525,6 +566,7 @@ function runParityChecks(root, options = {}) {
     cliFlagParity,
     errorCodeParity,
     controlCatalogueParity,
+    hostControlParity,
     securityClaimsParity,
     badgeParity,
     auditReport,
@@ -561,7 +603,7 @@ function main(argv) {
       console.log(JSON.stringify(report, null, 2));
     } else {
       console.log(
-        `[${report.status.toUpperCase()}] cli=${report.cliFlagParity.ok} errors=${report.errorCodeParity.ok} controls=${report.controlCatalogueParity.ok} security=${report.securityClaimsParity.ok} badges=${report.badgeParity.ok}` +
+        `[${report.status.toUpperCase()}] cli=${report.cliFlagParity.ok} errors=${report.errorCodeParity.ok} controls=${report.controlCatalogueParity.ok} hosts=${report.hostControlParity.ok} security=${report.securityClaimsParity.ok} badges=${report.badgeParity.ok}` +
           (report.auditReport ? ` audit=${report.auditReport.ok && report.auditReport.verdict === 'PASS'}` : ''),
       );
     }
@@ -580,6 +622,7 @@ module.exports = {
   checkCliFlagParity,
   checkErrorCodeParity,
   checkControlCatalogueParity,
+  checkHostControlParity,
   checkSecurityClaimsParity,
   checkBadgeParity,
   validateAuditReport,

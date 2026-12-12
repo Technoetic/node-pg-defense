@@ -2226,7 +2226,7 @@ function runBundledKnownAnswers() {
   // Control 52: HPKE-ML-KEM-1024 + AES-256-GCM self-consistency suite (no published
   // Wycheproof vectors exist for this combination).
   const selfConsistencyHpkeMlKem1024 = runHpkeMlKem1024Aes256Gcm();
-  const suites = [
+  const externalVectors = [
     nist,
     cctvAndWycheproof,
     xwing,
@@ -2234,8 +2234,14 @@ function runBundledKnownAnswers() {
     wycheproofMlDsa,
     nistSlhDsa,
     wycheproofHpkeMlKem,
-    selfConsistencyHpkeMlKem1024,
   ];
+  const selfConsistency = [selfConsistencyHpkeMlKem1024];
+  const suites = [...externalVectors, ...selfConsistency];
+  const counts = (group) => ({
+    total: group.reduce((n, suite) => n + suite.total, 0),
+    checked: group.reduce((n, suite) => n + suite.checked, 0),
+    passed: group.reduce((n, suite) => n + suite.passed, 0),
+  });
   let status = 'pass';
   if (
     nist.algorithm !== 'ML-KEM' || nist.total !== 6 ||
@@ -2255,9 +2261,11 @@ function runBundledKnownAnswers() {
   }
   return {
     status,
-    total: suites.reduce((n, suite) => n + suite.total, 0),
-    checked: suites.reduce((n, suite) => n + suite.checked, 0),
-    passed: suites.reduce((n, suite) => n + suite.passed, 0),
+    ...counts(suites),
+    bySource: {
+      externalVectors: counts(externalVectors),
+      selfConsistency: counts(selfConsistency),
+    },
     nist,
     cctvAndWycheproof,
     xwing,

@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const controls = require('../lib/controls.cjs');
 
 const root = path.resolve(__dirname, '..');
 const name = 'node-pg-defense';
@@ -88,6 +89,12 @@ test('unsupported host and registration errors stop installation', async () => {
 test('agent handoff sends one interactive prompt in the selected application directory', async () => {
   const { launchReview } = require('../scripts/install-host.cjs');
   const cwd = fs.realpathSync(root);
+  const count = controls.assessControls([]).length;
+  const prefixes = {
+    agy: 'Use the installed node-pg-defense skill.',
+    claude: '/node-pg-defense:node-pg-defense',
+    codex: '$node-pg-defense:node-pg-defense',
+  };
   for (const host of ['agy', 'claude', 'codex']) {
     const calls = [];
     await launchReview(host, {
@@ -101,8 +108,7 @@ test('agent handoff sends one interactive prompt in the selected application dir
     assert.equal(command, host);
     assert.deepEqual(options, { cwd });
     const prompt = args.at(-1);
-    assert.match(prompt, /node-pg-defense/);
-    assert.match(prompt, /49/);
+    assert.ok(prompt.startsWith(prefixes[host] + ' Review all ' + count + ' defense controls '), prompt);
     assert.match(prompt, /existing policies/);
     assert.match(prompt, /tests/);
     assert.deepEqual(
@@ -110,6 +116,25 @@ test('agent handoff sends one interactive prompt in the selected application dir
       host === 'agy' ? ['--prompt-interactive'] : host === 'codex' ? ['--cd', cwd] : [],
     );
   }
+});
+
+test('the common review prompt follows the current catalogue without a hard-coded total', async (t) => {
+  const { launchReview } = require('../scripts/install-host.cjs');
+  const expanded = [...controls.assessControls([]), { id: 'synthetic' }];
+  t.mock.method(controls, 'assessControls', () => expanded);
+  const requests = [];
+  for (const host of ['agy', 'claude', 'codex']) {
+    await launchReview(host, {
+      project: root,
+      run: (_command, args) => {
+        const prompt = args.at(-1);
+        requests.push(prompt.slice(prompt.indexOf('Review all ')));
+      },
+    });
+  }
+  assert.equal(requests.length, 3);
+  assert.equal(new Set(requests).size, 1);
+  assert.ok(requests[0].startsWith('Review all ' + expanded.length + ' defense controls '));
 });
 
 test('agent handoff rejects unknown hosts and non-directories without launching a session', async () => {

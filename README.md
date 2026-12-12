@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.18.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.18.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.19.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.19.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -25,11 +25,13 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.18.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.19.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
-사용하는 호스트의 **한 줄**을 실행하세요.
+먼저 [릴리스 서명과 ZIP 출처](docs/release-signing.md)를 확인하세요. 아래 설치 명령은 대상 코드에 변경을 적용합니다. 파일을 바꾸지 않고 후보만 보려면 `node scripts/pg-defense.cjs check --project "../my-service" --json`을 실행하세요.
+
+설치할 때는 사용하는 호스트의 **한 줄**을 실행하세요.
 
 **Antigravity CLI**
 
@@ -180,10 +182,11 @@ flowchart TB
 | --- | --- |
 | 같은 풀 연결을 재사용해도 두 테넌트의 행이 격리되는가? | [일회용 PostgreSQL에서 A와 B 각각의 커밋 뒤 다음 요청의 문맥·행 확인](docs/rls-verification.md) |
 | 배포할 pnpm·Yarn 잠금 파일을 실제로 검사했는가? 네이티브 libpq 공지는 이 배포본에 적용되는가? | [OSV-Scanner 결과와 배포본의 클라이언트 증거 확인](docs/dependency-evidence.md) |
-| 같은 동작의 JS·TypeScript 예제에서 어느 규칙까지 검사되는가? | [기존 사례와 별도로 정한 변형에서 버전별 탐지·오탐·수동 검토 결과 대조](docs/ts-coverage.md) |
+| 세 CLI에서 설치와 복구가 실제로 동작하는가? | [임시 프로필에서 등록·활성화, 재적용, 원본 복구 확인](docs/host-verification.md) |
+| 같은 동작의 JS·TypeScript 예제에서 어느 규칙까지 검사되는가? | [기존 10쌍과 SQL·ORM·트랜잭션 등을 다룬 신규 32쌍에서 검토 위치·경고·수동 검토 결과 대조](docs/ts-coverage.md) |
 | Node.js 런타임·루프백 TLS 1.3·ACVP 벡터·오프라인 PQC CBOM은 충족되는가? | [FIPS 203–205·SP 800-227·RFC 10024 루프백 TLS·ACVP·CBOM 검증](docs/pqc-verification.md) |
 
-현재 Node.js의 양자내성암호를 공개 정답 38건(ML-KEM·ML-DSA·SLH-DSA·X-Wing·HPKE-ML-KEM, 정상 및 변조 음성 대조 포함)과 대조하고, 연결된 OpenSSL·Node.js 버전의 2026년 KISA KNVD/공급자 패치 범위와 CTX 키 커밋 AEAD·TLS 기본값을 확인하려면 다음 명령을 실행합니다. NIST·C2SP·Wycheproof·X-Wing·HPKE 검증은 오프라인으로 동작합니다. GitHub CI에서는 별도로 C 구현인 `mlkem-native` 및 `mldsa-native`와 Node.js가 같은 NIST 입력에서 같은 값을 내는지 확인합니다. [결과 해석과 검증 범위](docs/pqc-verification.md)
+암호 시험 38건은 **외부 정답 벡터 36건**과 **HPKE-ML-KEM-1024 자체 일관성 시험 2건**으로 구성됩니다. JSON의 `kat.bySource`에서 출처별 시도·통과 건수를 확인할 수 있습니다. 현재 런타임에서 시험을 실행하고, 연결된 OpenSSL·Node.js 버전의 2026년 KISA KNVD/공급자 패치 범위와 CTX 키 커밋 AEAD·TLS 기본값을 확인하려면 다음 명령을 실행합니다. NIST·C2SP·Wycheproof·X-Wing·HPKE 검증은 오프라인으로 동작합니다. GitHub CI에서는 별도로 C 구현인 `mlkem-native` 및 `mldsa-native`와 Node.js가 같은 NIST 입력에서 같은 값을 내는지 확인합니다. [결과 해석과 검증 범위](docs/pqc-verification.md)
 
 ```sh
 node scripts/verify-pqc.cjs --runtime --kat --json
