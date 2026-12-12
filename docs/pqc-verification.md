@@ -22,7 +22,7 @@ node scripts/verify-pqc.cjs --acvp-prompt "prompt.json" --acvp-expected "expecte
 # 5) 프로젝트 오프라인 PQC CBOM(암호화 자재 명세서) 요약 생성
 node scripts/verify-pqc.cjs --cbom --project "../my-service" --json
 
-# 6) 동봉한 NIST·C2SP·Wycheproof·X-Wing·HPKE 정답 38건을 현재 런타임에서 대조
+# 6) 외부 정답 벡터 36건과 HPKE-ML-KEM-1024 자체 일관성 시험 2건을 실행
 node scripts/verify-pqc.cjs --kat --json
 
 # 7) 인증서 서명까지 PQC인 루프백 핸드셰이크(ML-DSA-65 인증서 + X25519MLKEM768)
@@ -52,7 +52,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 | `--verify <file> --signature <b64> --public-key <pem>` | 성적서와 서명을 검증합니다. 공개키가 PQC가 아니거나 본문이 1바이트라도 바뀌면 `ok: false`입니다. |
 | `--consistency <file>` | 같은 성적서의 두 인벤토리(런타임 기본값 `inventory.*`와 CBOM `cbom.*`)에서 **공통 키의 값이 모두 같은지** 대조합니다. 한쪽에만 있는 키는 `onlyInInventory`/`onlyInEvidence`로 따로 보고하며 합의로 세지 않습니다. 결과를 보고하는 모드로, `ok`·`mismatched`로 판단합니다. |
 | `--claim <text> --attestation <file>` | 주장 문장의 숫자가 두 인벤토리에 실제 있는지, 맨 문장(`verified` 등)에 근거 키가 붙었는지 검사합니다. 없는 숫자는 `number-not-in-inventory`로 남고 종료 코드 1입니다. |
-| `--kat` | 8개 코퍼스의 ML-KEM·ML-DSA·SLH-DSA·X-Wing·HPKE-ML-KEM 시험 38건(정상 및 변조 음성 대조 포함)을 출처별로 대조합니다. 전부 일치하면 종료 코드 0, 검증 실패는 1, 필요한 네이티브 연산 미지원은 2입니다. |
+| `--kat` | 외부 정답 벡터 36건과 자체 일관성 시험 2건을 실행합니다. `kat.bySource.externalVectors`와 `kat.bySource.selfConsistency`에 각각 전체·실행·통과 건수가 담깁니다. 전부 일치하면 종료 코드 0, 검증 실패는 1, 필요한 네이티브 연산 미지원은 2입니다. |
 | `--cbom --project <dir>` | 지정한 Node.js + PostgreSQL 패키지의 소스·SQL·인프라 설정을 읽기 전용으로 스캔해 `node-pg-defense/pqc-cbom/v1` JSON 요약을 출력합니다. |
 | `--json` | 기계 판독용 JSON 형식으로 결과를 출력합니다. |
 | `--help` | 지원 옵션과 사용법을 출력합니다. |
@@ -118,7 +118,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 | --- | --- | --- | --- |
 | `tls-key-exchange` | `loopback-tls` | 측정 | 루프백 TLS 1.3에서 하이브리드 그룹 협상 통과 |
 | `certificate-signature` | `loopback-cert` | 측정 | ML-DSA-65 인증서 + 하이브리드 KEX 루프백 통과 (ECDSA 인증서로의 후퇴는 실패) |
-| `stored-signature` | `kat` | 측정 | 동봉 KAT 38건 전부 일치 |
+| `stored-signature` | `kat` | 측정 | 외부 정답 36건 일치 및 자체 시험 2건 통과 |
 | `runtime-state` | `runtime` | 측정 | 런타임 검사 통과 |
 | `advisory-baseline` | `advisory-baseline` | 진술 | 기준선 `asOf`가 `advisoryBaselineMaxAgeDays`(45일) 이내이고 미래 날짜 아님 |
 | `service-certificate` | `external-evidence` | 미관측 | 운영 서비스 인증서 체인 증적 필요 |

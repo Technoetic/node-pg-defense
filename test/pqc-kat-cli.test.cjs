@@ -15,6 +15,13 @@ test('the offline PQC gate verifies all eight bundled corpora from outside the c
     encoding: 'utf8',
   });
   const report = JSON.parse(result.stdout);
+  const { externalVectors, selfConsistency } = report.kat.bySource;
+  assert.equal(externalVectors.total, 36);
+  assert.equal(selfConsistency.total, 2);
+  for (const key of ['total', 'checked', 'passed']) {
+    assert.equal(selfConsistency[key], report.kat.selfConsistencyHpkeMlKem1024[key]);
+    assert.equal(externalVectors[key] + selfConsistency[key], report.kat[key]);
+  }
   if (typeof crypto.decapsulate !== 'function') {
     assert.equal(result.status, 2);
     assert.equal(report.kat.status, 'unsupported-runtime');
@@ -27,6 +34,8 @@ test('the offline PQC gate verifies all eight bundled corpora from outside the c
   assert.equal(report.kat.total, 38);
   assert.equal(report.kat.passed, 38);
   assert.equal(report.kat.checked, 38);
+  assert.equal(externalVectors.passed, 36);
+  assert.equal(selfConsistency.passed, 2);
   assert.equal(report.kat.nist.passed, 6);
   assert.equal(report.kat.cctvAndWycheproof.passed, 6);
   assert.equal(report.kat.xwing.passed, 3);

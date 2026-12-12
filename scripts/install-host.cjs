@@ -4,6 +4,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const controls = require('../lib/controls.cjs');
 
 const selector = 'node-pg-defense@node-pg-defense-local';
 const skillNames = {
@@ -11,12 +12,18 @@ const skillNames = {
   claude: '/node-pg-defense:node-pg-defense',
   codex: '$node-pg-defense:node-pg-defense',
 };
-const reviewRequest = [
-  'Review all 49 defense controls for the Node.js and PostgreSQL application in the current directory.',
-  'The installer already applied the deterministic edits. Recheck the project and preserve its existing changes.',
-  'Use existing policies and code evidence to refactor applicable paths. Ask before choosing missing business or tenant permissions.',
-  'Run relevant local tests and report each control, evidence, changes, and open decisions. Use synthetic fixtures for database tests.',
-].join(' ');
+
+function reviewPrompt(host) {
+  if (!Object.hasOwn(skillNames, host)) throw new Error(`Unsupported plugin host: ${host}`);
+  const count = controls.assessControls([]).length;
+  return [
+    skillNames[host],
+    `Review all ${count} defense controls for the Node.js and PostgreSQL application in the current directory.`,
+    'The installer already applied the deterministic edits. Recheck the project and preserve its existing changes.',
+    'Use existing policies and code evidence to refactor applicable paths. Ask before choosing missing business or tenant permissions.',
+    'Run relevant local tests and report each control, evidence, changes, and open decisions. Use synthetic fixtures for database tests.',
+  ].join(' ');
+}
 
 function nativeProgram(host) {
   const windows = process.platform === 'win32';
@@ -66,7 +73,7 @@ async function installHost(host, { root, run = runNative }) {
 }
 
 async function launchReview(host, { project, run = runNative }) {
-  if (!Object.hasOwn(skillNames, host)) throw new Error(`Unsupported plugin host: ${host}`);
+  const prompt = reviewPrompt(host);
   if (typeof project !== 'string' || !path.isAbsolute(project))
     throw new Error('Application directory must be an absolute path.');
   const cwd = fs.realpathSync(project);
@@ -74,8 +81,8 @@ async function launchReview(host, { project, run = runNative }) {
   const args = [];
   if (host === 'agy') args.push('--prompt-interactive');
   if (host === 'codex') args.push('--cd', cwd);
-  args.push(skillNames[host] + ' ' + reviewRequest);
+  args.push(prompt);
   await run(host, args, { cwd });
 }
 
-module.exports = { installHost, launchReview };
+module.exports = { installHost, launchReview, reviewPrompt };
