@@ -1,6 +1,19 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense `v0.20.0`의 66개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+Node PG Defense `v0.21.0`의 68개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+
+## v0.21.0 통제 67–68·기존 통제 보강 근거
+
+| 적용 범위 | 공개 출처 | 사용 맥락 |
+| --- | --- | --- |
+| 67 · 역캡슐화 사이드채널·실패 오라클 | [wolfSSL ML-KEM 부분 비교 오라클 (`CVE-2026-10097`·`CVE-2026-6330`, 5.9.2 수정)](https://www.wolfssl.com/) · [Bernstein et al., KyberSlash](https://kyberslash.cr.yp.to/) · [NIST FIPS 203 (ML-KEM)](https://csrc.nist.gov/publications/detail/fips/203/final) | FO 재암호화 비교의 상수 시간성과 암묵적 거부의 오라클 누출 방지를 운영 증거로 요구한다. 정적 보조 탐지는 순수 JS ML-KEM 패키지, 비활성 플래그, 재암호화 암호문의 조기 종료 동등 비교이다(`lib/pqc-scan.cjs`). Clangover(컴파일러 변환 분기)도 같은 부류로 인용한다 |
+| 68 · PQ DNSSEC | [draft-westerbaan-dnssec-mldsa (ML-DSA for DNSSEC)](https://datatracker.ietf.org/doc/draft-westerbaan-dnssec-mldsa/) · [IANA DNSSEC Algorithm Numbers](https://www.iana.org/assignments/dns-sec-alg-numbers/dns-sec-alg-numbers.xhtml) | ML-DSA-44는 IANA 알고리즘 번호 18(공개키 1,312 B·서명 2,420 B)이다. 검증 비활성, 고전 알고리즘만 나열한 허용 목록, TCP 폴백 비활성을 탐지한다(`lib/pqc-scan.cjs`, `named.conf`·`unbound.conf` 스캔 범위). MTL 변형(draft-kaizer) 등 명세는 아직 개별 draft 단계이다 |
+| 39 · ssl_groups 기본값 함정 | [PostgreSQL 18 — ssl_groups](https://www.postgresql.org/docs/18/runtime-config-connection.html) · [OpenSSL 3.5 — TLS group defaults](https://openssl-library.org/) | PostgreSQL 18/19 기본값 `X25519:prime256v1`이 OpenSSL 3.5 PQ 우선 기본값을 덮어써 하이브리드 협상을 끈다. TLS를 켠 `postgresql.conf`에 `ssl_groups`가 없으면 탐지한다(`lib/pqc-scan.cjs`). PostgreSQL 17 이하는 하이브리드 자체가 불가능하다 |
+| 41, 47 · 컴바이너 판정 기준 | [draft-irtf-cfrg-hybrid-kems](https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/) · [NIST SP 800-227](https://csrc.nist.gov/pubs/sp/800/227/final) | CFRG generic hybrid KEMs(shepherd 대기)를 우선 판정 기준으로 삼고, X-Wing은 CFRG 채택이 아닌 개별 draft임을 명시한다. SP 800-227은 2025-11 발행됐다 |
+| 65 · 형식 검증 등급 구체화 | [libcrux-ml-kem (Apache-2.0)](https://github.com/cryspen/libcrux) | hax/F*로 기능 정확성·비밀 독립성을 검증한 ML-KEM 구현 사례. pre-1.0이고 컴파일된 바이너리의 사이드채널 저항은 미검증이며 검증 파이프라인 우회 사례가 보고돼, 검증 범위·도구·버전·바이너리 여부를 등급에 기록한다 |
+| 46 · CBOM 도구 연계 | [CycloneDX (ECMA-424)](https://cyclonedx.org/) · [cdxgen (Apache-2.0)](https://github.com/CycloneDX/cdxgen) · [CBOMkit (Apache-2.0)](https://github.com/PQCA/cbomkit) | JS/TS 소스 수준 알고리즘 인벤토리는 cdxgen, 다언어 스캔은 CBOMkit(PQCA/Linux Foundation)을 연계한다 |
+| 46, 50, 61 · 전환 일정 기준선 | [국정원 「암호 안전성 기준」·「양자내성암호 전환 가이드북」 초안 (2026-11-16)](https://www.nis.go.kr/) · [NSA CNSA 2.0 (PP-26-4956)](https://www.nsa.gov/Cybersecurity/Quantum/) | 중요 시스템 목표 2031년, 2029-01부터 검증 대상 암호모듈에 양자내성 키 교환 탑재 의무 예정. CNSA 2.0은 2027-01-01부터 신규 조달 준수가 요구된다. KpqC 4종(HAETAE·AIMer·SMAUG-T·NTRU+)은 2025-01 선정됐다 |
+| 30, 36 · Node.js 2026-12 CVE 패턴 | [Node.js December 9, 2026 Security Releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) (`CVE-2026-143942`·`CVE-2026-143943`) | `socket.authorized` 잔류와 대괄호 IPv6 `servername` 정적 패턴을 추가한다(`lib/pqc-scan.cjs`). 패치 하한 `22.24.0`·`24.24.0`·`26.15.0`은 내장 기준선에 이미 반영돼 있다(`lib/advisories.cjs`) |
 
 ## v0.20.0 통제 62–66·KNVD 국내 교차 확인 근거
 

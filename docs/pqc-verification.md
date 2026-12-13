@@ -1,6 +1,6 @@
 # 포스트퀀텀 암호(PQC) 검증과 전환 계약
 
-`scripts/verify-pqc.cjs`는 외부 런타임 의존성 없이 Node.js 내장 `node:crypto`·`node:tls`만으로 **통제 39–66번**의 PQC 런타임 적합성, 로컬 `127.0.0.1` 루프백 TLS 1.3 하이브리드 협상, NIST ACVP 공식 JSON 테스트 벡터 대조, 그리고 프로젝트 오프라인 CBOM(Cryptographic Bill of Materials) 요약을 검증합니다. 외부 호스트나 운영 데이터베이스에 접속하지 않으며 비밀키·원문 소스를 출력하지 않습니다.
+`scripts/verify-pqc.cjs`는 외부 런타임 의존성 없이 Node.js 내장 `node:crypto`·`node:tls`만으로 **통제 39–68번**의 PQC 런타임 적합성, 로컬 `127.0.0.1` 루프백 TLS 1.3 하이브리드 협상, NIST ACVP 공식 JSON 테스트 벡터 대조, 그리고 프로젝트 오프라인 CBOM(Cryptographic Bill of Materials) 요약을 검증합니다. 외부 호스트나 운영 데이터베이스에 접속하지 않으며 비밀키·원문 소스를 출력하지 않습니다.
 
 ## 1. 검증 명령과 옵션
 
@@ -71,7 +71,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 
 외부 ACVP 파일을 지정하면 지원하는 시험과 기대 결과가 대응해야 합니다. 누락되거나 중복된 식별자, 기대값 불일치, 지원 그룹과 건너뛴 그룹이 섞인 경우에는 CI가 성공하지 않습니다. 전체 공식 파일에는 캡슐화 등 다른 연산도 들어 있으므로 역캡슐화만 검증하려면 문제와 기대 결과에서 동일한 그룹을 선택합니다.
 
-## 2. 표준 바이트 규격과 인프라 임계치 기준 (통제 39–66)
+## 2. 표준 바이트 규격과 인프라 임계치 기준 (통제 39–68)
 
 | 알고리즘 / 그룹 | 표준 · OID / IANA | 공개키 / KeyShare | 암호문 / 서명 | 인프라 임계치 및 실무 규칙 |
 | --- | --- | ---: | ---: | --- |
@@ -113,6 +113,8 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 - **통제 64 (ECH와 PQ 결합):** ECH HPKE KEM의 고전 DHKEM 단독 사용, 평문 SNI 폴백, 회전 표식 없는 정적 ECH 키를 정적 탐지한다.
 - **통제 65 (PQC 구현 형식 검증 증거):** 스펙·신뢰 기반 증거 없는 형식 검증 주장과 미완성 증명 표식(`sorry`·`native_decide`·`admit`)을 정적 탐지한다. 방법론 사례(arXiv:2612.11578, symmetric-q-stability-lean)는 암호 근거가 아니다.
 - **통제 66 (HQC·FN-DSA 식별자 워치리스트):** 미확정 초안 알고리즘의 운영 활성화 표식과, 워치리스트 등록 표식 없는 식별자 등장을 정적 탐지한다.
+- **통제 67 (ML-KEM 역캡슐화 사이드채널·실패 오라클 증거):** 순수 JS ML-KEM 패키지, 암묵적 거부·상수 시간 비활성 플래그, 재암호화 암호문의 조기 종료 동등 비교를 정적 탐지한다. 상수 시간성 자체는 운영 증거로 확인한다.
+- **통제 68 (PQ DNSSEC 존 서명·검증 정책):** DNSSEC 검증 비활성, 고전 알고리즘만 나열한 허용 목록(ML-DSA-44·IANA 18 부재), TCP 폴백 비활성을 정적 탐지한다.
 - **준비도 분리 (`readiness` / `advisoryVintage`):** JSON 보고서의 `readiness`는 `claimAllowed`(운영·인증서·피어·신선도 등 외부 증거까지 닫힌 전환 주장 허용)와 `descriptiveClaimAllowed`(측정된 로컬 검사만 요약 가능)를 구분하고 근거별(`measured_passed`/`measured_open`/`stated_passed`/`stated_open`/`not_observed`) 건수를 분리해 기록합니다. `advisoryVintage`는 기준일(`asOf`), 경과 일수, 신선도 상태(`fresh`/`stale`/`future`)와 오프라인 검사가 답하지 못하는 영역(`notAnswered`)을 함께 보고합니다.
 
 ## 4. 전환 증거와 성적서 (defect classes, coverage, unresolved)

@@ -11,19 +11,19 @@ function has(src, file, control) {
   return inspectPqcSecurity(src, file).some((f) => f.control === control);
 }
 
-test('v0.20.0: catalogue grows to 66 controls with category 10 at 39-66', () => {
+test('v0.20.0: catalogue grows to 68 controls with category 10 at 39-68', () => {
   const report = assessControls([]);
-  assert.equal(report.length, 66);
+  assert.equal(report.length, 68);
   const cat10 = report.filter((c) => c.categoryId === 10);
-  assert.equal(cat10.length, 28);
+  assert.equal(cat10.length, 30);
   assert.deepEqual(
     cat10.map((c) => c.id),
     [
       '39', '40', '41', '42', '43', '44', '45', '46', '47', '48', '49', '50', '51', '52',
-      '53', '54', '55', '56', '57', '58', '59', '60', '61', '62', '63', '64', '65', '66',
+      '53', '54', '55', '56', '57', '58', '59', '60', '61', '62', '63', '64', '65', '66', '67', '68',
     ],
   );
-  for (const id of ['62', '63', '64', '65', '66']) {
+  for (const id of ['62', '63', '64', '65', '66', '67', '68']) {
     const item = report.find((c) => c.id === id);
     assert.ok(item.action.length > 20 && item.verification.length > 20, id);
   }
@@ -167,13 +167,13 @@ test('v0.20.0: Control 66 HQC/FN-DSA watchlist', () => {
   }
 });
 
-test('v0.20.0: docs and manifests carry 66 controls and version 0.20.0', () => {
+test('v0.21.0: docs and manifests carry 68 controls and version 0.21.0', () => {
   const root = path.join(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.20.0');
+  assert.equal(pkg.version, '0.21.0');
   const controlsMd = fs.readFileSync(path.join(root, 'docs', 'controls.md'), 'utf8');
-  assert.match(controlsMd, /방어 통제 66개/);
-  for (const id of ['62', '63', '64', '65', '66']) {
+  assert.match(controlsMd, /방어 통제 68개/);
+  for (const id of ['62', '63', '64', '65', '66', '67', '68']) {
     assert.match(controlsMd, new RegExp('^\\| ' + id + ' \\|', 'm'), id);
   }
   const references = fs.readFileSync(path.join(root, 'docs', 'references.md'), 'utf8');
@@ -181,6 +181,6 @@ test('v0.20.0: docs and manifests carry 66 controls and version 0.20.0', () => {
   assert.match(references, /arXiv:2612\.11578/);
   assert.match(references, /암호 논문이 아니다/);
   assert.match(references, /knvd\.krcert\.or\.kr\/info\/cve/);
-  const notes = fs.readFileSync(path.join(root, 'docs', 'releases', 'v0.20.0.md'), 'utf8');
-  assert.match(notes, /66개 통제/);
+  const notes = fs.readFileSync(path.join(root, 'docs', 'releases', 'v0.21.0.md'), 'utf8');
+  assert.match(notes, /68개 통제/);
 });

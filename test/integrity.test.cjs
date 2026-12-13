@@ -130,7 +130,7 @@ test('CLI runs cleanly from an unrelated current working directory (relocated-CW
   });
   assert.equal(res.status, 0, res.stderr);
   const data = JSON.parse(res.stdout);
-  assert.equal(data.controls.length, 66);
+  assert.equal(data.controls.length, 68);
   assert.equal(data.summary.plannedEdits, 1);
   assert.equal(fs.existsSync(path.join(foreignCwd, '.node-pg-defense')), false);
 });
@@ -155,7 +155,7 @@ test('verify-postgres fixture rewrites all 3 queries idempotently and rejects un
   }
 });
 
-test('none of the 66 controls echo source literals into report JSON (zero-leakage sweep)', () => {
+test('none of the 68 controls echo source literals into report JSON (zero-leakage sweep)', () => {
   const examples = [
     ['01', 'db.ts', 'client.query(text)'],
     ['02', 'db.ts', 'const options = {name: "report", text: sql};'],
@@ -223,8 +223,10 @@ test('none of the 66 controls echo source literals into report JSON (zero-leakag
     ['64', 'ech.ts', 'const cfg = { echConfigList: list };'],
     ['65', 'verify.ts', "const evidence = { formalVerification: 'verified', specFile: 'Spec.lean' };"],
     ['66', 'watchlist.ts', "const watchlist = { alg_id: 'HQC-192' };"],
+    ['67', 'kem.ts', "const evidence = { decapsulate: 'constantTime' };"],
+    ['68', 'dns.ts', "const policy = { dnssecAlgorithms: [13, 18] };"],
   ];
-  assert.equal(examples.length, 66);
+  assert.equal(examples.length, 68);
   for (const [id, file, line] of examples) {
     const marker = 'SYNTHETIC_CANARY_TOKEN_' + id;
     const text = file.endsWith('.json')
