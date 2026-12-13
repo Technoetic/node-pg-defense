@@ -14,7 +14,7 @@ test('returns the complete, ordered checklist even when the input has no evidenc
   const report = assessControls([]);
   assert.deepEqual(
     report.map((c) => c.id),
-    Array.from({ length: 61 }, (_, i) => String(i + 1).padStart(2, '0')),
+    Array.from({ length: 66 }, (_, i) => String(i + 1).padStart(2, '0')),
   );
   for (const item of report) {
     assert.deepEqual(
@@ -54,7 +54,7 @@ test('keeps the ten categories in order with stable numeric IDs and Korean label
     ['운영 탐지와 유지관리', 4],
     ['서버 기능과 권한 상승 경로', 4],
     ['전송 암호화·인증·자격증명과 백업 경계', 4],
-    ['포스트퀀텀 암호(PQC) 전환과 암호 민첩성', 23],
+    ['포스트퀀텀 암호(PQC) 전환과 암호 민첩성', 28],
   ];
   const report = assessControls([]);
   assert.deepEqual(
@@ -65,7 +65,7 @@ test('keeps the ten categories in order with stable numeric IDs and Korean label
 
 test('every control has a category with a numeric ID from 1 to 10', () => {
   const report = assessControls([]);
-  assert.equal(report.length, 61);
+  assert.equal(report.length, 66);
   for (const item of report) {
     assert.ok(Number.isInteger(item.categoryId), item.id);
     assert.ok(item.categoryId >= 1 && item.categoryId <= 10, item.id);
@@ -146,7 +146,7 @@ test('package version inventory points at relevant manifest entries without expo
   assert.ok(!JSON.stringify(item).includes('private-version-string'));
 });
 
-test('every documented table row corresponds to exactly one of the 61 runtime controls', () => {
+test('every documented table row corresponds to exactly one of the 66 runtime controls', () => {
   const docs = readFileSync(join(__dirname, '..', 'docs', 'controls.md'), 'utf8');
   const controlsSection = docs.split(/^##\s+분류별 번호/m)[0];
   const rows = [...controlsSection.matchAll(/^\| (\d{2}) \| (.*?) \|/gm)].map((m) => [m[1], m[2]]);
@@ -163,7 +163,7 @@ test('every documented table row corresponds to exactly one of the 61 runtime co
   );
 });
 
-test('all 61 controls can point a reviewer to a benign source or configuration example', () => {
+test('all 66 controls can point a reviewer to a benign source or configuration example', () => {
   const examples = [
     ['01', 'db.ts', 'client.query(text)'],
     ['02', 'db.ts', 'const options = {name: "report", text: sql};'],
@@ -226,8 +226,13 @@ test('all 61 controls can point a reviewer to a benign source or configuration e
     ['59', 'quic.ts', "const transport = { quic: true, alpn: 'h3' };"],
     ['60', 'vpn.ts', "const ike = { proposal: 'aes256-sha256-modp2048', dhGroup: 'modp2048' };"],
     ['61', 'inventory.ts', 'const hndl = listLongTermRetentionData();'],
+    ['62', 'tls.ts', "server.on('resumeSession', handler);"],
+    ['63', 'tls.ts', "const o = { sigalgs: 'mldsa65' };"],
+    ['64', 'ech.ts', 'const cfg = { echConfigList: list };'],
+    ['65', 'verify.ts', "const evidence = { formalVerification: 'verified', specFile: 'Spec.lean' };"],
+    ['66', 'watchlist.ts', "const watchlist = { alg_id: 'HQC-192' };"],
   ];
-  assert.equal(examples.length, 61);
+  assert.equal(examples.length, 66);
   for (const [id, path, line] of examples) {
     const item = byId(assessControls([{ path, text: '\n' + line }]), id);
     assert.equal(item.evidence[0]?.line, 2, id);

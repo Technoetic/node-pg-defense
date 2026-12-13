@@ -1,6 +1,6 @@
 # 포스트퀀텀 암호(PQC) 검증과 전환 계약
 
-`scripts/verify-pqc.cjs`는 외부 런타임 의존성 없이 Node.js 내장 `node:crypto`·`node:tls`만으로 **통제 39–61번**의 PQC 런타임 적합성, 로컬 `127.0.0.1` 루프백 TLS 1.3 하이브리드 협상, NIST ACVP 공식 JSON 테스트 벡터 대조, 그리고 프로젝트 오프라인 CBOM(Cryptographic Bill of Materials) 요약을 검증합니다. 외부 호스트나 운영 데이터베이스에 접속하지 않으며 비밀키·원문 소스를 출력하지 않습니다.
+`scripts/verify-pqc.cjs`는 외부 런타임 의존성 없이 Node.js 내장 `node:crypto`·`node:tls`만으로 **통제 39–66번**의 PQC 런타임 적합성, 로컬 `127.0.0.1` 루프백 TLS 1.3 하이브리드 협상, NIST ACVP 공식 JSON 테스트 벡터 대조, 그리고 프로젝트 오프라인 CBOM(Cryptographic Bill of Materials) 요약을 검증합니다. 외부 호스트나 운영 데이터베이스에 접속하지 않으며 비밀키·원문 소스를 출력하지 않습니다.
 
 ## 1. 검증 명령과 옵션
 
@@ -71,7 +71,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 
 외부 ACVP 파일을 지정하면 지원하는 시험과 기대 결과가 대응해야 합니다. 누락되거나 중복된 식별자, 기대값 불일치, 지원 그룹과 건너뛴 그룹이 섞인 경우에는 CI가 성공하지 않습니다. 전체 공식 파일에는 캡슐화 등 다른 연산도 들어 있으므로 역캡슐화만 검증하려면 문제와 기대 결과에서 동일한 그룹을 선택합니다.
 
-## 2. 표준 바이트 규격과 인프라 임계치 기준 (통제 39–61)
+## 2. 표준 바이트 규격과 인프라 임계치 기준 (통제 39–66)
 
 | 알고리즘 / 그룹 | 표준 · OID / IANA | 공개키 / KeyShare | 암호문 / 서명 | 인프라 임계치 및 실무 규칙 |
 | --- | --- | ---: | ---: | --- |
@@ -108,6 +108,11 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 - **통제 59 (PQ QUIC·DoH·DoT·DoQ):** QUIC(HTTP/3)·DoH·DoT·DoQ 설정에 ML-KEM 하이브리드 TLS 그룹이 없고 고전 그룹만 있는 경우. `lib/pqc-scan.cjs`가 JS/TS 설정에서, `lib/js-scan.cjs`가 명시적 고전 전용 `ecdhCurve`/`groups` 목록이 있는 경우를 각각 탐지한다(RFC 9000·8484·7858·9250, RFC 10024 하이브리드 그룹).
 - **통제 60 (PQ VPN·IPsec):** `ipsec.conf`·`strongswan.conf`·`swanctl.conf`와 JS/TS의 IKEv2·ESP 제안에 고전 DH/ECDH(`modp`·`ecp`·`diffie-hellman-group`)만 있고 ML-KEM 하이브리드 KEX가 없는 경우(RFC 7296). 고전 전용 제안을 남긴 터널은 HNDL 수집 대상으로 인벤토리에 기록한다.
 - **통제 61 (KpqC 식별자 매핑과 HNDL 인벤토리):** KpqC 4종(`SMAUG-T`·`NTRU+`·`HAETAE`·`AIMer`)의 NIST 대응 식별자 매핑(`lib/pqc-runtime-evidence.cjs`, 네이티브 KpqC 제공자가 없어 `nativeSupport: 'unknown'`)과 장기 보존 데이터(백업·WAL 아카이브·감사 로그)의 HNDL 인벤토리. `pg-defense check` 출력에 장기 보존 대상과 PQ 보호 여부를 보고한다.
+- **통제 62 (TLS 세션 재개 바인딩과 PSK 재개의 PQ 보호):** 외부 세션 캐시(`newSession`/`resumeSession`)와 멀티 SNI·클라이언트 인증서가 결합하고 바인딩 표식이 없는 구성(`CVE-2026-143947` 유형), 하이브리드 그룹 없는 PSK 재개, 재전송 제한 없는 TLS 0-RTT early data를 정적 탐지한다(`lib/pqc-scan.cjs`). 실제 재개 거절·협상 그룹은 루프백 운영 증거가 필요하다.
+- **통제 63 (TLS 1.3 핸드셰이크 ML-DSA 인증):** `signature_algorithms` 협상이 고전 서명만 나열해 `cert_verify`가 무음 다운그레이드되는 구성을 정적 탐지한다. 협상 결과 자체는 캡처·루프백 증거로 확인한다.
+- **통제 64 (ECH와 PQ 결합):** ECH HPKE KEM의 고전 DHKEM 단독 사용, 평문 SNI 폴백, 회전 표식 없는 정적 ECH 키를 정적 탐지한다.
+- **통제 65 (PQC 구현 형식 검증 증거):** 스펙·신뢰 기반 증거 없는 형식 검증 주장과 미완성 증명 표식(`sorry`·`native_decide`·`admit`)을 정적 탐지한다. 방법론 사례(arXiv:2612.11578, symmetric-q-stability-lean)는 암호 근거가 아니다.
+- **통제 66 (HQC·FN-DSA 식별자 워치리스트):** 미확정 초안 알고리즘의 운영 활성화 표식과, 워치리스트 등록 표식 없는 식별자 등장을 정적 탐지한다.
 - **준비도 분리 (`readiness` / `advisoryVintage`):** JSON 보고서의 `readiness`는 `claimAllowed`(운영·인증서·피어·신선도 등 외부 증거까지 닫힌 전환 주장 허용)와 `descriptiveClaimAllowed`(측정된 로컬 검사만 요약 가능)를 구분하고 근거별(`measured_passed`/`measured_open`/`stated_passed`/`stated_open`/`not_observed`) 건수를 분리해 기록합니다. `advisoryVintage`는 기준일(`asOf`), 경과 일수, 신선도 상태(`fresh`/`stale`/`future`)와 오프라인 검사가 답하지 못하는 영역(`notAnswered`)을 함께 보고합니다.
 
 ## 4. 전환 증거와 성적서 (defect classes, coverage, unresolved)

@@ -1,6 +1,17 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense `v0.19.0`의 61개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+Node PG Defense `v0.20.0`의 66개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+
+## v0.20.0 통제 62–66·KNVD 국내 교차 확인 근거
+
+| 적용 범위 | 공개 출처 | 사용 맥락 |
+| --- | --- | --- |
+| 62 · 세션 재개 바인딩 | [Node.js December 9, 2026 Security Releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) (`CVE-2026-143947`) · [KISA KNVD](https://knvd.krcert.or.kr/info/cve) | 외부 세션 캐시(`newSession`/`resumeSession`)와 멀티 SNI·클라이언트 인증서가 결합하고 SNI·인증서 컨텍스트 바인딩이 없는 구성을 탐지한다(`lib/pqc-scan.cjs`). 재개 PSK의 고전 전용 의존(HNDL)과 TLS 0-RTT 재전송 제한 부재도 같은 통제에서 판정한다. QUIC 0-RTT는 59번 범위이다 |
+| 63 · 핸드셰이크 ML-DSA 인증 | [RFC 9881 (ML-DSA in X.509)](https://www.rfc-editor.org/info/rfc9881) · [RFC 10073 (Composite ML-DSA in X.509)](https://www.rfc-editor.org/info/rfc10073) | `signature_algorithms` 협상이 고전 서명만 나열해 `cert_verify`가 무음 다운그레이드되는 구성을 탐지한다(`lib/pqc-scan.cjs`). PQ-JWT는 43번, 복합 인증서 식별자는 51번 범위이다 |
+| 64 · ECH와 PQ 결합 | [draft-ietf-tls-esni (TLS Encrypted Client Hello)](https://datatracker.ietf.org/doc/draft-ietf-tls-esni/) · [draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/) | ECH HPKE KEM의 고전 DHKEM 단독 사용, 평문 SNI 폴백, 회전 없는 정적 ECH 키를 탐지한다(`lib/pqc-scan.cjs`). HPKE-ML-KEM 기준 자체는 52번과 공유한다 |
+| 65 · 형식 검증 증거 등급 | [Javanmard, Mirrokni & Woodruff, A Proof of the Symmetric q-Stability Conjecture for Boolean Functions on [1/2, 9] (arXiv:2612.11578, CC BY 4.0)](https://arxiv.org/abs/2612.11578) · [google-research/symmetric-q-stability-lean (Apache-2.0)](https://github.com/google-research/symmetric-q-stability-lean) | 형식 검증 방법론 사례로만 인용한다: 스펙 파일만 사람이 검토, 신뢰 기반(표준 공리만) 명시, 수치 인증서 기계 검사, `sorry`·`native_decide` 부재. 이 논문은 암호 논문이 아니다(q는 지수, Boolean 노이즈 안정성). 알고리즘·파라미터 근거로 쓰지 않는다. 증거 없는 형식 검증 주장과 미완성 증명 표식을 탐지한다(`lib/pqc-scan.cjs`) |
+| 66 · HQC·FN-DSA 워치리스트 | [NIST PQC Standardization — HQC selection (2025)](https://csrc.nist.gov/projects/post-quantum-cryptography) · [NIST FIPS 206 (FN-DSA, draft)](https://csrc.nist.gov/projects/post-quantum-cryptography) | 미확정 초안 알고리즘은 식별자만 워치리스트에 등록하고 운영 활성화(enable 플래그·협상 목록 포함)를 탐지한다(`lib/pqc-scan.cjs`). 초안 이름의 운영 기준선 배제 자체는 41번 범위이다 |
+| 30 · KNVD 국내 교차 확인 | [KISA KNVD (사이버 보안 취약점 정보 포털)](https://knvd.krcert.or.kr/info/cve) | 패치 대조 시 공급자 공지와 함께 KNVD의 CVE·KEV 등재 여부를 국내 교차 확인 출처로 명시한다(`lib/controls.cjs` 30번, `docs/controls.md`) |
 
 ## v0.17.0 통제 56·Node.js 2026-12 공지·KEM/BUFF 바인딩 근거
 
