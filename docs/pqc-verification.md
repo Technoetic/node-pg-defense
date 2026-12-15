@@ -1,6 +1,6 @@
 # 포스트퀀텀 암호(PQC) 검증과 전환 계약
 
-`scripts/verify-pqc.cjs`는 외부 런타임 의존성 없이 Node.js 내장 `node:crypto`·`node:tls`만으로 **통제 39–68번**의 PQC 런타임 적합성, 로컬 `127.0.0.1` 루프백 TLS 1.3 하이브리드 협상, NIST ACVP 공식 JSON 테스트 벡터 대조, 그리고 프로젝트 오프라인 CBOM(Cryptographic Bill of Materials) 요약을 검증합니다. 외부 호스트나 운영 데이터베이스에 접속하지 않으며 비밀키·원문 소스를 출력하지 않습니다.
+`scripts/verify-pqc.cjs`는 외부 런타임 의존성 없이 Node.js 내장 `node:crypto`·`node:tls`만으로 **통제 39–69번**의 PQC 런타임 적합성, 로컬 `127.0.0.1` 루프백 TLS 1.3 하이브리드 협상, NIST ACVP 공식 JSON 테스트 벡터 대조, 그리고 프로젝트 오프라인 CBOM(Cryptographic Bill of Materials) 요약을 검증합니다. 외부 호스트나 운영 데이터베이스에 접속하지 않으며 비밀키·원문 소스를 출력하지 않습니다.
 
 ## 1. 검증 명령과 옵션
 
@@ -29,7 +29,7 @@ node scripts/verify-pqc.cjs --kat --json
 node scripts/verify-pqc.cjs --pqc-cert --json
 
 # 8) 판정 기준일 고정(오프라인 공지 기준선의 나이를 이 날짜로 계산)
-node scripts/verify-pqc.cjs --runtime --kat --loopback-tls --baseline-as-of 2026-12-11 --json
+node scripts/verify-pqc.cjs --runtime --kat --loopback-tls --baseline-as-of 2026-12-15 --json
 
 # 9) 서명된 전환 성적서(attestation) 발급, 그리고 두 인벤토리 사이 대조
 node scripts/verify-pqc.cjs --attest --sign-key ml-dsa-key.pem --out attestation.md --json
@@ -67,11 +67,11 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 - **Wycheproof HPKE-ML-KEM-768 5건**. RFC 9180 + `draft-ietf-hpke-pq`(`ML-KEM-768` + `HKDF-SHA256` + `ChaCha20Poly1305`) 기본 모드 복호화에서 정상 복호화, FIPS 203 암묵적 거부 비밀 기반 봉인(`ImplicitRejection`), 그리고 변조된 `enc`·Poly1305 태그·AAD 음성 대조 거절을 검증합니다. [Wycheproof HPKE 사례](../vendor/wycheproof-pqc/README.md)
 - **HPKE-ML-KEM-1024 + AES-256-GCM 자체 일관성 2건(통제 52)**. 이 조합의 공개 Wycheproof 벡터가 없으므로 고정 시드 키쌍의 캡슐화·역캡슐화 일치, RFC 9180 키 스케줄(`kemId 0x0042`·`kdfId 0x0001`·`aeadId 0x0002`) 봉인·개봉 왕복과 변조 태그 거절을 자체 대조로 검증합니다.
 
-`--runtime`의 `runtime.tls`는 현재 Node.js 프로세스의 TLS 최소·최대 기본 버전과 그룹 선택 방식을 표시합니다. `runtime.advisoryBaselineAsOf`는 내장 공지 기준일(`2026-12-11`)을 기록하며, `runtime.advisories`는 내장 OpenSSL 버전을 6개 2026년 공지(`CVE-2026-2673`·`CVE-2026-34182`·`CVE-2026-88823`·`CVE-2026-35190`·`CVE-2026-120665`·`CVE-2026-84786`)와 대조합니다(기존 `runtime.advisory` 호환 필드 유지). `runtime.nodeAdvisories`는 `process.versions.node`를 2026년 12월 9일 OpenJS 보안 패치 하한(`22.24.0`·`24.24.0`·`26.15.0`, `CVE-2026-143942`·`CVE-2026-143943`·`CVE-2026-143948` 포함)과 비교합니다. 실제 서버 설정과 공급자 백포트는 프로세스 기본값으로 확인할 수 없어 `unknown`으로 표시합니다. [OpenSSL 공지](https://openssl-library.org/news/vulnerabilities-3.5/) · [Node.js 2026-12 보안 공지](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)
+`--runtime`의 `runtime.tls`는 현재 Node.js 프로세스의 TLS 최소·최대 기본 버전과 그룹 선택 방식을 표시합니다. `runtime.advisoryBaselineAsOf`는 내장 공지 기준일(`2026-12-15`)을 기록하며, `runtime.advisories`는 내장 OpenSSL 버전을 6개 2026년 공지(`CVE-2026-2673`·`CVE-2026-34182`·`CVE-2026-88823`·`CVE-2026-35190`·`CVE-2026-120665`·`CVE-2026-84786`)와 대조합니다(기존 `runtime.advisory` 호환 필드 유지). `runtime.nodeAdvisories`는 `process.versions.node`를 2026년 12월 9일 OpenJS 보안 패치 하한(`22.24.0`·`24.24.0`·`26.15.0`, `CVE-2026-143942`·`CVE-2026-143943`·`CVE-2026-143948` 포함)과 비교합니다. 실제 서버 설정과 공급자 백포트는 프로세스 기본값으로 확인할 수 없어 `unknown`으로 표시합니다. [OpenSSL 공지](https://openssl-library.org/news/vulnerabilities-3.5/) · [Node.js 2026-12 보안 공지](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)
 
 외부 ACVP 파일을 지정하면 지원하는 시험과 기대 결과가 대응해야 합니다. 누락되거나 중복된 식별자, 기대값 불일치, 지원 그룹과 건너뛴 그룹이 섞인 경우에는 CI가 성공하지 않습니다. 전체 공식 파일에는 캡슐화 등 다른 연산도 들어 있으므로 역캡슐화만 검증하려면 문제와 기대 결과에서 동일한 그룹을 선택합니다.
 
-## 2. 표준 바이트 규격과 인프라 임계치 기준 (통제 39–68)
+## 2. 표준 바이트 규격과 인프라 임계치 기준 (통제 39–69)
 
 | 알고리즘 / 그룹 | 표준 · OID / IANA | 공개키 / KeyShare | 암호문 / 서명 | 인프라 임계치 및 실무 규칙 |
 | --- | --- | ---: | ---: | --- |
@@ -115,6 +115,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 - **통제 66 (HQC·FN-DSA 식별자 워치리스트):** 미확정 초안 알고리즘의 운영 활성화 표식과, 워치리스트 등록 표식 없는 식별자 등장을 정적 탐지한다.
 - **통제 67 (ML-KEM 역캡슐화 사이드채널·실패 오라클 증거):** 순수 JS ML-KEM 패키지, 암묵적 거부·상수 시간 비활성 플래그, 재암호화 암호문의 조기 종료 동등 비교를 정적 탐지한다. 상수 시간성 자체는 운영 증거로 확인한다.
 - **통제 68 (PQ DNSSEC 존 서명·검증 정책):** DNSSEC 검증 비활성, 고전 알고리즘만 나열한 허용 목록(ML-DSA-44·IANA 18 부재), TCP 폴백 비활성을 정적 탐지한다.
+- **통제 69 (Merkle Tree Certificates·PLANTS):** inclusion proof 검증 비활성, cosigner 정책 부재, 고전 전용 standalone fallback을 정적 탐지한다. draft-ietf-plants-merkle-tree-certs는 아직 WG draft라 경고 수준이다.
 - **준비도 분리 (`readiness` / `advisoryVintage`):** JSON 보고서의 `readiness`는 `claimAllowed`(운영·인증서·피어·신선도 등 외부 증거까지 닫힌 전환 주장 허용)와 `descriptiveClaimAllowed`(측정된 로컬 검사만 요약 가능)를 구분하고 근거별(`measured_passed`/`measured_open`/`stated_passed`/`stated_open`/`not_observed`) 건수를 분리해 기록합니다. `advisoryVintage`는 기준일(`asOf`), 경과 일수, 신선도 상태(`fresh`/`stale`/`future`)와 오프라인 검사가 답하지 못하는 영역(`notAnswered`)을 함께 보고합니다.
 
 ## 4. 전환 증거와 성적서 (defect classes, coverage, unresolved)

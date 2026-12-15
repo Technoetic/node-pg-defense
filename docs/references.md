@@ -1,6 +1,22 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense `v0.21.0`의 68개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+Node PG Defense `v0.22.0`의 71개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+
+## v0.22.0 통제 69–71·기존 통제 보강 근거
+
+| 적용 범위 | 공개 출처 | 사용 맥락 |
+| --- | --- | --- |
+| 69 · Merkle Tree Certificates | [draft-ietf-plants-merkle-tree-certs](https://datatracker.ietf.org/doc/draft-ietf-plants-merkle-tree-certs/) | 발급 로그 Merkle checkpoint 서명·cosign과 inclusion proof(약 736 B 예시)로 인증서를 검증하는 구조이다. 아직 WG draft라 경고 수준으로만 판정하고, proof 검증 비활성·cosigner 정책 부재·고전 전용 standalone fallback을 탐지한다(`lib/pqc-scan.cjs`) |
+| 70 · 확장 공급망 | [PostgreSQL 18 — extension_control_path](https://www.postgresql.org/docs/18/runtime-config-client.html) · [CloudNativePG Image Volume Extensions (Apache-2.0)](https://cloudnative-pg.io/) | 먼저 찾은 control 파일이 우선하므로 쓰기 가능·상대 경로가 앞에 오면 악성 확장으로 그림자 교체된다. 허용목록·버전 고정·digest 증적과 읽기 전용 마운트 패턴을 요구한다(`lib/config-scan.cjs`, `lib/sql-scan.cjs`) |
+| 71 · Node permission model | [Node.js Permission Model](https://nodejs.org/api/permissions.html) · [Node.js December 9, 2026 Security Releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) (`CVE-2026-143946`·`CVE-2026-123873`) | `--allow-fs-read=*` 전체 허용과 `--allow-child-process`·`--allow-addons` 동시 허용을 탐지한다(`lib/config-scan.cjs`, `lib/js-scan.cjs`). 환경변수 비밀은 permission model로 보호되지 않는다 |
+| 30 · pgAdmin·pgvector·OpenSSL 하한 | [pgAdmin 4 9.20 릴리스](https://www.pgadmin.org/) (`CVE-2026-145783`) · [pgvector](https://github.com/pgvector/pgvector) (`CVE-2026-103484`) · [KISA KNVD OpenSSL 2026-12-02](https://knvd.krcert.or.kr/info/cve) | pgAdmin 9.20 미만(Kerberos 인증 우회), pgvector 0.8.7 미만(IVFFlat OOB write), 시스템·컨테이너 OpenSSL 3.5.10·4.0.4·4.1.1 미만(ECH 관련 `CVE-2026-123780`·`120665`)을 이미지 태그·패키지 핀과 대조한다(`lib/advisories.cjs`, `lib/config-scan.cjs`) |
+| 38 · 구독 소유자 | [PostgreSQL 보안 공지](https://www.postgresql.org/support/security/) (`CVE-2026-120145`) | 슈퍼유저 소유 구독과 비신뢰 publisher 조합의 시스템 카탈로그 복제 코드 실행 경로를 막기 위해 `password_required` 비활성과 `FOR ALL TABLES` publication을 탐지한다(`lib/sql-scan.cjs`) |
+| 37 · OAuth·PG19 이행 | [PostgreSQL 18 — OAuth 2.0 인증](https://www.postgresql.org/docs/18/auth-oauth.html) | bearer token이라 `hostssl`이 필수이고 validator는 서버 내 신뢰 코드이다. PG19의 RADIUS 제거·MD5 경고·`pg_hosts.conf` SNI별 인증서를 이행 점검에 넣는다(`lib/config-scan.cjs`) |
+| 03 · PgBouncer 양쪽 TLS | [PgBouncer 설정](https://www.pgbouncer.org/config.html) | `client_tls_*`와 `server_tls_*`가 독립이라 한쪽만 강제하면 평문 구간이 남는다. transaction pooling의 `track_extra_parameters` 부재도 함께 탐지한다(`lib/config-scan.cjs`) |
+| 04, 07, 08 · ORM operator injection | [Prisma (Apache-2.0)](https://github.com/prisma/prisma) · [TypeORM (MIT)](https://github.com/typeorm/typeorm) | `where`·`data`에 요청 객체를 그대로 넘기거나 펼치면 연산자 객체가 토큰·API 키 동등 검사를 조건식으로 넓힌다. 허용 필드 선택과 비밀 필드 원시 값 강제를 요구한다(`lib/js-scan.cjs`) |
+| 36 · pg-protocol NUL 워치리스트 | [NVD — CVE-2026-142201](https://nvd.nist.gov/vuln/detail/CVE-2026-142201) | `startup()`가 NUL 바이트를 거절하지 않아 연결 값으로 서버 파라미터 주입이 가능하다. 수정 버전 출처가 충돌해 하한을 확정하지 않고 워치리스트와 연결 값 검사로 둔다(`lib/advisories.cjs`, `lib/js-scan.cjs`) |
+| 66 · Falcon 사이드채널·OID 하드코딩 | [ePrint 2026/2124](https://eprint.iacr.org/2026/2124) · [ePrint 2026/2656](https://eprint.iacr.org/2026/2656) | Falcon 부동소수점 누출과 SamplerZ 사이드채널로 온라인 서명에는 상수 시간 증거를 요구한다. HQC·FN-DSA OID는 FIPS 초안 미공개로 미확정이라 하드코딩을 탐지한다(`lib/pqc-scan.cjs`) |
+| 41, 47 · X-Wing 혼동 방지 | [draft-connolly-cfrg-xwing-kem-11](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem-11/) · [X-Wing 논문 (ePrint 2024/039)](https://eprint.iacr.org/2024/039) | X-Wing은 CFRG RG 채택이 아닌 개별 draft이며 TLS 그룹이 아니다. HPKE 식별자·라벨·입력 순서를 TLS 그룹 협상과 혼동하는 구성을 탐지한다(`lib/pqc-scan.cjs`) |
 
 ## v0.21.0 통제 67–68·기존 통제 보강 근거
 

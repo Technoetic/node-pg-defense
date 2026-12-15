@@ -11,12 +11,12 @@ function has(src, file, control) {
   return inspectPqcSecurity(src, file).some((f) => f.control === control);
 }
 
-test('v0.21.0: catalogue grows to 68 controls with category 10 at 39-68', () => {
+test('v0.21.0: catalogue grows to 71 controls with category 10 at 39-69', () => {
   const report = assessControls([]);
-  assert.equal(report.length, 68);
+  assert.equal(report.length, 71);
   const cat10 = report.filter((c) => c.categoryId === 10);
-  assert.equal(cat10.length, 30);
-  assert.equal(cat10[cat10.length - 1].id, '68');
+  assert.equal(cat10.length, 31);
+  assert.equal(cat10[cat10.length - 1].id, '69');
   for (const id of ['67', '68']) {
     const item = report.find((c) => c.id === id);
     assert.ok(item.action.length > 20 && item.verification.length > 20, id);
@@ -132,12 +132,12 @@ test('v0.21.0: Control 39 ssl_groups default trap and Control 36 Dec CVE pattern
   }
 });
 
-test('v0.21.0: docs and manifests carry 68 controls and version 0.21.0', () => {
+test('v0.22.0: docs and manifests carry 71 controls and version 0.22.0', () => {
   const root = path.join(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.21.0');
+  assert.equal(pkg.version, '0.22.0');
   const controlsMd = fs.readFileSync(path.join(root, 'docs', 'controls.md'), 'utf8');
-  assert.match(controlsMd, /방어 통제 68개/);
+  assert.match(controlsMd, /방어 통제 71개/);
   for (const id of ['67', '68']) {
     assert.match(controlsMd, new RegExp('^\\| ' + id + ' \\|', 'm'), id);
   }

@@ -347,7 +347,7 @@ function format(report) {
       lines.push('hndl ' + item.file + ' [' + item.category + '] ' + (item.pqProtected ? 'pq-protected' : 'unprotected'));
     }
   }
-  lines.push('Use --json for evidence, next actions and verification for all 68 controls.');
+  lines.push('Use --json for evidence, next actions and verification for all 71 controls.');
   return lines.join('\n');
 }
 function main(argv) {

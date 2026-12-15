@@ -30,7 +30,7 @@ const MAX_ACVP_BYTES = 16 * 1024 * 1024;
 // The offline advisory baseline is reviewed monthly; past this age the report says it cannot
 // confirm a defect class rather than implying the baseline is current.
 const BASELINE_MAX_AGE_DAYS = 45;
-const BASELINE_VERSION = '2026-12-11';
+const BASELINE_VERSION = '2026-12-15';
 const PQC_CERT_COMMON_NAME = 'node-pg-defense-pqc-loopback';
 const USAGE =
   'node scripts/verify-pqc.cjs [--runtime] [--kat] [--require-native] [--loopback-tls] [--openssl <path>] [--pqc-cert] [--acvp-prompt <prompt.json> --acvp-expected <expected.json>] [--cbom --project <package-directory>] [--baseline-as-of <YYYY-MM-DD>] [--attest --sign-key <private-key> --out <file> | --verify <file> --signature <b64> --public-key <pem> | --claim <text> --attestation <file> | --consistency <file>] [--json]';
