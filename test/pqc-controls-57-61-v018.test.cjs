@@ -19,9 +19,9 @@ const {
 
 const nativePqc = typeof crypto.decapsulate === 'function';
 
-test('v0.18.0/v0.20.0: catalogue grows to 71 controls with category 10 at 39-69', () => {
+test('v0.18.0/v0.20.0: catalogue grows to 73 controls with category 10 at 39-69', () => {
   const report = assessControls([]);
-  assert.equal(report.length, 71);
+  assert.equal(report.length, 73);
   const cat10 = report.filter((c) => c.categoryId === 10);
   assert.equal(cat10.length, 31);
   assert.deepEqual(
@@ -266,7 +266,7 @@ test('v0.18.0: pg-defense check reports the HNDL inventory with PQ protection st
     "const transport = { quic: true, alpn: 'h3', ecdhCurve: 'X25519:prime256v1' };\n",
   );
   const report = runDefense('check', dir);
-  assert.equal(report.controls.length, 71);
+  assert.equal(report.controls.length, 73);
   assert.equal(report.hndlInventory.summary.total, 2);
   assert.equal(report.hndlInventory.summary.unprotected, 2);
   assert.ok(report.hndlInventory.items.some((i) => i.file === 'backup.js' && i.category === 'backup'));
@@ -277,5 +277,5 @@ test('v0.18.0: pg-defense check reports the HNDL inventory with PQ protection st
   const text = format(report);
   assert.ok(text.includes('HNDL inventory: 2 long-term item(s), 0 PQ-protected, 2 unprotected.'));
   assert.ok(text.includes('hndl backup.js [backup] unprotected'));
-  assert.ok(text.includes('all 71 controls'));
+  assert.ok(text.includes('all 73 controls'));
 });

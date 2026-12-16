@@ -27,7 +27,7 @@ function pqcControlsFor(text, file) {
 
 test('v0.16.0/v0.17.0/v0.18.0/v0.20.0: category 10 grows through controls 50–69', () => {
   const report = assessControls([]);
-  assert.equal(report.length, 71);
+  assert.equal(report.length, 73);
   const cat10 = report.filter((c) => c.categoryId === 10);
   assert.equal(cat10.length, 31);
   assert.deepEqual(

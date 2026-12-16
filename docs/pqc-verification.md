@@ -1,6 +1,6 @@
 # 포스트퀀텀 암호(PQC) 검증과 전환 계약
 
-`scripts/verify-pqc.cjs`는 외부 런타임 의존성 없이 Node.js 내장 `node:crypto`·`node:tls`만으로 **통제 39–69번**의 PQC 런타임 적합성, 로컬 `127.0.0.1` 루프백 TLS 1.3 하이브리드 협상, NIST ACVP 공식 JSON 테스트 벡터 대조, 그리고 프로젝트 오프라인 CBOM(Cryptographic Bill of Materials) 요약을 검증합니다. 외부 호스트나 운영 데이터베이스에 접속하지 않으며 비밀키·원문 소스를 출력하지 않습니다.
+`scripts/verify-pqc.cjs`는 외부 런타임 의존성 없이 Node.js 내장 `node:crypto`·`node:tls`만으로 **통제 39–69·72–73번**의 PQC 런타임 적합성, 재사용 가능한 실구현 키트(`lib/pqc-kit.cjs`), 로컬 `127.0.0.1` 루프백 TLS 1.3 하이브리드 협상, NIST ACVP 공식 JSON 테스트 벡터 대조, 그리고 프로젝트 오프라인 CBOM(기본 형식 또는 ECMA-424 CycloneDX 1.6 JSON 및 CBOM diff) 요약을 검증합니다. 외부 호스트나 운영 데이터베이스에 접속하지 않으며 비밀키·원문 소스를 출력하지 않습니다.
 
 ## 1. 검증 명령과 옵션
 
@@ -19,8 +19,10 @@ node scripts/verify-pqc.cjs --loopback-tls --openssl "/usr/bin/openssl" --json
 # 4) NIST ACVP JSON 테스트 벡터 검증 (ML-DSA sigVer / SLH-DSA sigVer pure-external / ML-KEM 역캡슐화)
 node scripts/verify-pqc.cjs --acvp-prompt "prompt.json" --acvp-expected "expectedResults.json" --json
 
-# 5) 프로젝트 오프라인 PQC CBOM(암호화 자재 명세서) 요약 생성
+# 5) 프로젝트 오프라인 PQC CBOM(기본 또는 ECMA-424 CycloneDX 1.6) 및 이전 CBOM 대조
 node scripts/verify-pqc.cjs --cbom --project "../my-service" --json
+node scripts/verify-pqc.cjs --cbom --project "../my-service" --cbom-format cyclonedx-1.6 --json
+node scripts/verify-pqc.cjs --cbom --project "../my-service" --cbom-diff before-cbom.json --json
 
 # 6) 외부 정답 벡터 36건과 HPKE-ML-KEM-1024 자체 일관성 시험 2건을 실행
 node scripts/verify-pqc.cjs --kat --json
@@ -29,7 +31,7 @@ node scripts/verify-pqc.cjs --kat --json
 node scripts/verify-pqc.cjs --pqc-cert --json
 
 # 8) 판정 기준일 고정(오프라인 공지 기준선의 나이를 이 날짜로 계산)
-node scripts/verify-pqc.cjs --runtime --kat --loopback-tls --baseline-as-of 2026-12-15 --json
+node scripts/verify-pqc.cjs --runtime --kat --loopback-tls --baseline-as-of 2026-12-16 --json
 
 # 9) 서명된 전환 성적서(attestation) 발급, 그리고 두 인벤토리 사이 대조
 node scripts/verify-pqc.cjs --attest --sign-key ml-dsa-key.pem --out attestation.md --json
@@ -41,7 +43,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 
 | 옵션 | 설명 |
 | --- | --- |
-| `--runtime` | 현재 Node.js/OpenSSL 런타임의 `ML-KEM-768`, SP 800-227 하이브리드 컴바이너(입력 순서·도메인 분리자·길이·`pk`/`ct` MAL-BIND 바인딩, 통제 47·56)와 OTS index 원장의 재사용·역행 탐지, **CTX 키 커밋 AEAD**(잘못된 키·변조 태그·변조 AAD 거절), `ML-DSA-65`, `SLH-DSA-SHA2-128s`, CNSA 2.0 최상위 파라미터셋 `ML-KEM-1024`(암호문 1,568 B)·`ML-DSA-87`(서명 4,627 B, 통제 50), `SLH-DSA-SHA2-192s`(16,224 B)·`SLH-DSA-SHA2-256s`(29,792 B, 통제 55), 폐기 키 재사용 탐지(폐기 원장, 통제 54), 복합 ML-DSA·RFC 9909 SLH-DSA OID 분류 및 엄격 AND·BUFF 공개키 컨텍스트 바인딩(통제 51·56), 암호화 공개 PEM 선차단(`CVE-2026-143948`, 통제 56), 백업·WAL ML-KEM 하이브리드 래핑 봉인·개봉과 변조 태그·암호문 거절(통제 57), ML-DSA-65 서명 릴리스 매니페스트 검증과 잘못된 context·변조 서명·변조 매니페스트 거절(통제 58), `ZeroizingDekCache`, SHA-384 머클 배치 서명과 OpenSSL·Node.js 2026년 12월 패치 범위(`advisoryBaselineAsOf`)를 검증합니다. 옵션을 생략하면 기본 실행됩니다. |
+| `--runtime` | 현재 Node.js/OpenSSL 런타임의 `ML-KEM-768`, SP 800-227 하이브리드 컴바이너(입력 순서·도메인 분리자·길이·`pk`/`ct` MAL-BIND 바인딩, 통제 47·56)와 OTS index 원장의 재사용·역행 탐지, **CTX 키 커밋 AEAD**(잘못된 키·변조 태그·변조 AAD 거절), `ML-DSA-65`, `SLH-DSA-SHA2-128s`, CNSA 2.0 최상위 파라미터셋 `ML-KEM-1024`(암호문 1,568 B)·`ML-DSA-87`(서명 4,627 B, 통제 50), `SLH-DSA-SHA2-192s`(16,224 B)·`SLH-DSA-SHA2-256s`(29,792 B, 통제 55), 폐기 키 재사용 탐지(폐기 원장, 통제 54), 복합 ML-DSA·RFC 9909 SLH-DSA OID 분류 및 엄격 AND·BUFF 공개키 컨텍스트 바인딩(통제 51·56), 암호화 공개 PEM 선차단(`CVE-2026-143948`, 통제 56), 백업·WAL ML-KEM 하이브리드 래핑 봉인·개봉과 변조 태그·암호문 거절(통제 57), ML-DSA-65 서명 릴리스 매니페스트 검증과 잘못된 context·변조 서명·변조 매니페스트 거절(통제 58), `ZeroizingDekCache`, SHA-384 머클 배치 서명, **`lib/pqc-kit.cjs` 실구현 자가 검증(`checks.pqcKit`: 하이브리드 KEM·HPKE-PQ·CTX 봉투 암호화·PG 18 DDL·통제 72 수신자 키쌍 일치/인증 디렉터리·통제 73 Hedged-only ML-DSA/결정론 거부·RFC 9964 PQ-JWT/BFF 32 B 불투명 세션·백업 래핑)**과 OpenSSL·Node.js 2026년 12월 패치 범위(`advisoryBaselineAsOf`) 및 `operationalWarnings`를 검증합니다. 옵션을 생략하면 기본 실행됩니다. |
 | `--require-native` | 네이티브 PQC API가 없는 구버전 Node.js(예: 22.x)에서 `unsupported-runtime` 대신 종료 코드 `2`로 실패합니다(실제 검증 실패·인자 오류는 종료 코드 `1`). |
 | `--loopback-tls` | 임시 ECDSA P-384 및 (OpenSSL 3.5+ CLI 지원 시) 네이티브 `ML-DSA-65` X.509(`RFC 9881`) 자체 서명 인증서로 `127.0.0.1` 루프백 TLS 1.3 서버를 열어 RFC 10024 하이브리드 3종 협상, 고전 `X25519` 단독 거절, OpenSSL 3.5 `:` 대 `/` HRR 동작, `DEFAULT` 튜플 평탄화 프로브(`CVE-2026-2673`), `TLS_AES_256_GCM_SHA384` 단독 강제, `RFC 9266` `tls-exporter` 클라이언트·서버 일치 및 `draft-ietf-uta-pqc-app` 인증서 MTU 단편화 진단을 실증합니다. `openssl` CLI가 없으면 안전하게 `skipped`를 반환합니다. |
 | `--openssl <path>` | `--loopback-tls`(또는 `--pqc-cert`)에서 임시 인증서 생성에 사용할 `openssl` 실행 파일의 **절대 경로**를 명시합니다(존재하지 않거나 실행할 수 없는 경로는 오류로 중단). |
@@ -54,6 +56,8 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 | `--claim <text> --attestation <file>` | 주장 문장의 숫자가 두 인벤토리에 실제 있는지, 맨 문장(`verified` 등)에 근거 키가 붙었는지 검사합니다. 없는 숫자는 `number-not-in-inventory`로 남고 종료 코드 1입니다. |
 | `--kat` | 외부 정답 벡터 36건과 자체 일관성 시험 2건을 실행합니다. `kat.bySource.externalVectors`와 `kat.bySource.selfConsistency`에 각각 전체·실행·통과 건수가 담깁니다. 전부 일치하면 종료 코드 0, 검증 실패는 1, 필요한 네이티브 연산 미지원은 2입니다. |
 | `--cbom --project <dir>` | 지정한 Node.js + PostgreSQL 패키지의 소스·SQL·인프라 설정을 읽기 전용으로 스캔해 `node-pg-defense/pqc-cbom/v1` JSON 요약을 출력합니다. |
+| `--cbom-format <default\|cyclonedx-1.6>` | `--cbom`과 함께 사용합니다. `cyclonedx-1.6`을 지정하면 ECMA-424 CycloneDX 1.6 표준 `cryptoProperties` JSON을 출력합니다. |
+| `--cbom-diff <file>` | `--cbom`과 함께 사용합니다. 이전 CBOM JSON 파일(또는 이전 `verify-pqc --cbom --json` 출력)과 비교해 추가·제거된 알고리즘·하이브리드 그룹·KMS/HSM과 PQC 발견 건수 증감을 `cbomDiff`로 출력합니다. |
 | `--json` | 기계 판독용 JSON 형식으로 결과를 출력합니다. |
 | `--help` | 지원 옵션과 사용법을 출력합니다. |
 
@@ -67,7 +71,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 - **Wycheproof HPKE-ML-KEM-768 5건**. RFC 9180 + `draft-ietf-hpke-pq`(`ML-KEM-768` + `HKDF-SHA256` + `ChaCha20Poly1305`) 기본 모드 복호화에서 정상 복호화, FIPS 203 암묵적 거부 비밀 기반 봉인(`ImplicitRejection`), 그리고 변조된 `enc`·Poly1305 태그·AAD 음성 대조 거절을 검증합니다. [Wycheproof HPKE 사례](../vendor/wycheproof-pqc/README.md)
 - **HPKE-ML-KEM-1024 + AES-256-GCM 자체 일관성 2건(통제 52)**. 이 조합의 공개 Wycheproof 벡터가 없으므로 고정 시드 키쌍의 캡슐화·역캡슐화 일치, RFC 9180 키 스케줄(`kemId 0x0042`·`kdfId 0x0001`·`aeadId 0x0002`) 봉인·개봉 왕복과 변조 태그 거절을 자체 대조로 검증합니다.
 
-`--runtime`의 `runtime.tls`는 현재 Node.js 프로세스의 TLS 최소·최대 기본 버전과 그룹 선택 방식을 표시합니다. `runtime.advisoryBaselineAsOf`는 내장 공지 기준일(`2026-12-15`)을 기록하며, `runtime.advisories`는 내장 OpenSSL 버전을 6개 2026년 공지(`CVE-2026-2673`·`CVE-2026-34182`·`CVE-2026-88823`·`CVE-2026-35190`·`CVE-2026-120665`·`CVE-2026-84786`)와 대조합니다(기존 `runtime.advisory` 호환 필드 유지). `runtime.nodeAdvisories`는 `process.versions.node`를 2026년 12월 9일 OpenJS 보안 패치 하한(`22.24.0`·`24.24.0`·`26.15.0`, `CVE-2026-143942`·`CVE-2026-143943`·`CVE-2026-143948` 포함)과 비교합니다. 실제 서버 설정과 공급자 백포트는 프로세스 기본값으로 확인할 수 없어 `unknown`으로 표시합니다. [OpenSSL 공지](https://openssl-library.org/news/vulnerabilities-3.5/) · [Node.js 2026-12 보안 공지](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)
+`--runtime`의 `runtime.tls`는 현재 Node.js 프로세스의 TLS 최소·최대 기본 버전과 그룹 선택 방식을 표시합니다. `runtime.advisoryBaselineAsOf`는 내장 공지 기준일(`2026-12-16`)을 기록하며, `runtime.advisories`는 내장 OpenSSL 버전을 6개 2026년 공지(`CVE-2026-2673`·`CVE-2026-34182`·`CVE-2026-88823`·`CVE-2026-35190`·`CVE-2026-120665`·`CVE-2026-84786`)와 대조합니다(기존 `runtime.advisory` 호환 필드 유지). `runtime.nodeAdvisories`는 `process.versions.node`를 2026년 12월 9일 OpenJS 보안 패치 하한(`22.24.0`·`24.24.0`·`26.15.0`, `CVE-2026-143942`·`CVE-2026-143943`·`CVE-2026-143948`·`CVE-2026-144277`·`CVE-2026-144283`·`CVE-2026-143949` 포함)과 비교합니다. 실제 서버 설정과 공급자 백포트는 프로세스 기본값으로 확인할 수 없어 `unknown`으로 표시합니다. [OpenSSL 공지](https://openssl-library.org/news/vulnerabilities-3.5/) · [Node.js 2026-12 보안 공지](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)
 
 외부 ACVP 파일을 지정하면 지원하는 시험과 기대 결과가 대응해야 합니다. 누락되거나 중복된 식별자, 기대값 불일치, 지원 그룹과 건너뛴 그룹이 섞인 경우에는 CI가 성공하지 않습니다. 전체 공식 파일에는 캡슐화 등 다른 연산도 들어 있으므로 역캡슐화만 검증하려면 문제와 기대 결과에서 동일한 그룹을 선택합니다.
 
@@ -116,7 +120,9 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 - **통제 67 (ML-KEM 역캡슐화 사이드채널·실패 오라클 증거):** 순수 JS ML-KEM 패키지, 암묵적 거부·상수 시간 비활성 플래그, 재암호화 암호문의 조기 종료 동등 비교를 정적 탐지한다. 상수 시간성 자체는 운영 증거로 확인한다.
 - **통제 68 (PQ DNSSEC 존 서명·검증 정책):** DNSSEC 검증 비활성, 고전 알고리즘만 나열한 허용 목록(ML-DSA-44·IANA 18 부재), TCP 폴백 비활성을 정적 탐지한다.
 - **통제 69 (Merkle Tree Certificates·PLANTS):** inclusion proof 검증 비활성, cosigner 정책 부재, 고전 전용 standalone fallback을 정적 탐지한다. draft-ietf-plants-merkle-tree-certs는 아직 WG draft라 경고 수준이다.
-- **준비도 분리 (`readiness` / `advisoryVintage`):** JSON 보고서의 `readiness`는 `claimAllowed`(운영·인증서·피어·신선도 등 외부 증거까지 닫힌 전환 주장 허용)와 `descriptiveClaimAllowed`(측정된 로컬 검사만 요약 가능)를 구분하고 근거별(`measured_passed`/`measured_open`/`stated_passed`/`stated_open`/`not_observed`) 건수를 분리해 기록합니다. `advisoryVintage`는 기준일(`asOf`), 경과 일수, 신선도 상태(`fresh`/`stale`/`future`)와 오프라인 검사가 답하지 못하는 영역(`notAnswered`)을 함께 보고합니다.
+- **통제 72 (ML-KEM 수신자 공개키 인증·키쌍 일치·복합 KEM·PQ-JWE):** 비인증 ML-KEM 공개키 디렉터리 주입(`CVE-2026-75525`)과 공격자 공개키 바인딩(`CVE-2026-115408`)을 막기 위해 `lib/pqc-kit.cjs`의 `verifyKeyPairConsistency`·`signKeyDirectoryEntry`·`verifyKeyDirectoryEntry`로 검증하고, `draft-ietf-lamps-pq-composite-kem`·`draft-ietf-tls-mlkem`·`draft-ietf-jose-hpke-pq-pqt`·`draft-ietf-jose-pq-composite-sigs`·`draft-ietf-cose-pqc-kem` 초안 상태와 `RFC 9980` OpenPGP PQC 프로필을 구분한다.
+- **통제 73 (ML-DSA Hedged 서명·결함 주입·사이드채널·비밀키 제로화):** 결정론적 ML-DSA 서명의 단일 결함 주입 비밀키 복구(`ePrint 2025/904`, `CVE-2026-3503`)와 중복 힌트 수락(`CVE-2026-24850`), 거절 샘플링·분해 사이드채널(`ePrint 2025/276`·`2025/1629`·`2026/2865`, `CVE-2026-22705`), 비밀키 버퍼 제로화 누락(`CVE-2026-144703`)을 정적·런타임으로 차단한다(`lib/pqc-kit.cjs` `signPqAsync`는 Hedged 모드 강제 + `verifyAfterSign` 자가 검증).
+- **준비도 분리 (`readiness` / `advisoryVintage` / `operationalWarnings`):** JSON 보고서의 `readiness`는 `claimAllowed`(운영·인증서·피어·신선도 등 외부 증거까지 닫힌 전환 주장 허용)와 `descriptiveClaimAllowed`(측정된 로컬 검사만 요약 가능)를 구분하고 근거별(`measured_passed`/`measured_open`/`stated_passed`/`stated_open`/`not_observed`) 건수를 분리해 기록합니다. `advisoryVintage`는 기준일(`asOf`), 경과 일수, 신선도 상태(`fresh`/`stale`/`future`)와 오프라인 검사가 답하지 못하는 영역(`notAnswered`)을 함께 보고하며, `operationalWarnings`는 비네이티브 런타임·보안 하한 미달·오래된 기준선·루프백 PQC 인증서 저하 같은 운영 경고를 표준 코드로 모읍니다.
 
 ## 4. 전환 증거와 성적서 (defect classes, coverage, unresolved)
 

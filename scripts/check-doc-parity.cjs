@@ -38,6 +38,8 @@ const REQUIRED_SECURITY_MODULES = Object.freeze([
   'lib/config-scan.cjs',
   'lib/advisories.cjs',
   'lib/pqc-scan.cjs',
+  'lib/pqc-kit.cjs',
+  'lib/contracts.cjs',
   'lib/mlkem-kat.cjs',
   'lib/cctv-kat.cjs',
   'lib/xwing-kat.cjs',

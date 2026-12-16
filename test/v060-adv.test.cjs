@@ -24,6 +24,16 @@ const PGBOUNCER_CVES = [
   'CVE-2026-107348',
   'CVE-2026-107349',
   'CVE-2026-107350',
+  'CVE-2026-145678',
+  'CVE-2026-145679',
+  'CVE-2026-145680',
+  'CVE-2026-145681',
+  'CVE-2026-145682',
+  'CVE-2026-145683',
+  'CVE-2026-145684',
+  'CVE-2026-145685',
+  'CVE-2026-145686',
+  'CVE-2026-145687',
 ];
 
 function citedCves(message) {
@@ -232,7 +242,7 @@ test('B4 MikroORM: core and knex cover v5 and older, sql stays v7-only, postgres
   assert.match(lockfileMessages('@mikro-orm/knex', '5.9.8')[0], /v5 and older have no patched release/);
 });
 
-test('B5 PgBouncer images: every tag below 1.26.1 is flagged, two-part tags only below 1.26, major-only tags never', () => {
+test('B5 PgBouncer images: every tag below 1.26.2 is flagged, two-part tags only below 1.26, major-only tags never', () => {
   const flagged = [
     'pgbouncer/pgbouncer:1.11.0',
     // Just below the removed 1.17.0 lower bound.
@@ -242,6 +252,8 @@ test('B5 PgBouncer images: every tag below 1.26.1 is flagged, two-part tags only
     // Just below the fix, with edoburu's -p0 packaging suffix and as a plain tag.
     'edoburu/pgbouncer:v1.26.0-p0',
     'registry.example.invalid/mirror/pgbouncer:1.26.0',
+    'bitnami/pgbouncer:1.26.1',
+    'edoburu/pgbouncer:v1.26.1-p0',
     // Floating two-part tags on lines that never received the fixes.
     'edoburu/pgbouncer:1.25',
     'edoburu/pgbouncer:1.24-alpine',
@@ -250,14 +262,13 @@ test('B5 PgBouncer images: every tag below 1.26.1 is flagged, two-part tags only
     const messages = containerMessages(image);
     assert.equal(messages.length, 1, image);
     assert.deepEqual(citedCves(messages[0]), [...PGBOUNCER_CVES].sort(), image);
-    assert.match(messages[0], />= 1\.26\.1/);
+    assert.match(messages[0], />= 1\.26\.2/);
     assert.ok(!messages[0].includes('1.17.0'), 'the old 1.17.0 lower bound is gone');
   }
   const clean = [
-    // At and above the fix, including the -p0 packaging of 1.26.1.
-    'bitnami/pgbouncer:1.26.1',
-    'edoburu/pgbouncer:v1.26.1-p0',
+    // At and above the fix, including the -p0 packaging of 1.26.2.
     'bitnami/pgbouncer:1.26.2',
+    'edoburu/pgbouncer:v1.26.2-p0',
     'edoburu/pgbouncer:1.27.0',
     // A floating two-part tag on the fixed line or newer.
     'edoburu/pgbouncer:1.26',

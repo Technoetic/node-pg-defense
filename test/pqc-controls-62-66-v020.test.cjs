@@ -11,9 +11,9 @@ function has(src, file, control) {
   return inspectPqcSecurity(src, file).some((f) => f.control === control);
 }
 
-test('v0.20.0: catalogue grows to 71 controls with category 10 at 39-69', () => {
+test('v0.20.0: catalogue grows to 73 controls with category 10 at 39-69', () => {
   const report = assessControls([]);
-  assert.equal(report.length, 71);
+  assert.equal(report.length, 73);
   const cat10 = report.filter((c) => c.categoryId === 10);
   assert.equal(cat10.length, 31);
   assert.deepEqual(
@@ -167,12 +167,12 @@ test('v0.20.0: Control 66 HQC/FN-DSA watchlist', () => {
   }
 });
 
-test('v0.22.0: docs and manifests carry 71 controls and version 0.22.0', () => {
+test('v0.23.0: docs and manifests carry 73 controls and version 0.23.0', () => {
   const root = path.join(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.22.0');
+  assert.equal(pkg.version, '0.23.0');
   const controlsMd = fs.readFileSync(path.join(root, 'docs', 'controls.md'), 'utf8');
-  assert.match(controlsMd, /방어 통제 71개/);
+  assert.match(controlsMd, /방어 통제 73개/);
   for (const id of ['62', '63', '64', '65', '66', '67', '68', '69']) {
     assert.match(controlsMd, new RegExp('^\\| ' + id + ' \\|', 'm'), id);
   }
