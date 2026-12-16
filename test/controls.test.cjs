@@ -14,7 +14,7 @@ test('returns the complete, ordered checklist even when the input has no evidenc
   const report = assessControls([]);
   assert.deepEqual(
     report.map((c) => c.id),
-    Array.from({ length: 71 }, (_, i) => String(i + 1).padStart(2, '0')),
+    Array.from({ length: 73 }, (_, i) => String(i + 1).padStart(2, '0')),
   );
   for (const item of report) {
     assert.deepEqual(
@@ -43,7 +43,7 @@ test('returns the complete, ordered checklist even when the input has no evidenc
   assert.equal(byId(report, '10').mode, 'review');
 });
 
-test('keeps the eleven categories in order with stable numeric IDs and Korean labels', () => {
+test('keeps the twelve categories in order with stable numeric IDs and Korean labels', () => {
   const expected = [
     ['SQL 값 바인딩', 3],
     ['안전한 데이터 접근 API', 3],
@@ -56,6 +56,7 @@ test('keeps the eleven categories in order with stable numeric IDs and Korean la
     ['전송 암호화·인증·자격증명과 백업 경계', 4],
     ['포스트퀀텀 암호(PQC) 전환과 암호 민첩성', 31],
     ['확장 공급망과 Node 런타임 경계', 2],
+    ['PQC 실구현·키 무결성과 사이드채널 경계', 2],
   ];
   const report = assessControls([]);
   assert.deepEqual(
@@ -64,18 +65,18 @@ test('keeps the eleven categories in order with stable numeric IDs and Korean la
   );
 });
 
-test('every control has a category with a numeric ID from 1 to 11', () => {
+test('every control has a category with a numeric ID from 1 to 12', () => {
   const report = assessControls([]);
-  assert.equal(report.length, 71);
+  assert.equal(report.length, 73);
   for (const item of report) {
     assert.ok(Number.isInteger(item.categoryId), item.id);
-    assert.ok(item.categoryId >= 1 && item.categoryId <= 11, item.id);
+    assert.ok(item.categoryId >= 1 && item.categoryId <= 12, item.id);
     assert.equal(typeof item.category, 'string', item.id);
     assert.ok(item.category.length > 0, item.id);
   }
   assert.deepEqual(
     [...new Set(report.map((item) => item.categoryId))],
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
   );
 });
 
@@ -147,7 +148,7 @@ test('package version inventory points at relevant manifest entries without expo
   assert.ok(!JSON.stringify(item).includes('private-version-string'));
 });
 
-test('every documented table row corresponds to exactly one of the 71 runtime controls', () => {
+test('every documented table row corresponds to exactly one of the 73 runtime controls', () => {
   const docs = readFileSync(join(__dirname, '..', 'docs', 'controls.md'), 'utf8');
   const controlsSection = docs.split(/^##\s+분류별 번호/m)[0];
   const rows = [...controlsSection.matchAll(/^\| (\d{2}) \| (.*?) \|/gm)].map((m) => [m[1], m[2]]);
@@ -164,7 +165,7 @@ test('every documented table row corresponds to exactly one of the 71 runtime co
   );
 });
 
-test('all 71 controls can point a reviewer to a benign source or configuration example', () => {
+test('all 73 controls can point a reviewer to a benign source or configuration example', () => {
   const examples = [
     ['01', 'db.ts', 'client.query(text)'],
     ['02', 'db.ts', 'const options = {name: "report", text: sql};'],
@@ -237,8 +238,10 @@ test('all 71 controls can point a reviewer to a benign source or configuration e
     ['69', 'mtc.ts', 'const cfg = { mtcProof: proof, cosignerPolicy: policy };'],
     ['70', 'postgresql.conf', "extension_control_path = '$libdir'"],
     ['71', 'package.json', '{"scripts": {"start": "node --permission --allow-fs-read=./data app.js"}}'],
+    ['72', 'kem-dir.ts', 'const ok = verifyKeyPairConsistency(priv, pub);'],
+    ['73', 'sign-hedged.ts', 'const sig = await signPqAsync(priv, msg, { verifyAfterSign: true });'],
   ];
-  assert.equal(examples.length, 71);
+  assert.equal(examples.length, 73);
   for (const [id, path, line] of examples) {
     const item = byId(assessControls([{ path, text: '\n' + line }]), id);
     assert.equal(item.evidence[0]?.line, 2, id);

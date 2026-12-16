@@ -14,7 +14,7 @@ const tls = require('node:tls');
 const { spawnSync } = require('node:child_process');
 const { promisify } = require('node:util');
 const { scanProject } = require('../lib/workspace.cjs');
-const { buildCbom } = require('../lib/pqc-scan.cjs');
+const { buildCbom, buildCycloneDxCbom } = require('../lib/pqc-scan.cjs');
 const { runCctvKat } = require('../lib/cctv-kat.cjs');
 const { runXwingKat } = require('../lib/xwing-kat.cjs');
 const { runWycheproofMlDsaKat } = require('../lib/mldsa-kat.cjs');
@@ -22,6 +22,8 @@ const { runHpkeMlKemKat, runHpkeMlKem1024Aes256Gcm } = require('../lib/hpke-kat.
 const { collectPqcRuntimeEvidence } = require('../lib/pqc-runtime-evidence.cjs');
 const { importExpandedMlKemPrivateKey } = require('../lib/mlkem-kat.cjs');
 const { assessAdvisoryVintage } = require('../lib/advisories.cjs');
+const pqcKit = require('../lib/pqc-kit.cjs');
+const { diffCboms, collectOperationalWarnings } = require('../lib/contracts.cjs');
 const transition = require('../lib/pqc-transition-evidence.cjs');
 const attestation = require('../lib/pqc-attestation.cjs');
 
@@ -30,10 +32,10 @@ const MAX_ACVP_BYTES = 16 * 1024 * 1024;
 // The offline advisory baseline is reviewed monthly; past this age the report says it cannot
 // confirm a defect class rather than implying the baseline is current.
 const BASELINE_MAX_AGE_DAYS = 45;
-const BASELINE_VERSION = '2026-12-15';
+const BASELINE_VERSION = '2026-12-16';
 const PQC_CERT_COMMON_NAME = 'node-pg-defense-pqc-loopback';
 const USAGE =
-  'node scripts/verify-pqc.cjs [--runtime] [--kat] [--require-native] [--loopback-tls] [--openssl <path>] [--pqc-cert] [--acvp-prompt <prompt.json> --acvp-expected <expected.json>] [--cbom --project <package-directory>] [--baseline-as-of <YYYY-MM-DD>] [--attest --sign-key <private-key> --out <file> | --verify <file> --signature <b64> --public-key <pem> | --claim <text> --attestation <file> | --consistency <file>] [--json]';
+  'node scripts/verify-pqc.cjs [--runtime] [--kat] [--require-native] [--loopback-tls] [--openssl <path>] [--pqc-cert] [--acvp-prompt <prompt.json> --acvp-expected <expected.json>] [--cbom --project <package-directory> [--cbom-format <default|cyclonedx-1.6>] [--cbom-diff <before-cbom.json>]] [--baseline-as-of <YYYY-MM-DD>] [--attest --sign-key <private-key> --out <file> | --verify <file> --signature <b64> --public-key <pem> | --claim <text> --attestation <file> | --consistency <file>] [--json]';
 
 const generateKeyPairAsync = promisify(crypto.generateKeyPair);
 const signAsync = promisify(crypto.sign);
@@ -662,6 +664,7 @@ function crlSignatureEvidence(buf) {
 function parseOptions(argv) {
   const out = Object.create(null);
   const valueKeys = new Set(['--openssl', '--acvp-prompt', '--acvp-expected', '--project', '--baseline-as-of',
+    '--cbom-format', '--cbom-diff',
     '--sign-key', '--out', '--verify', '--signature', '--public-key', '--claim', '--attestation', '--consistency']);
   const flagKeys = new Set(['--runtime', '--kat', '--require-native', '--loopback-tls', '--pqc-cert', '--attest', '--cbom', '--json']);
   for (let i = 0; i < argv.length; i++) {
@@ -688,6 +691,15 @@ function parseOptions(argv) {
   }
   if (out['--project'] && !out['--cbom']) {
     throw safeError('--project is only valid with --cbom');
+  }
+  if (out['--cbom-format'] !== undefined) {
+    if (!out['--cbom']) throw safeError('--cbom-format is only valid with --cbom');
+    if (!['default', 'cyclonedx-1.6'].includes(out['--cbom-format'])) {
+      throw safeError('--cbom-format must be default or cyclonedx-1.6');
+    }
+  }
+  if (out['--cbom-diff'] && !out['--cbom']) {
+    throw safeError('--cbom-diff is only valid with --cbom');
   }
   if (out['--openssl'] && !out['--loopback-tls'] && !out['--pqc-cert']) {
     throw safeError('--openssl is only valid with --loopback-tls or --pqc-cert');
@@ -735,6 +747,231 @@ function parseOptions(argv) {
     }
   }
   return out;
+}
+
+// v0.23.0: Runtime self-verification of reusable lib/pqc-kit.cjs primitives (Controls 41-45, 52, 57, 72-73).
+async function verifyPqcKitRuntime() {
+  // 1. Hybrid KEM X25519MLKEM768 + low-order X25519 rejection (CVE-2026-102824).
+  const kp768 = await pqcKit.generateHybridKemKeyPair('X25519MLKEM768');
+  const enc768 = await pqcKit.hybridEncapsulate(kp768.publicBundle, { info: 'verify-pqc-kit-v1' });
+  const dec768 = pqcKit.hybridDecapsulate(kp768.privateBundle, enc768.encapsulation, { info: 'verify-pqc-kit-v1' });
+  const hybridRoundTripOk = enc768.sharedKey.equals(dec768) && dec768.length === 32;
+  enc768.sharedKey.fill(0);
+  dec768.fill(0);
+  let lowOrderRejected = false;
+  try {
+    pqcKit.assertValidX25519Point(Buffer.alloc(32, 0));
+  } catch (e) {
+    lowOrderRejected = e && e.code === 'PQC_LOW_ORDER_POINT';
+  }
+
+  // 2. HPKE-PQ (ML-KEM-768/AES-256-GCM + ML-KEM-1024/ChaCha20-Poly1305).
+  const hpkePlain = Buffer.from('node-pg-defense-hpke-kit-probe', 'utf8');
+  const sealed768 = pqcKit.hpkeSeal({
+    recipientPublicKey: kp768.mlkem.publicKey,
+    plaintext: hpkePlain,
+    aad: 'tenant-1',
+    info: 'hpke-v1',
+    kem: 'ml-kem-768',
+    aead: 'aes-256-gcm',
+  });
+  const opened768 = pqcKit.hpkeOpen({
+    recipientPrivateKey: kp768.mlkem.privateKey,
+    enc: sealed768.enc,
+    ciphertext: sealed768.ciphertext,
+    aad: 'tenant-1',
+    info: 'hpke-v1',
+    kem: 'ml-kem-768',
+    aead: 'aes-256-gcm',
+  });
+  const kp1024 = await generateKeyPairAsync('ml-kem-1024');
+  const sealed1024 = pqcKit.hpkeSeal({
+    recipientPublicKey: kp1024.publicKey,
+    plaintext: hpkePlain,
+    aad: 'tenant-2',
+    info: 'hpke-cnsa',
+    kem: 'ml-kem-1024',
+    aead: 'chacha20-poly1305',
+  });
+  const opened1024 = pqcKit.hpkeOpen({
+    recipientPrivateKey: kp1024.privateKey,
+    enc: sealed1024.enc,
+    ciphertext: sealed1024.ciphertext,
+    aad: 'tenant-2',
+    info: 'hpke-cnsa',
+    kem: 'ml-kem-1024',
+    aead: 'chacha20-poly1305',
+  });
+  const hpkeOk = opened768.equals(hpkePlain) && opened1024.equals(hpkePlain);
+
+  // 3. CTX AEAD envelope + tenant DEK wrap + ZeroizingDekCache + PG 18 DDL.
+  const tenantDek = crypto.randomBytes(32);
+  const wrappedDek = await pqcKit.wrapTenantDek(kp768.publicBundle, tenantDek, {
+    tenantId: 't1',
+    epoch: '2026-12',
+    keyId: 'k1',
+  });
+  const unwrappedDek = pqcKit.unwrapTenantDek(kp768.privateBundle, wrappedDek, {
+    tenantId: 't1',
+    epoch: '2026-12',
+    keyId: 'k1',
+  });
+  const env = pqcKit.encryptEnvelope({
+    dek: unwrappedDek,
+    plaintext: 'secret-row',
+    table: 'accounts',
+    rowId: '42',
+    column: 'ssn',
+    keyVersion: 'k1',
+  });
+  const envDec = pqcKit.decryptEnvelope({
+    dek: unwrappedDek,
+    envelope: env,
+    table: 'accounts',
+    rowId: '42',
+    column: 'ssn',
+    keyVersion: 'k1',
+  });
+  const kitCache = new pqcKit.ZeroizingDekCache({ maxEntries: 1, ttlMs: 60_000 });
+  kitCache.set('k1', unwrappedDek);
+  kitCache.set('k2', unwrappedDek);
+  const cacheWiped = kitCache.wipedCount >= 1;
+  kitCache.clear();
+  tenantDek.fill(0);
+  unwrappedDek.fill(0);
+  const pg18Ddl = pqcKit.buildPg18PqcDdl();
+  const envelopeAeadOk =
+    envDec.toString('utf8') === 'secret-row' &&
+    cacheWiped &&
+    pg18Ddl.includes('SET STORAGE EXTERNAL') &&
+    pg18Ddl.includes('sha256(');
+
+  // 4. Control 72: Key-pair consistency (CVE-2026-115408) + authenticated recipient key directory (CVE-2026-75525).
+  const kpOther = await generateKeyPairAsync('ml-kem-768');
+  const pairMatchOk = pqcKit.verifyKeyPairConsistency(kp768.mlkem.privateKey, kp768.mlkem.publicKey);
+  const pairMismatchRejected = !pqcKit.verifyKeyPairConsistency(kp768.mlkem.privateKey, kpOther.publicKey);
+  const dirKey = await generateKeyPairAsync('ml-dsa-65');
+  const signedDir = await pqcKit.signKeyDirectoryEntry(dirKey.privateKey, {
+    tenantId: 't1',
+    keyId: 'k1',
+    variant: 'X25519MLKEM768',
+    publicKeyFingerprint: kp768.publicBundle.publicKeyFingerprint,
+  });
+  const dirOk = (await pqcKit.verifyKeyDirectoryEntry(dirKey.publicKey, signedDir, { tenantId: 't1', keyId: 'k1' })).ok;
+  const dirForgedRejected = !(
+    await pqcKit.verifyKeyDirectoryEntry(dirKey.publicKey, { ...signedDir, tenantId: 'evil' }, { tenantId: 'evil' })
+  ).ok;
+  const control72Ok = pairMatchOk && pairMismatchRejected && dirOk && dirForgedRejected;
+
+  // 5. Control 73: Hedged ML-DSA (ePrint 2025/904) + deterministic mode rejection + sign-then-verify.
+  const hedgeMsg = Buffer.from('node-pg-defense-hedged-probe', 'utf8');
+  const sigA = await pqcKit.signPqAsync(dirKey.privateKey, hedgeMsg, { context: 'c73' });
+  const sigB = await pqcKit.signPqAsync(dirKey.privateKey, hedgeMsg, { context: 'c73' });
+  const hedgedDistinct =
+    !sigA.equals(sigB) &&
+    (await pqcKit.verifyPqAsync(dirKey.publicKey, hedgeMsg, sigA, { context: 'c73' })) &&
+    (await pqcKit.verifyPqAsync(dirKey.publicKey, hedgeMsg, sigB, { context: 'c73' }));
+  let deterministicRejected = false;
+  try {
+    await pqcKit.signPqAsync(dirKey.privateKey, hedgeMsg, { deterministic: true });
+  } catch (e) {
+    deterministicRejected = e && e.code === 'PQC_DETERMINISTIC_FORBIDDEN';
+  }
+  const control73Ok = hedgedDistinct && deterministicRejected;
+
+  // 6. RFC 9964 PQ-JWT + AKP JWK + BFF 32 B opaque session token.
+  const jwk = pqcKit.exportAkpJwk(dirKey.publicKey, 'ML-DSA-65');
+  const jwtOut = await pqcKit.signPqJwt({ sub: 'u1' }, dirKey.privateKey, { alg: 'ML-DSA-65', kid: 'k1' });
+  const jwtVerified = await pqcKit.verifyPqJwt(jwtOut.token, dirKey.publicKey, { algorithms: ['ML-DSA-65'] });
+  let disallowedAlgRejected = false;
+  try {
+    await pqcKit.verifyPqJwt(jwtOut.token, dirKey.publicKey, { algorithms: ['ML-DSA-44'] });
+  } catch (e) {
+    disallowedAlgRejected = e && e.code === 'PQC_DISALLOWED_ALG';
+  }
+  const opaqueTok = pqcKit.generateOpaqueSessionToken(32);
+  const opaqueOk = pqcKit.verifyOpaqueSessionToken(opaqueTok, pqcKit.hashOpaqueSessionToken(opaqueTok));
+  const pqJwtBffOk =
+    jwk.kty === 'AKP' &&
+    jwtOut.exceedsCookieLimit === true &&
+    jwtVerified.payload.sub === 'u1' &&
+    disallowedAlgRejected &&
+    opaqueOk;
+
+  // 7. Control 57: Backup / WAL wrapper kit.
+  const backupData = Buffer.from('WAL-SEGMENT-000000010000000000000001', 'utf8');
+  const wrappedBackup = await pqcKit.wrapBackupArtifact(kp768.publicBundle, backupData, {
+    backupId: 'bkp-01',
+    walStartLsn: '0/1000000',
+  });
+  const unwrappedBackup = pqcKit.unwrapBackupArtifact(kp768.privateBundle, wrappedBackup);
+  const backupKitOk = unwrappedBackup.equals(backupData);
+
+  const subchecks = {
+    hybridKem: hybridRoundTripOk && lowOrderRejected,
+    hpke: hpkeOk,
+    envelopeAead: envelopeAeadOk,
+    control72KeyIntegrity: control72Ok,
+    control73MlDsaHedged: control73Ok,
+    pqJwtAndBff: pqJwtBffOk,
+    backupWalKit: backupKitOk,
+  };
+  return {
+    ok: Object.values(subchecks).every(Boolean),
+    ...subchecks,
+  };
+}
+
+function loadBeforeCbomFile(filePath) {
+  if (typeof filePath !== 'string' || !filePath || filePath.includes('\0')) {
+    throw safeError('--cbom-diff path is invalid');
+  }
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  let fd;
+  let raw;
+  try {
+    const lst = fs.lstatSync(filePath);
+    if (!lst.isFile() || lst.isSymbolicLink() || lst.size > MAX_ACVP_BYTES) {
+      throw safeError('--cbom-diff must be a regular JSON file within 16 MiB');
+    }
+    fd = fs.openSync(filePath, openFlags);
+    const fst = fs.fstatSync(fd);
+    if (!fst.isFile() || fst.size > MAX_ACVP_BYTES) {
+      throw safeError('--cbom-diff must be a regular JSON file within 16 MiB');
+    }
+    raw = fs.readFileSync(fd, 'utf8');
+  } catch (e) {
+    if (e && e.safeMessage) throw e;
+    throw safeError('Unable to read --cbom-diff file');
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close failure
+      }
+    }
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw safeError('--cbom-diff does not contain valid JSON');
+  }
+  const doc =
+    parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.cbom && typeof parsed.cbom === 'object' && !Array.isArray(parsed.cbom)
+      ? parsed.cbom
+      : parsed;
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    throw safeError('--cbom-diff must contain a CBOM JSON object');
+  }
+  if (
+    doc.bomFormat === 'CycloneDX' &&
+    (!Array.isArray(doc.components) || !doc.components.every((c) => c && typeof c === 'object' && !Array.isArray(c)))
+  ) {
+    throw safeError('--cbom-diff CycloneDX components must be an array of objects');
+  }
+  return doc;
 }
 
 function probeNativePqcSupport() {
@@ -1121,6 +1358,9 @@ async function runRuntimeVerification() {
     const tamperedRoot = computeMerkleRootSha384([Buffer.from('event-1'), Buffer.from('event-2-tampered'), Buffer.from('event-3')]);
     const merkleTamperRejected = !(await verifyAsync(null, tamperedRoot, { key: mldsaPubObj, context: AUDIT_CONTEXT }, merkleSig));
 
+    // 7. v0.23.0 reusable lib/pqc-kit.cjs runtime verification (Controls 41-45, 52, 57, 72-73).
+    const pqcKitChecks = await verifyPqcKitRuntime();
+
     const checks = {
       mlKem768: {
         ok: roundTripOk && implicitRejectionObserved && shortCtRejected,
@@ -1237,6 +1477,7 @@ async function runRuntimeVerification() {
         merkleRootBytes: root1.length,
         tamperRejected: merkleTamperRejected,
       },
+      pqcKit: pqcKitChecks,
     };
     const allPassed = Object.values(checks).every((c) => c.ok === true);
 
@@ -2369,8 +2610,17 @@ async function main(argv) {
       checks.kat = { passed: report.kat.status === 'pass', reason: report.kat.status === 'pass' ? null : 'known_answers_not_passing' };
     }
     if (opts['--cbom']) {
-      const scanned = scanProject(path.resolve(opts['--project']));
-      report.cbom = buildCbom(scanned.files);
+      const resolvedProject = path.resolve(opts['--project']);
+      const scanned = scanProject(resolvedProject);
+      const cbomFormat = opts['--cbom-format'] || 'default';
+      report.cbom =
+        cbomFormat === 'cyclonedx-1.6'
+          ? buildCycloneDxCbom(scanned.files, { projectName: path.basename(resolvedProject) })
+          : buildCbom(scanned.files);
+      if (opts['--cbom-diff']) {
+        const beforeCbom = loadBeforeCbomFile(path.resolve(opts['--cbom-diff']));
+        report.cbomDiff = diffCboms(beforeCbom, report.cbom);
+      }
     }
 
     // status: pass means every check that ran passed; coverage says which defect classes that leaves
@@ -2412,6 +2662,11 @@ async function main(argv) {
         .map((e) => 'advisory-baseline'),
     };
     report.defectClasses = attestation.buildDefectClasses(transition.DEFECT_CLASSES);
+    report.operationalWarnings = collectOperationalWarnings({
+      runtime: report.runtime,
+      baseline,
+      loopbackTls: report.loopbackTls,
+    });
 
     if (opts['--attest']) {
       // Only after the attestation is written: a run that could not produce its attestation never
@@ -2435,7 +2690,21 @@ async function main(argv) {
       }
       if (report.acvp) parts.push(`acvp=${report.acvp.status} (passed=${report.acvp.passed}, checked=${report.acvp.checked}, skipped=${report.acvp.skipped ?? 0})`);
       if (report.kat) parts.push(`kat=${report.kat.status} (${report.kat.passed}/${report.kat.total})`);
-      if (report.cbom) parts.push(`cbomFiles=${report.cbom.scannedFiles} pqcFindings=${report.cbom.pqcFindingsCount}`);
+      if (report.cbom) {
+        if (report.cbom.bomFormat === 'CycloneDX') {
+          parts.push(`cbomFormat=CycloneDX-${report.cbom.specVersion} components=${report.cbom.components.length}`);
+        } else {
+          parts.push(`cbomFiles=${report.cbom.scannedFiles} pqcFindings=${report.cbom.pqcFindingsCount}`);
+        }
+      }
+      if (report.cbomDiff) {
+        parts.push(
+          `cbomDiff=+${report.cbomDiff.algorithms.added.length}/-${report.cbomDiff.algorithms.removed.length} alg`,
+        );
+      }
+      if (Array.isArray(report.operationalWarnings) && report.operationalWarnings.length > 0) {
+        parts.push(`warnings=${report.operationalWarnings.join(',')}`);
+      }
       parts.push(`baseline=${baseline.status}${baseline.reason ? `(${baseline.reason})` : ''}`);
       parts.push(`coverage=${report.coverage.complete ? 'complete' : `partial (${report.coverage.uncovered.length} unconfirmed)`}`);
       if (report.unresolved.length > 0) {
@@ -2481,6 +2750,7 @@ module.exports = {
   classifySshKex,
   probeSshKex,
   parseOptions,
+  verifyPqcKitRuntime,
   runRuntimeVerification,
   runLoopbackTlsVerification,
   findOpensslBinary,

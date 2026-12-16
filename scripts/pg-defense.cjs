@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 'use strict';
+const fs = require('node:fs');
 const path = require('node:path');
+const { version: PKG_VERSION } = require('../package.json');
 const { analyzeSource } = require('../lib/refactor.cjs');
 const { assessControls } = require('../lib/controls.cjs');
 const { scanInvisibleUnicode, stripInvisibleUnicode } = require('../lib/unicode.cjs');
@@ -8,11 +10,20 @@ const { extractSqlStatements, inspectSqlSecurity } = require('../lib/sql-scan.cj
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 const { inspectConfigSecurity } = require('../lib/config-scan.cjs');
 const { inspectAdvisories, assessAdvisoryVintage } = require('../lib/advisories.cjs');
-const { inspectPqcSecurity } = require('../lib/pqc-scan.cjs');
+const { inspectPqcSecurity, buildCbom } = require('../lib/pqc-scan.cjs');
+const {
+  runPositiveControlCanary,
+  assessAbsenceProof,
+  computeScanFingerprint,
+  assessPqcFeasibility,
+  computeEvidenceTruncation,
+  diffDefenseReports,
+} = require('../lib/contracts.cjs');
 const { scanProject, atomicApply, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
 
+const MAX_DIFF_REPORT_BYTES = 16 * 1024 * 1024;
 const usage =
-  'node scripts/pg-defense.cjs check|apply|restore --project <package-directory> [--json] [--fail-on-candidate]';
+  'node scripts/pg-defense.cjs check|apply|restore --project <package-directory> [--json] [--fail-on-candidate] | diff --before <before.json> --after <after.json> [--json]';
 
 // Deterministic, content-free recovery guidance (SkillCFI pattern, arXiv:2611.24185).
 const NEXT_LEGAL_STEPS = Object.freeze(
@@ -72,6 +83,9 @@ const NEXT_LEGAL_STEPS = Object.freeze(
     ],
     INVALID_APPEND_LINE: [
       'Ensure append-only event log lines are non-empty UTF-8 without embedded newlines, CR, or NUL bytes.',
+    ],
+    INVALID_REPORT: [
+      'Pass valid, readable UTF-8 JSON report files produced by pg-defense check --json to --before and --after.',
     ],
   }),
 );
@@ -155,6 +169,83 @@ function buildHndlInventory(files) {
   };
 }
 
+function loadDefenseReportFile(filePath, flagName) {
+  if (typeof filePath !== 'string' || !filePath || filePath.includes('\0')) {
+    const err = new Error(`${flagName} path is invalid`);
+    err.code = 'INVALID_REPORT';
+    throw err;
+  }
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  let fd;
+  let raw;
+  try {
+    const lst = fs.lstatSync(filePath);
+    if (!lst.isFile() || lst.isSymbolicLink() || lst.size > MAX_DIFF_REPORT_BYTES) {
+      const err = new Error(`${flagName} must be a regular JSON file within 16 MiB`);
+      err.code = 'INVALID_REPORT';
+      throw err;
+    }
+    fd = fs.openSync(filePath, openFlags);
+    const fst = fs.fstatSync(fd);
+    if (!fst.isFile() || fst.size > MAX_DIFF_REPORT_BYTES) {
+      const err = new Error(`${flagName} must be a regular JSON file within 16 MiB`);
+      err.code = 'INVALID_REPORT';
+      throw err;
+    }
+    raw = fs.readFileSync(fd, 'utf8');
+  } catch (e) {
+    if (e && e.code === 'INVALID_REPORT') throw e;
+    const err = new Error(`Unable to read ${flagName} report file`);
+    err.code = 'INVALID_REPORT';
+    throw err;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close failure
+      }
+    }
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    const err = new Error(`${flagName} does not contain valid JSON`);
+    err.code = 'INVALID_REPORT';
+    throw err;
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    Array.isArray(parsed) ||
+    !Array.isArray(parsed.controls) ||
+    !Array.isArray(parsed.findings) ||
+    !parsed.controls.every((c) => c && typeof c === 'object' && !Array.isArray(c) && (typeof c.id === 'string' || typeof c.id === 'number')) ||
+    !parsed.findings.every((f) => f && typeof f === 'object' && !Array.isArray(f))
+  ) {
+    const err = new Error(`${flagName} is missing valid controls/findings object arrays`);
+    err.code = 'INVALID_REPORT';
+    throw err;
+  }
+  return parsed;
+}
+
+function runDiff(beforePath, afterPath) {
+  if (!beforePath || !afterPath) {
+    const err = new Error('diff requires both --before <before.json> and --after <after.json>');
+    err.code = 'INVALID_OPTIONS';
+    throw err;
+  }
+  const beforeReport = loadDefenseReportFile(path.resolve(beforePath), '--before');
+  const afterReport = loadDefenseReportFile(path.resolve(afterPath), '--after');
+  return {
+    schemaVersion: 1,
+    command: 'diff',
+    diff: diffDefenseReports(beforeReport, afterReport),
+  };
+}
+
 function runDefense(command, project) {
   if (!project) {
     const err = new Error('Choose an explicit application package with --project');
@@ -174,6 +265,7 @@ function runDefense(command, project) {
     findings = [],
     controlFindings = [];
   let unicodeFindings = 0;
+  let parseFailedFiles = 0;
   function pushFinding(file, control, line, message, detail) {
     findings.push({ file, control, line, message });
     controlFindings.push(detail ? { file, control, line, detail } : { file, control, line });
@@ -210,6 +302,7 @@ function runDefense(command, project) {
     }
     if (!/\.(?:[cm]?[jt]sx?)$/i.test(f.path)) continue;
     const jsSec = inspectJsSecurity(f.text, f.path);
+    if (!jsSec.parsed && f.text !== '' && !/\.[cm]?tsx?$/i.test(f.path)) parseFailedFiles++;
     for (const jf of jsSec.findings) {
       pushFinding(jf.file, jf.control, jf.line, jf.message, jf.detail);
     }
@@ -285,6 +378,22 @@ function runDefense(command, project) {
   }
   const controls = assessControls(files, { changes: locations, findings: controlFindings });
   const hndlInventory = buildHndlInventory(files);
+  const advisoryVintage = assessAdvisoryVintage();
+  const cbom = buildCbom(files);
+  const positiveControl = runPositiveControlCanary({
+    analyzeSource,
+    inspectJsSecurity,
+    inspectPqcSecurity,
+    inspectAdvisories,
+  });
+  const absenceProof = assessAbsenceProof({ files, skipped, parseFailedFiles });
+  const scanFingerprint = computeScanFingerprint({
+    files,
+    version: PKG_VERSION,
+    advisoryBaselineAsOf: advisoryVintage.asOf,
+  });
+  const pqcFeasibility = assessPqcFeasibility({ cbom, findings });
+  const evidenceTruncation = computeEvidenceTruncation(controls, [...locations, ...controlFindings]);
   const tx = command === 'apply' ? atomicApply(root, changes) : null;
   return {
     schemaVersion: 1,
@@ -292,7 +401,12 @@ function runDefense(command, project) {
     stack,
     driverEligibleForAutomaticEdit: canTransformPg,
     assessment: 'source-before-edit',
-    advisoryVintage: assessAdvisoryVintage(),
+    advisoryVintage,
+    positiveControl,
+    absenceProof,
+    scanFingerprint,
+    pqcFeasibility,
+    evidenceTruncation,
     hndlInventory,
     transaction: tx,
     summary: {
@@ -311,6 +425,20 @@ function runDefense(command, project) {
   };
 }
 function format(report) {
+  if (report.command === 'diff') {
+    const s = report.diff.summary;
+    const lines = [
+      `diff | revealed=${s.revealed} appeared=${s.appeared} disappeared=${s.disappeared} moved=${s.moved} unchanged=${s.unchanged}`,
+    ];
+    if (report.diff.addedControlIds.length) {
+      lines.push('added controls: ' + report.diff.addedControlIds.join(', '));
+    }
+    for (const r of report.diff.revealed) lines.push(`revealed ${r.file}:${r.line} [${r.control}] ${r.message}`);
+    for (const a of report.diff.appeared) lines.push(`appeared ${a.file}:${a.line} [${a.control}] ${a.message}`);
+    for (const d of report.diff.disappeared) lines.push(`disappeared ${d.file}:${d.line} [${d.control}] ${d.message}`);
+    for (const m of report.diff.moved) lines.push(`moved ${m.file}:${m.beforeLine}->${m.afterLine} [${m.control}] ${m.message}`);
+    return lines.join('\n');
+  }
   if (report.command === 'restore')
     return (
       'Restored ' +
@@ -347,7 +475,7 @@ function format(report) {
       lines.push('hndl ' + item.file + ' [' + item.category + '] ' + (item.pqProtected ? 'pq-protected' : 'unprotected'));
     }
   }
-  lines.push('Use --json for evidence, next actions and verification for all 71 controls.');
+  lines.push('Use --json for evidence, next actions and verification for all 73 controls.');
   return lines.join('\n');
 }
 function main(argv) {
@@ -357,7 +485,26 @@ function main(argv) {
   }
   const [command, ...rest] = argv;
   try {
-    const opts = parseOptions(rest, ['--project'], ['--json', '--fail-on-candidate']);
+    const opts = parseOptions(
+      rest,
+      ['--project', '--before', '--after'],
+      ['--json', '--fail-on-candidate'],
+    );
+    if (command === 'diff') {
+      if (opts['--project'] || opts['--fail-on-candidate']) {
+        const err = new Error('diff only accepts --before, --after, and --json');
+        err.code = 'INVALID_OPTIONS';
+        throw err;
+      }
+      const report = runDiff(opts['--before'], opts['--after']);
+      console.log(opts['--json'] ? JSON.stringify(report, null, 2) : format(report));
+      return;
+    }
+    if (opts['--before'] || opts['--after']) {
+      const err = new Error('--before and --after are for diff only');
+      err.code = 'INVALID_OPTIONS';
+      throw err;
+    }
     if (opts['--fail-on-candidate'] && command !== 'check') {
       const err = new Error('--fail-on-candidate is for check only');
       err.code = 'INVALID_OPTIONS';
@@ -378,4 +525,4 @@ function main(argv) {
   }
 }
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { runDefense, parseOptions, format, nextLegalStepsFor, NEXT_LEGAL_STEPS, buildHndlInventory };
+module.exports = { runDefense, runDiff, parseOptions, format, nextLegalStepsFor, NEXT_LEGAL_STEPS, buildHndlInventory };

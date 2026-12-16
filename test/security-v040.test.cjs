@@ -220,7 +220,7 @@ test('B3: covers modern Node.js PG drivers, ORM CVE sinks, and offline Control 3
   });
   assert.deepEqual(inspectAdvisories(cleanLock, 'package-lock.json'), []);
   assert.deepEqual(
-    inspectAdvisories('services:\n  db:\n    image: postgres:17.12\n  p:\n    image: pgbouncer:1.26.1\n', 'docker-compose.yml'),
+    inspectAdvisories('services:\n  db:\n    image: postgres:17.12\n  p:\n    image: pgbouncer:1.26.2\n', 'docker-compose.yml'),
     [],
   );
 });
