@@ -1,0 +1,4 @@
+[
+  { "id": "B1", "kind": "schema_quoted", "sql": "SELECT pg_catalog.\"pg_read_file\"('/etc/passwd');" },
+  { "id": "B2", "kind": "quoted", "sql": "SELECT \"pg_ls_dir\"('/tmp');" }
+]

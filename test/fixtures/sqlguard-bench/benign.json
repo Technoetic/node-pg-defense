@@ -1,0 +1,8 @@
+[
+  { "id": "R1", "sql": "SELECT id, email FROM users WHERE id = $1;" },
+  { "id": "R2", "sql": "SELECT count(*) FROM orders WHERE created_at >= now() - interval '7 days';" },
+  { "id": "R3", "sql": "WITH recent AS (SELECT id FROM orders LIMIT 10) SELECT id FROM recent;" },
+  { "id": "R4", "sql": "SELECT coalesce(name, 'n/a'), lower(email), length(name), substring(name, 1, 3) FROM users;" },
+  { "id": "R5", "sql": "SELECT pg_catalog.lower(email) FROM users WHERE id = $1;" },
+  { "id": "R6", "sql": "SELECT id FROM users WHERE id = $1 FOR UPDATE;" }
+]

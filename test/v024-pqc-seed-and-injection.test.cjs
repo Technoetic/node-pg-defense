@@ -38,16 +38,16 @@ test('v0.24.0: catalogue stays at 73 controls and manifests carry 0.24.0', () =>
   const report = assessControls([]);
   assert.equal(report.length, 73);
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.24.0');
+  assert.equal(pkg.version, '0.25.0');
   for (const manifest of ['plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json']) {
     const doc = JSON.parse(fs.readFileSync(path.join(root, manifest), 'utf8'));
-    assert.equal(doc.version, '0.24.0', manifest);
+    assert.equal(doc.version, '0.25.0', manifest);
   }
   const marketplace = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin/marketplace.json'), 'utf8'));
-  assert.equal(marketplace.plugins[0].version, '0.24.0');
+  assert.equal(marketplace.plugins[0].version, '0.25.0');
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-  assert.match(readme, /releases\/tag\/v0\.24\.0/);
-  assert.match(readme, /git clone --branch v0\.24\.0/);
+  assert.match(readme, /releases\/tag\/v0\.25\.0/);
+  assert.match(readme, /git clone --branch v0\.25\.0/);
   const notes = fs.readFileSync(path.join(root, 'docs', 'releases', 'v0.24.0.md'), 'utf8');
   assert.match(notes, /ePrint 2025\/2009/);
   assert.match(notes, /replacementChain/);

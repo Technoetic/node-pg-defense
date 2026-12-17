@@ -1,0 +1,5 @@
+[
+  { "id": "F1", "function": "pg_read_file", "sql": "SELECT pg_read_file('/etc/passwd');" },
+  { "id": "F2", "function": "pg_ls_dir", "sql": "SELECT pg_ls_dir('/tmp');" },
+  { "id": "F3", "function": "lo_import", "sql": "SELECT lo_import('/etc/passwd');" }
+]
