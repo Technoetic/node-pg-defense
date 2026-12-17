@@ -879,6 +879,49 @@ async function verifyPqcKitRuntime() {
   }
   const control73Ok = hedgedDistinct && deterministicRejected;
 
+  // 5b. v0.24.0 seed integrity (ePrint 2025/2009): degenerate seeds rejected, seeded key derivation
+  // deterministic and key-pair consistent, recipient fingerprint mismatch rejected, and a seeded
+  // ML-DSA key still signs hedged (randomness not taken from the seed).
+  const goodSeed = Buffer.alloc(64);
+  for (let i = 0; i < goodSeed.length; i++) goodSeed[i] = (i * 37 + 11) & 0xff;
+  const seedRejections = [];
+  for (const [label, bad, code] of [
+    ['all-zero', Buffer.alloc(64), 'PQC_DEGENERATE_SEED'],
+    ['constant-byte', Buffer.alloc(64, 0x11), 'PQC_LOW_ENTROPY_SEED'],
+    ['short', Buffer.alloc(16, 0x5a), 'PQC_INVALID_SEED_LENGTH'],
+  ]) {
+    try {
+      pqcKit.assertSeedEntropy(bad, { asymmetricKeyType: 'ml-kem-768' });
+      seedRejections.push(`${label}:accepted`);
+    } catch (e) {
+      seedRejections.push(`${label}:${e && e.code === code ? 'rejected' : 'wrong-code'}`);
+    }
+  }
+  const seededA = pqcKit.importSeededKeyPair('ml-kem-768', goodSeed);
+  const seededB = pqcKit.importSeededKeyPair('ml-kem-768', goodSeed);
+  const seededDeterministic = seededA.publicKeyFingerprint === seededB.publicKeyFingerprint;
+  const seededPairConsistent = pqcKit.verifyKeyPairConsistency(seededA.privateKey, seededA.publicKey);
+  const seededKp = await pqcKit.generateHybridKemKeyPair('X25519MLKEM768', { mlkemSeed: goodSeed });
+  const seededEncap = await pqcKit.hybridEncapsulate(seededKp.publicBundle, { info: 'seed-probe' });
+  const seededDecap = pqcKit.hybridDecapsulate(seededKp.privateBundle, seededEncap.encapsulation, { info: 'seed-probe' });
+  const seededRoundTrip = seededEncap.sharedKey.equals(seededDecap);
+  seededEncap.sharedKey.fill(0);
+  seededDecap.fill(0);
+  let fingerprintRejected = false;
+  try {
+    await pqcKit.hybridEncapsulate({ ...seededKp.publicBundle, publicKeyFingerprint: '00'.repeat(32) }, {});
+  } catch (e) {
+    fingerprintRejected = e && e.code === 'PQC_FINGERPRINT_MISMATCH';
+  }
+  const dsaSeed = Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 97 + 5) & 0xff));
+  const seededDsa = pqcKit.importSeededKeyPair('ml-dsa-65', dsaSeed);
+  const seededSigA = await pqcKit.signPqAsync(seededDsa.privateKey, hedgeMsg, { publicKey: seededDsa.publicKey, context: 'seed' });
+  const seededSigB = await pqcKit.signPqAsync(seededDsa.privateKey, hedgeMsg, { publicKey: seededDsa.publicKey, context: 'seed' });
+  const seededHedged = !seededSigA.equals(seededSigB);
+  const control72SeedIntegrity =
+    seededDeterministic && seededPairConsistent && seededRoundTrip && fingerprintRejected;
+  const control73SeededHedging = seededHedged && seedRejections.every((r) => r.endsWith(':rejected'));
+
   // 6. RFC 9964 PQ-JWT + AKP JWK + BFF 32 B opaque session token.
   const jwk = pqcKit.exportAkpJwk(dirKey.publicKey, 'ML-DSA-65');
   const jwtOut = await pqcKit.signPqJwt({ sub: 'u1' }, dirKey.privateKey, { alg: 'ML-DSA-65', kid: 'k1' });
@@ -913,12 +956,15 @@ async function verifyPqcKitRuntime() {
     envelopeAead: envelopeAeadOk,
     control72KeyIntegrity: control72Ok,
     control73MlDsaHedged: control73Ok,
+    control72SeedIntegrity,
+    control73SeededHedging,
     pqJwtAndBff: pqJwtBffOk,
     backupWalKit: backupKitOk,
   };
   return {
     ok: Object.values(subchecks).every(Boolean),
     ...subchecks,
+    seedRejections,
   };
 }
 
