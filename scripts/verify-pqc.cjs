@@ -921,6 +921,15 @@ async function verifyPqcKitRuntime() {
   const control72SeedIntegrity =
     seededDeterministic && seededPairConsistent && seededRoundTrip && fingerprintRejected;
   const control73SeededHedging = seededHedged && seedRejections.every((r) => r.endsWith(':rejected'));
+  // Functional regression only: the fault-detection guard must still fire PQC_SIGN_FAULT_DETECTED
+  // when a signature is corrupted after signing (no side-channel judgement is made here).
+  let faultDetected = false;
+  try {
+    await pqcKit.signPqAsync(seededDsa.privateKey, hedgeMsg, { publicKey: seededDsa.publicKey, simulateFault: true });
+  } catch (e) {
+    faultDetected = e && e.code === 'PQC_SIGN_FAULT_DETECTED';
+  }
+  const blindingAndFaultRegression = seededRoundTrip && faultDetected;
 
   // 6. RFC 9964 PQ-JWT + AKP JWK + BFF 32 B opaque session token.
   const jwk = pqcKit.exportAkpJwk(dirKey.publicKey, 'ML-DSA-65');
@@ -958,6 +967,7 @@ async function verifyPqcKitRuntime() {
     control73MlDsaHedged: control73Ok,
     control72SeedIntegrity,
     control73SeededHedging,
+    blindingAndFaultRegression,
     pqJwtAndBff: pqJwtBffOk,
     backupWalKit: backupKitOk,
   };

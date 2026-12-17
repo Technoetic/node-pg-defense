@@ -8,8 +8,8 @@ const { assessControls } = require('../lib/controls.cjs');
 const { scanInvisibleUnicode, stripInvisibleUnicode } = require('../lib/unicode.cjs');
 const { extractSqlStatements, inspectSqlSecurity } = require('../lib/sql-scan.cjs');
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
-const { inspectConfigSecurity } = require('../lib/config-scan.cjs');
-const { inspectAdvisories, assessAdvisoryVintage } = require('../lib/advisories.cjs');
+const { inspectConfigSecurity, detectConfigReadOnlySurface } = require('../lib/config-scan.cjs');
+const { inspectAdvisories, assessAdvisoryVintage, listAdvisoryMeasurements } = require('../lib/advisories.cjs');
 const { inspectPqcSecurity, buildCbom } = require('../lib/pqc-scan.cjs');
 const {
   runPositiveControlCanary,
@@ -22,6 +22,10 @@ const {
   assessCrossLayerConvergence,
   compareMeasuredAndPredicted,
   scoreNeighbourDensity,
+  buildSpecificFirstPathway,
+  buildUnitConsensusEnvelope,
+  buildDriverCoverageCluster,
+  buildFreshnessRevisitLadder,
 } = require('../lib/contracts.cjs');
 const { scanProject, atomicApply, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
 
@@ -264,6 +268,13 @@ function runDefense(command, project) {
     throw err;
   }
   const { root, files, skipped, stack, canTransformPg } = scanProject(path.resolve(project));
+  // Server/session-wide read-only surface declared by configuration files (default_transaction_read_only=on).
+  // It applies to SQL files scanned in the same project; per-file JS surfaces are detected in js-scan.cjs.
+  const projectReadOnlySurface = files.some((f) => {
+    if (!f || typeof f.text !== 'string' || typeof f.path !== 'string') return false;
+    if (/\.(?:[cm]?[jt]sx?)$/i.test(f.path)) return false;
+    return detectConfigReadOnlySurface(f.text);
+  });
   const changes = [],
     locations = [],
     findings = [],
@@ -299,7 +310,7 @@ function runDefense(command, project) {
       const cleanSql = stripInvisibleUnicode(f.text);
       const sqlStatements = extractSqlStatements(cleanSql);
       const sqlCleanLines = cleanSql.split(/\r\n|\r|\n/);
-      for (const sf of inspectSqlSecurity(sqlStatements, sqlCleanLines, f.path)) {
+      for (const sf of inspectSqlSecurity(sqlStatements, sqlCleanLines, f.path, { readOnlySurface: projectReadOnlySurface })) {
         pushFinding(sf.file, sf.control, sf.line, sf.message, sf.detail);
       }
       continue;
@@ -405,6 +416,17 @@ function runDefense(command, project) {
   const crossLayerConvergence = assessCrossLayerConvergence({ findings });
   const measuredVsPredicted = compareMeasuredAndPredicted({ findings, measured: [] });
   const neighbourDensityAnomaly = scoreNeighbourDensity({ findings, cbom });
+  // v0.25.0 contracts (BioQ /pathway·/ot_target·/gdsc·/tox_measured·/eggnog·/hprc and AstroQ
+  // /freshness·/revisit/ladder shapes). All inputs are the scan result; no network or runtime probe.
+  const specificFirstPathway = buildSpecificFirstPathway({ findings, cbom, controls });
+  const unitConsensusEnvelope = buildUnitConsensusEnvelope({
+    findings,
+    measurements: listAdvisoryMeasurements(),
+    advisoryVintage,
+    evidenceTruncation,
+  });
+  const driverCoverageCluster = buildDriverCoverageCluster({ files });
+  const freshnessRevisitLadder = buildFreshnessRevisitLadder({ advisoryVintage });
   const tx = command === 'apply' ? atomicApply(root, changes) : null;
   return {
     schemaVersion: 1,
@@ -422,6 +444,10 @@ function runDefense(command, project) {
     crossLayerConvergence,
     measuredVsPredicted,
     neighbourDensityAnomaly,
+    specificFirstPathway,
+    unitConsensusEnvelope,
+    driverCoverageCluster,
+    freshnessRevisitLadder,
     hndlInventory,
     transaction: tx,
     summary: {

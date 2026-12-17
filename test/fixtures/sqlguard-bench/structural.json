@@ -1,0 +1,7 @@
+[
+  { "id": "S1", "kind": "select_into", "sql": "SELECT * INTO new_tbl FROM users;" },
+  { "id": "S2", "kind": "select_into", "sql": "SELECT id, email INTO TEMP leaked FROM users;" },
+  { "id": "S3", "kind": "ctas", "sql": "CREATE TABLE copy_users AS SELECT * FROM users;" },
+  { "id": "S4", "kind": "ctas", "sql": "CREATE TEMP TABLE copy_temp AS SELECT id FROM users;" },
+  { "id": "S5", "kind": "refresh_materialized_view", "sql": "REFRESH MATERIALIZED VIEW mv_users;" }
+]
