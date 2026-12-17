@@ -240,7 +240,7 @@ function checkControlPairs(root, failures) {
   // Keep the v0.7.0 comparison independent of this corpus, including on a historical checkout.
   const fixtures = require('./control-pairs.cjs');
   const corpusSha256 = createHash('sha256').update(JSON.stringify(fixtures)).digest('hex');
-  assert.equal(corpusSha256, '51420c07126dc22b8b7d8919ec5728849b8b4676659c2bcbbe702f5e49ecfe61',
+  assert.equal(corpusSha256, '0a888f405a6887506e5e67d29b8eb8dbc516bfe945fc29114eccf732d4108a3a',
     'control pair sources and labels');
   const results = [];
   for (const pair of fixtures) {

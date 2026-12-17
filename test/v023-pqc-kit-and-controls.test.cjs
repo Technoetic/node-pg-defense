@@ -32,7 +32,7 @@ function sqlControls(sql) {
   return inspectSqlSecurity(stmts, lines, 'migrations/001.sql');
 }
 
-test('v0.23.0: catalogue grows to 73 controls with category 12 at 72-73 and manifests at 0.23.0', () => {
+test('v0.23.0: catalogue grew to 73 controls with category 12 at 72-73 (manifests now follow the current release)', () => {
   const report = assessControls([]);
   assert.equal(report.length, 73);
   const cat12 = report.filter((c) => c.categoryId === 12);
@@ -43,7 +43,7 @@ test('v0.23.0: catalogue grows to 73 controls with category 12 at 72-73 and mani
   assert.equal(cat12[0].category, 'PQC 실구현·키 무결성과 사이드채널 경계');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.23.0');
+  assert.equal(pkg.version, '0.24.0');
   assert.equal(pkg.dependencies, undefined);
 
   const controlsMd = fs.readFileSync(path.join(root, 'docs', 'controls.md'), 'utf8');

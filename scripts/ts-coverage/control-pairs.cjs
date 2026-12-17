@@ -53,8 +53,10 @@ module.exports = [
   fixture('13', 'json-field', 'none', 'db.query("SELECT document FROM records")'),
   fixture('13', 'json-string', 'none', 'JSON.stringify({ value })', 'value'),
 
-  fixture('15', 'transaction-config', 'evidence', 'client.query("SELECT set_config($1, $2, true)", ["application_name", name])', 'name'),
-  fixture('15', 'transaction-local', 'evidence', 'client.query("SET LOCAL statement_timeout = 1000")'),
+  // v0.24.0: set_config(..., true) in autocommit is now a finding (setting lives for one statement).
+  fixture('15', 'transaction-config', 'finding', 'client.query("SELECT set_config($1, $2, true)", ["application_name", name])', 'name'),
+  // v0.24.0: SET LOCAL outside a BEGIN block is now a finding (server warns and the value is lost).
+  fixture('15', 'transaction-local', 'finding', 'client.query("SET LOCAL statement_timeout = 1000")'),
   fixture('15', 'transaction-begin', 'none', 'client.query("BEGIN")'),
   fixture('15', 'transaction-end', 'none', 'client.query("COMMIT")'),
 ];

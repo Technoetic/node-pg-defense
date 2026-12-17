@@ -606,7 +606,7 @@ test('control 37 stays linear on a host rule with a long blank run after the thi
 // ---------------------------------------------------------------------------------------------
 
 function flaggedLock(size, pkg, version, pretty, escapeKeys) {
-  const packages = { '': { name: 'fixture-lock' }, 'node_modules/pg': { version: '8.13.1' } };
+  const packages = { '': { name: 'fixture-lock' }, 'node_modules/pg': { version: '8.21.0' } };
   // Bytes each entry adds to JSON.stringify output: '"key":{"version":"v"},' minified, or the same
   // entry as a three-line block indented by four and six spaces when pretty-printed.
   let estimate = 0;
@@ -678,7 +678,7 @@ test('LIN-3: lockfile and manifest findings keep the line numbers of the earlier
     }
   }
   // A manifest pin points at the quoted name; repeated pins of one package on one line give one finding.
-  const manifest = ['{', '  "name": "fx",', '  "dependencies": {', '    "pg": "8.13.1",', '    "kysely": "0.27.0"', '  },', '  "devDependencies": { "kysely": "0.27.0" }', '}'].join('\n');
+  const manifest = ['{', '  "name": "fx",', '  "dependencies": {', '    "pg": "8.21.0",', '    "kysely": "0.27.0"', '  },', '  "devDependencies": { "kysely": "0.27.0" }', '}'].join('\n');
   assert.deepEqual(
     inspectAdvisories(manifest, 'package.json').map((f) => [pkgOf(f.message), f.line]),
     [['kysely', 5]],

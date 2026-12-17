@@ -18,6 +18,10 @@ const {
   assessPqcFeasibility,
   computeEvidenceTruncation,
   diffDefenseReports,
+  buildReplacementChain,
+  assessCrossLayerConvergence,
+  compareMeasuredAndPredicted,
+  scoreNeighbourDensity,
 } = require('../lib/contracts.cjs');
 const { scanProject, atomicApply, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
 
@@ -394,6 +398,13 @@ function runDefense(command, project) {
   });
   const pqcFeasibility = assessPqcFeasibility({ cbom, findings });
   const evidenceTruncation = computeEvidenceTruncation(controls, [...locations, ...controlFindings]);
+  // v0.24.0 offline report contracts: every one is computed from the scan result alone and makes
+  // no network or runtime probe. `measured` stays empty here because check has no measurement
+  // channel; verify-pqc --kat/--runtime output is the source of measured evidence.
+  const replacementChain = buildReplacementChain({ cbom, findings });
+  const crossLayerConvergence = assessCrossLayerConvergence({ findings });
+  const measuredVsPredicted = compareMeasuredAndPredicted({ findings, measured: [] });
+  const neighbourDensityAnomaly = scoreNeighbourDensity({ findings, cbom });
   const tx = command === 'apply' ? atomicApply(root, changes) : null;
   return {
     schemaVersion: 1,
@@ -407,6 +418,10 @@ function runDefense(command, project) {
     scanFingerprint,
     pqcFeasibility,
     evidenceTruncation,
+    replacementChain,
+    crossLayerConvergence,
+    measuredVsPredicted,
+    neighbourDensityAnomaly,
     hndlInventory,
     transaction: tx,
     summary: {
