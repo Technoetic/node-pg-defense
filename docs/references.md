@@ -1,6 +1,12 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense `v0.25.0`의 73개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+Node PG Defense `v0.26.0`의 73개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+
+## v0.26.0 부분 검사와 보고서 비교
+
+| 적용 범위 | 공개 출처 | 사용 맥락 |
+| --- | --- | --- |
+| 검사 결과 비교와 회귀 시험 | [Anthropic, via-align · test/run.sh](https://github.com/anthropics/via-align/blob/429759f549cd9c59c501ae5212abb82da886b916/test/run.sh#L64-L146) | 입력 일부를 건너뛴 상태를 구분하고 실행 조건을 바꿔 결과 일치를 확인하는 시험 방식을 참고했다. `coverageFingerprint`, `unassessed`, `ambiguous`, 선택형 종료 코드 3은 Node PG Defense에서 설계했다. 외부 코드·데이터를 포함하지 않는다. |
 
 ## v0.25.0 MCP 읽기 전용 3계층·PQC 상수시간/블라인딩/noble 기준선·PG 18.6–18.7 CVE·계약 4종 근거
 

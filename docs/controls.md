@@ -110,6 +110,8 @@
 
 v0.23.0의 기존 계약(`positiveControl`·`absenceProof`·`scanFingerprint`·`pqcFeasibility`·`evidenceTruncation`·`revisit-diff`)은 그대로 유지된다. v0.24.0의 네 계약과 v0.25.0의 네 계약(`specificFirstPathway`·`unitConsensusEnvelope`·`driverCoverageCluster`·`freshnessRevisitLadder`)은 `check` 보고서에 항상 포함되고 `diff`의 `contracts`에 판정 변화가 실린다. 입력·출력 필드와 기준선 값은 `test/v024-report-contracts.test.cjs`와 `test/v025-report-contracts.test.cjs`가 고정한다.
 
+v0.26.0은 [파일별 검사 범위와 보고서 비교](report-comparison.md)를 추가한다. `coverageFingerprint`는 선택된 입력의 경로별 검사 상태를 나타낸다. `unassessed`는 비교에 필요한 관찰이 부족한 경고 건수이고 `ambiguous`는 전후 대응을 정할 수 없는 묶음 수다. 73개 통제의 판정과 별개로 해석한다.
+
 ## 분류별 번호
 
 JSON 결과의 각 통제에는 숫자 `categoryId`와 한국어 분류명 `category`가 함께 들어 있다.

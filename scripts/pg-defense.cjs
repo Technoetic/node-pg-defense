@@ -15,6 +15,7 @@ const {
   runPositiveControlCanary,
   assessAbsenceProof,
   computeScanFingerprint,
+  computeCoverageFingerprint,
   assessPqcFeasibility,
   computeEvidenceTruncation,
   diffDefenseReports,
@@ -31,7 +32,7 @@ const { scanProject, atomicApply, restoreLatest, sizeLimit } = require('../lib/w
 
 const MAX_DIFF_REPORT_BYTES = 16 * 1024 * 1024;
 const usage =
-  'node scripts/pg-defense.cjs check|apply|restore --project <package-directory> [--json] [--fail-on-candidate] | diff --before <before.json> --after <after.json> [--json]';
+  'node scripts/pg-defense.cjs check|apply|restore --project <package-directory> [--json] [--fail-on-candidate] [--fail-on-incomplete] | diff --before <before.json> --after <after.json> [--json]';
 
 // Deterministic, content-free recovery guidance (SkillCFI pattern, arXiv:2611.24185).
 const NEXT_LEGAL_STEPS = Object.freeze(
@@ -230,7 +231,13 @@ function loadDefenseReportFile(filePath, flagName) {
     !Array.isArray(parsed.controls) ||
     !Array.isArray(parsed.findings) ||
     !parsed.controls.every((c) => c && typeof c === 'object' && !Array.isArray(c) && (typeof c.id === 'string' || typeof c.id === 'number')) ||
-    !parsed.findings.every((f) => f && typeof f === 'object' && !Array.isArray(f))
+    !parsed.findings.every((f) =>
+      f && typeof f === 'object' && !Array.isArray(f) &&
+      typeof f.file === 'string' && f.file.length > 0 &&
+      ((typeof f.control === 'string' && f.control.length > 0) || Number.isSafeInteger(f.control)) &&
+      (f.message === undefined || typeof f.message === 'string') &&
+      (f.line === undefined || ((typeof f.line === 'number' || typeof f.line === 'string') && Number.isSafeInteger(Number(f.line))))
+    )
   ) {
     const err = new Error(`${flagName} is missing valid controls/findings object arrays`);
     err.code = 'INVALID_REPORT';
@@ -280,7 +287,7 @@ function runDefense(command, project) {
     findings = [],
     controlFindings = [];
   let unicodeFindings = 0;
-  let parseFailedFiles = 0;
+  const parseFailedPaths = new Set();
   function pushFinding(file, control, line, message, detail) {
     findings.push({ file, control, line, message });
     controlFindings.push(detail ? { file, control, line, detail } : { file, control, line });
@@ -317,11 +324,13 @@ function runDefense(command, project) {
     }
     if (!/\.(?:[cm]?[jt]sx?)$/i.test(f.path)) continue;
     const jsSec = inspectJsSecurity(f.text, f.path);
-    if (!jsSec.parsed && f.text !== '' && !/\.[cm]?tsx?$/i.test(f.path)) parseFailedFiles++;
     for (const jf of jsSec.findings) {
       pushFinding(jf.file, jf.control, jf.line, jf.message, jf.detail);
     }
     const result = analyzeSource(f.text, f.path);
+    if (f.text !== '' && !/\.[cm]?tsx?$/i.test(f.path) && (!jsSec.parsed || result.parseFailed)) {
+      parseFailedPaths.add(f.path);
+    }
     for (const r of result.findings) pushFinding(f.path, r.control, r.line, r.message);
     // The scanner and the codemod analysis parse the file separately, and at the edge of the
     // stack one can fail where the other succeeds. When the scanner could not read the tree of
@@ -401,7 +410,11 @@ function runDefense(command, project) {
     inspectPqcSecurity,
     inspectAdvisories,
   });
-  const absenceProof = assessAbsenceProof({ files, skipped, parseFailedFiles });
+  const coverageFingerprint = computeCoverageFingerprint({ files, skipped, parseFailedPaths });
+  const absenceProof = {
+    ...assessAbsenceProof({ files, skipped, parseFailedFiles: parseFailedPaths.size }),
+    coverageSha256: coverageFingerprint.sha256,
+  };
   const scanFingerprint = computeScanFingerprint({
     files,
     version: PKG_VERSION,
@@ -438,6 +451,7 @@ function runDefense(command, project) {
     positiveControl,
     absenceProof,
     scanFingerprint,
+    coverageFingerprint,
     pqcFeasibility,
     evidenceTruncation,
     replacementChain,
@@ -469,7 +483,8 @@ function format(report) {
   if (report.command === 'diff') {
     const s = report.diff.summary;
     const lines = [
-      `diff | revealed=${s.revealed} appeared=${s.appeared} disappeared=${s.disappeared} moved=${s.moved} unchanged=${s.unchanged}`,
+      `diff | revealed=${s.revealed} appeared=${s.appeared} disappeared=${s.disappeared} moved=${s.moved} unchanged=${s.unchanged} unassessed=${s.unassessed ?? 0} ambiguous=${s.ambiguous ?? 0}`,
+      `coverage changed=${report.diff.coverage.changed ?? 'unknown'}`,
     ];
     if (report.diff.addedControlIds.length) {
       lines.push('added controls: ' + report.diff.addedControlIds.join(', '));
@@ -478,6 +493,13 @@ function format(report) {
     for (const a of report.diff.appeared) lines.push(`appeared ${a.file}:${a.line} [${a.control}] ${a.message}`);
     for (const d of report.diff.disappeared) lines.push(`disappeared ${d.file}:${d.line} [${d.control}] ${d.message}`);
     for (const m of report.diff.moved) lines.push(`moved ${m.file}:${m.beforeLine}->${m.afterLine} [${m.control}] ${m.message}`);
+    for (const u of report.diff.unassessed) {
+      lines.push(`unassessed ${u.file}:${u.line} [${u.control}] ${u.side}=${u.reason} ${u.message}`);
+    }
+    for (const group of report.diff.ambiguous) {
+      const list = (rows) => rows.map((row) => row.line).join(',');
+      lines.push(`ambiguous ${group.file} [${group.control}] ${group.reason} before=${list(group.before)} after=${list(group.after)}`);
+    }
     return lines.join('\n');
   }
   if (report.command === 'restore')
@@ -501,7 +523,10 @@ function format(report) {
     ' applied; ' +
     s.skippedFiles +
     ' skipped.';
-  const lines = [header, ...report.controls.map((c) => c.id + '  ' + c.status + '  ' + c.title)];
+  const coverage = report.coverageFingerprint.complete
+    ? 'coverage complete within scan scope'
+    : 'coverage incomplete: ' + report.absenceProof.incompleteReasons.join(', ');
+  const lines = [header, coverage, ...report.controls.map((c) => c.id + '  ' + c.status + '  ' + c.title)];
   for (const c of report.candidates) lines.push('candidate ' + c.file + ':' + c.line);
   for (const f of report.findings) lines.push('review ' + f.file + ':' + f.line + ' ' + f.message);
   for (const sk of report.skipped)
@@ -529,10 +554,10 @@ function main(argv) {
     const opts = parseOptions(
       rest,
       ['--project', '--before', '--after'],
-      ['--json', '--fail-on-candidate'],
+      ['--json', '--fail-on-candidate', '--fail-on-incomplete'],
     );
     if (command === 'diff') {
-      if (opts['--project'] || opts['--fail-on-candidate']) {
+      if (opts['--project'] || opts['--fail-on-candidate'] || opts['--fail-on-incomplete']) {
         const err = new Error('diff only accepts --before, --after, and --json');
         err.code = 'INVALID_OPTIONS';
         throw err;
@@ -546,14 +571,17 @@ function main(argv) {
       err.code = 'INVALID_OPTIONS';
       throw err;
     }
-    if (opts['--fail-on-candidate'] && command !== 'check') {
-      const err = new Error('--fail-on-candidate is for check only');
-      err.code = 'INVALID_OPTIONS';
-      throw err;
+    for (const flag of ['--fail-on-candidate', '--fail-on-incomplete']) {
+      if (opts[flag] && command !== 'check') {
+        const err = new Error(flag + ' is for check only');
+        err.code = 'INVALID_OPTIONS';
+        throw err;
+      }
     }
     const report = runDefense(command, opts['--project']);
     console.log(opts['--json'] ? JSON.stringify(report, null, 2) : format(report));
-    if (opts['--fail-on-candidate'] && report.summary.plannedEdits) process.exitCode = 2;
+    if (opts['--fail-on-incomplete'] && !report.coverageFingerprint.complete) process.exitCode = 3;
+    else if (opts['--fail-on-candidate'] && report.summary.plannedEdits) process.exitCode = 2;
   } catch (e) {
     const errorCode = typeof e.code === 'string' ? e.code : 'ENGINE_ERROR';
     const nextLegalSteps = nextLegalStepsFor(errorCode);

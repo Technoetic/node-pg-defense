@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.25.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.25.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.26.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.26.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -25,7 +25,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.25.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.26.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
@@ -143,17 +143,33 @@ node scripts/pg-defense.cjs apply --project "../my-service" --json
 node scripts/pg-defense.cjs restore --project "../my-service" --json
 ```
 
-**재방문 차이 비교(`diff`)** · 두 시점의 `check --json` 보고서를 오프라인으로 비교해 새 통제 도입으로 새로 드러난 항목(`revealed`), 실제 회귀(`appeared`), 해소(`disappeared`), 줄 이동(`moved`)을 구분합니다.
+**검사 결과 비교(`diff`)** · 같은 패키지에서 만든 두 시점의 `check --json` 보고서를 오프라인으로 비교합니다. `note.js`를 고쳐 경고가 사라진 경우와, 다음 검사에서 이 파일을 읽지 못한 경우를 구분합니다.
 
 ```sh
 node scripts/pg-defense.cjs diff --before before.json --after after.json --json
 ```
 
+| 결과 | 해석 |
+| --- | --- |
+| `disappeared` / `appeared` | 비교 가능한 범위에서 경고가 사라지거나 새로 관찰됐습니다. 수정·회귀 여부는 변경 내용을 확인하세요. |
+| `unassessed` | 파일 누락, 읽기·분석 실패, 제한된 검사, 통제 제외 등으로 한쪽을 판단할 수 없습니다. `side`와 `reason`을 확인하세요. |
+| `ambiguous` | 같은 경고가 반복되거나 문구가 달라졌습니다. 가능한 짝을 임의로 정하지 않고 전후 위치를 묶어 보여줍니다. |
+| `moved` / `unchanged` | 파일·통제·문구가 일치하며, 짝이 하나인 경고의 줄이 바뀌었거나 같은 줄에서 다시 관찰됐습니다. |
+| `revealed` | 새 통제가 추가되면서 경고가 드러났습니다. |
+
+**CI에서 부분 검사 감지** · `--fail-on-incomplete`를 켜면 파일 건너뜀, JavaScript 파싱 실패, TypeScript 토큰 검사 또는 미검증 pnpm·Yarn 잠금 파일이 있을 때 보고서를 출력하고 `3`으로 종료합니다.
+
+```sh
+node scripts/pg-defense.cjs check --project "../my-service" --json --fail-on-incomplete --fail-on-candidate
+```
+
+`scanFingerprint`는 읽은 입력·규칙 버전·기준선을, `coverageFingerprint`는 검사 경로와 각 경로의 검사 상태를 구분합니다. 이전 보고서는 범위 비교 결과가 `null`일 수 있습니다. [보고서 비교 방법과 한계](docs/report-comparison.md)를 참고하세요.
+
 > [!TIP]
 > **방금 바뀐 건수**는 JSON의 `summary.appliedEdits`에서 확인하세요. `controls`의 근거는 수정 전 스캔 기준입니다. 변경 후 상태를 보려면 `check`를 다시 실행하세요.
 
 > [!WARNING]
-> CI에서 `check --project "../my-service" --fail-on-candidate`의 종료 코드 `0`은 자동 수정 후보가 0건이라는 뜻입니다. 운영 권한과 나머지 점검 항목은 보고서에서 확인하세요. 후보가 있으면 `2`, 실행 오류는 `1`입니다.
+> CI에서 `check --project "../my-service" --fail-on-candidate`의 종료 코드 `0`은 자동 수정 후보가 0건이라는 뜻입니다. 운영 권한과 나머지 점검 항목은 보고서에서 확인하세요. 후보가 있으면 `2`, 실행 오류는 `1`입니다. 두 옵션을 모두 켜면 부분 검사 `3`이 후보 `2`보다 우선합니다.
 
 > [!CAUTION]
 > 실행 중단으로 `writer.lock`이 남았다면 잠금에 기록된 호스트와 PID를 대조하세요. 해당 프로세스가 완전히 종료된 것을 확인한 뒤에만 잠금 파일을 치우고 `restore`를 실행하세요.
