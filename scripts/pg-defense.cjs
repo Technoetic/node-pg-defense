@@ -27,12 +27,58 @@ const {
   buildUnitConsensusEnvelope,
   buildDriverCoverageCluster,
   buildFreshnessRevisitLadder,
+  buildEvidenceTriangulation,
+  buildCohortBiasSlice,
+  buildPeriodicTimingSignal,
+  buildSurfaceHealthGate,
+  collectOperationalWarnings,
 } = require('../lib/contracts.cjs');
 const { scanProject, atomicApply, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
 
 const MAX_DIFF_REPORT_BYTES = 16 * 1024 * 1024;
 const usage =
-  'node scripts/pg-defense.cjs check|apply|restore --project <package-directory> [--json] [--fail-on-candidate] [--fail-on-incomplete] | diff --before <before.json> --after <after.json> [--json]';
+  'node scripts/pg-defense.cjs check|apply|restore --project <package-directory> [--timing-series <file>] [--json] [--fail-on-candidate] [--fail-on-incomplete] | diff --before <before.json> --after <after.json> [--json]';
+const MAX_TIMING_SERIES_BYTES = 4 * 1024 * 1024;
+
+// v0.27.0: opt-in offline timing series for periodicTimingSignal (check --timing-series <file>).
+// Accepts a JSON array of {id, timestampsMs[], durationsMs[]} or {series:[...]}; no network probe.
+function loadTimingSeriesFile(filePath) {
+  if (typeof filePath !== 'string' || !filePath) {
+    const err = new Error('--timing-series requires a JSON file path');
+    err.code = 'INVALID_OPTIONS';
+    throw err;
+  }
+  let raw;
+  try {
+    const lst = fs.lstatSync(filePath);
+    if (!lst.isFile() || lst.isSymbolicLink() || lst.size > MAX_TIMING_SERIES_BYTES) {
+      const err = new Error('--timing-series must be a regular JSON file within 4 MiB');
+      err.code = 'INVALID_REPORT';
+      throw err;
+    }
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch (e) {
+    if (e && e.code === 'INVALID_REPORT') throw e;
+    const err = new Error('Unable to read --timing-series file');
+    err.code = 'INVALID_REPORT';
+    throw err;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    const err = new Error('--timing-series does not contain valid JSON');
+    err.code = 'INVALID_REPORT';
+    throw err;
+  }
+  const series = Array.isArray(parsed) ? parsed : parsed && typeof parsed === 'object' && Array.isArray(parsed.series) ? parsed.series : null;
+  if (!series || !series.every((s) => s && typeof s === 'object' && Array.isArray(s.timestampsMs) && Array.isArray(s.durationsMs))) {
+    const err = new Error('--timing-series must be an array of {id, timestampsMs[], durationsMs[]}');
+    err.code = 'INVALID_REPORT';
+    throw err;
+  }
+  return series;
+}
 
 // Deterministic, content-free recovery guidance (SkillCFI pattern, arXiv:2611.24185).
 const NEXT_LEGAL_STEPS = Object.freeze(
@@ -261,7 +307,7 @@ function runDiff(beforePath, afterPath) {
   };
 }
 
-function runDefense(command, project) {
+function runDefense(command, project, opts = {}) {
   if (!project) {
     const err = new Error('Choose an explicit application package with --project');
     err.code = 'INVALID_OPTIONS';
@@ -440,6 +486,44 @@ function runDefense(command, project) {
   });
   const driverCoverageCluster = buildDriverCoverageCluster({ files });
   const freshnessRevisitLadder = buildFreshnessRevisitLadder({ advisoryVintage });
+  // v0.27.0 contracts (BioQ /ot_evidence·/gtex_demography·/codon/health and AstroQ /periodogram·/health
+  // shapes). All inputs come from this scan or an explicit offline --timing-series file; no network.
+  const evidenceTriangulation = buildEvidenceTriangulation({ findings, measured: [], cbom, controls });
+  const cohortBiasSlice = buildCohortBiasSlice({
+    files,
+    findings,
+    controls,
+    skipped,
+    parseFailed: [...parseFailedPaths],
+    minCohortSize: 10,
+  });
+  const periodicTimingSignal = buildPeriodicTimingSignal({ series: opts.timingSeries || [] });
+  const runtimeProbe = opts.runtimeProbe || null;
+  const operationalWarnings = collectOperationalWarnings({
+    runtime: runtimeProbe,
+    baseline:
+      advisoryVintage.status === 'stale'
+        ? { reason: 'baseline_stale' }
+        : advisoryVintage.status === 'future'
+          ? { reason: 'baseline_date_in_future' }
+          : null,
+    loopbackTls: null,
+  });
+  const surfaceMarkers = {
+    proxy: files.some((f) => /(?:^|\/)(?:pgbouncer\.ini|nginx(?:[.-][\w-]+)*(?:\.[\w-]+)*\.conf|haproxy(?:[.-][\w-]+)*(?:\.[\w-]+)*\.cfg|envoy(?:[.-][\w-]+)*(?:\.[\w-]+)*\.ya?ml)$/i.test(f.path)),
+    auth: files.some((f) => /(?:^|\/)(?:pg_hba\.conf|postgresql(?:\.auto)?\.conf)$/i.test(f.path)),
+  };
+  const surfaceHealthGate = buildSurfaceHealthGate({
+    positiveControl,
+    coverageFingerprint,
+    scanFingerprint,
+    advisoryVintage,
+    operationalWarnings,
+    evidenceTruncation,
+    pqcFeasibility,
+    runtimeProbe,
+    surfaceMarkers,
+  });
   const tx = command === 'apply' ? atomicApply(root, changes) : null;
   return {
     schemaVersion: 1,
@@ -462,6 +546,10 @@ function runDefense(command, project) {
     unitConsensusEnvelope,
     driverCoverageCluster,
     freshnessRevisitLadder,
+    evidenceTriangulation,
+    cohortBiasSlice,
+    periodicTimingSignal,
+    surfaceHealthGate,
     hndlInventory,
     transaction: tx,
     summary: {
@@ -553,9 +641,14 @@ function main(argv) {
   try {
     const opts = parseOptions(
       rest,
-      ['--project', '--before', '--after'],
+      ['--project', '--before', '--after', '--timing-series'],
       ['--json', '--fail-on-candidate', '--fail-on-incomplete'],
     );
+    if (opts['--timing-series'] && command !== 'check') {
+      const err = new Error('--timing-series is for check only');
+      err.code = 'INVALID_OPTIONS';
+      throw err;
+    }
     if (command === 'diff') {
       if (opts['--project'] || opts['--fail-on-candidate'] || opts['--fail-on-incomplete']) {
         const err = new Error('diff only accepts --before, --after, and --json');
@@ -578,7 +671,8 @@ function main(argv) {
         throw err;
       }
     }
-    const report = runDefense(command, opts['--project']);
+    const timingSeries = opts['--timing-series'] ? loadTimingSeriesFile(path.resolve(opts['--timing-series'])) : undefined;
+    const report = runDefense(command, opts['--project'], timingSeries ? { timingSeries } : {});
     console.log(opts['--json'] ? JSON.stringify(report, null, 2) : format(report));
     if (opts['--fail-on-incomplete'] && !report.coverageFingerprint.complete) process.exitCode = 3;
     else if (opts['--fail-on-candidate'] && report.summary.plannedEdits) process.exitCode = 2;
@@ -594,4 +688,4 @@ function main(argv) {
   }
 }
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { runDefense, runDiff, parseOptions, format, nextLegalStepsFor, NEXT_LEGAL_STEPS, buildHndlInventory };
+module.exports = { runDefense, runDiff, parseOptions, format, nextLegalStepsFor, NEXT_LEGAL_STEPS, buildHndlInventory, loadTimingSeriesFile };

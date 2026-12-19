@@ -84,8 +84,8 @@ test('J1: connection URI ssl=0 and ssl=no-verify are flagged; ssl=false, ssl=off
     'ssl=0&ssl=1',
     'ssl=0&sslmode=verify-full',
     'ssl=no-verify&sslmode=verify-full',
-    'ssl=0&sslrootcert=/etc/ssl/ca.pem',
-    'ssl=0&sslcert=/etc/ssl/client.pem',
+    'ssl=0&sslrootcert=ca.pem',
+    'ssl=0&sslcert=client.pem',
   ]) {
     assert.deepEqual(hits(uri(q), '36'), [], q);
   }
@@ -229,7 +229,7 @@ test('R1: a non-lowercase sslmode URI key gets the ignored-key message instead o
     'sslmode=verify-full',
     'SSLMODE=require&sslmode=verify-full',
     'SSLMODE=require&ssl=true',
-    'SSLMODE=require&sslrootcert=/etc/ssl/ca.pem',
+    'SSLMODE=require&sslrootcert=ca.pem',
     'SSLMODE=require&sslnegotiation=direct',
   ]) {
     assert.deepEqual(hits(uri(q), '36'), [], q);
