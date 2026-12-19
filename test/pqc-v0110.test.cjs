@@ -193,7 +193,7 @@ test('C1: bundled NIST ML-DSA & SLH-DSA fixtures pass ACVP verification and cros
   assert.match(cc.stderr, /Usage:/);
 });
 
-test('C2: OpenSSL 6-CVE matrix, Node.js Dec 2026 baseline, and advisoryBaselineAsOf classify exact upstream ranges', () => {
+test('C2: OpenSSL 15-CVE matrix, Node.js Dec 2026 baseline, and advisoryBaselineAsOf classify exact upstream ranges', () => {
   assert.equal(ADVISORY_BASELINE_AS_OF, '2026-12-16');
   assert.equal(ADV_BASELINE, '2026-12-16');
 
@@ -233,7 +233,7 @@ test('C2: OpenSSL 6-CVE matrix, Node.js Dec 2026 baseline, and advisoryBaselineA
 
   const ev = collectPqcRuntimeEvidence();
   assert.equal(ev.advisoryBaselineAsOf, '2026-12-16');
-  assert.equal(ev.advisories.length, 6);
+  assert.equal(ev.advisories.length, 15);
   assert.equal(ev.nodeAdvisories.baselineAsOf, '2026-12-16');
   assert.equal(ev.nodeAdvisories.upstreamVersionRange, classifyNodeAdvisoryVersion(process.versions.node));
   assert.ok(ev.nodeAdvisories.cves.includes('CVE-2026-123864'));
