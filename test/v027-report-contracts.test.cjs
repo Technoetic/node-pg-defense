@@ -21,69 +21,29 @@ function sineSeries(n, dtSec, periodSec, id = 's1') {
   };
 }
 
-test('v0.27.0: evidenceTriangulation keeps sources apart, reports conflicts and never treats absence as pass', () => {
+test('v0.28.0: evidenceTriangulation does not conflate scan observations and unbound receipt claims', () => {
   const out = contracts.buildEvidenceTriangulation({
+    subject: { scanSha256: 'a'.repeat(64), coverageSha256: 'b'.repeat(64) },
     findings: [
       { file: 'src/sign.js', control: '73', line: 3, message: 'timing finding' },
       { file: 'src/tls.js', control: '39', line: 7, message: 'group finding' },
     ],
     measured: [
-      { control: '72', source: 'runtime-probe', passed: true, evidenceId: 'probe-1' },
-      // control 72 also gets an assignment only from one source kind -> single_source below
-      { control: '39', source: 'acvp', passed: true, evidenceId: 'acvp-1' },
-      { control: '73', source: 'dudect', grade: 'robust', passed: true, evidenceId: 'ct-1' },
+      { control: '72', source: 'runtime-probe', passed: true },
+      { control: '39', source: 'acvp', passed: true },
+      { control: '73', source: 'dudect', grade: 'robust', passed: true },
     ],
-    cbom: {
-      tlsHybridGroupsObserved: ['X25519MLKEM768'],
-      algorithmsObserved: [],
-      countermeasures: {},
-    },
-    controls: [
-      { id: '39', title: 'TLS hybrid' },
-      { id: '73', title: 'ML-DSA side channel' },
-      { id: '72', title: 'ML-KEM directory' },
-      { id: '01', title: 'SQL binding' },
-    ],
+    cbom: { tlsHybridGroupsObserved: ['X25519MLKEM768'], algorithmsObserved: [] },
+    controls: [{ id: '39' }, { id: '73' }, { id: '72' }, { id: '01' }],
   });
-  assert.equal(out.schema, 'node-pg-defense/evidence-triangulation/v1');
-  const byControl = new Map(out.claims.map((c) => [c.control, c]));
-
-  // 73: static finding says fail, measured dudect robust says pass -> conflict, never lowered to pass.
-  const c73 = byControl.get('73');
-  assert.equal(c73.agreement, 'conflict');
-  assert.equal(c73.triangulated, false);
-  assert.ok(c73.conflicts.length >= 1);
-  assert.equal(c73.sources.length, 2);
-
-  // 39: static finding fail + runtime acvp pass + cbom pass -> conflict (two different kinds).
-  assert.equal(byControl.get('39').agreement, 'conflict');
-
-  // 72: only a runtime probe source -> single_source.
-  const c72 = byControl.get('72');
-  assert.equal(c72.agreement, 'single_source');
-  assert.equal(c72.triangulated, false);
-
-  // 01: no source at all -> absent, not a pass basis.
-  const c01 = byControl.get('01');
-  assert.equal(c01.agreement, 'absent');
-  assert.equal(c01.sources.length, 0);
-  assert.equal(c01.triangulated, false);
-
-  assert.equal(out.summary.conflicted, 2);
-  assert.equal(out.summary.singleSource, 1);
-  assert.ok(out.summary.absent >= 1);
-
-  // Two different kinds agreeing -> triangulated.
-  const agree = contracts.buildEvidenceTriangulation({
-    measured: [{ control: '72', source: 'runtime-probe', passed: true }],
-    cbom: { algorithmsObserved: [], tlsHybridGroupsObserved: [] },
-    externalEvidence: [{ control: '72', source: 'external-audit', conclusion: 'pass', confidence: 'stated' }],
-    controls: [{ id: '72', title: 'directory' }],
-  });
-  const a72 = agree.claims.find((c) => c.control === '72');
-  assert.equal(a72.agreement, 'agree_pass');
-  assert.equal(a72.triangulated, true);
-  assert.equal(agree.summary.triangulated, 1);
+  assert.equal(out.schema, 'node-pg-defense/evidence-triangulation/v2');
+  const byControl = new Map(out.claims.map(c => [c.control, c]));
+  assert.equal(byControl.get('73').agreement, 'single_source');
+  assert.equal(byControl.get('39').agreement, 'mixed_scope');
+  assert.equal(byControl.get('72').agreement, 'unconfirmed');
+  assert.equal(byControl.get('01').agreement, 'absent');
+  assert.equal(out.summary.triangulated, 0);
+  assert.equal(out.summary.excludedSources, 3);
 });
 
 test('v0.27.0: cohortBiasSlice marks small cohorts untested, lists blind spots, and uses descriptive lift only', () => {

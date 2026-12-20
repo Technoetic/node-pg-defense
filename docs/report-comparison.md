@@ -49,3 +49,15 @@ node scripts/pg-defense.cjs check --project "../my-service" --fail-on-incomplete
 종료 코드 `2`와 `3`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`와 `skipped`를 확인한다. TypeScript를 포함한 패키지에서는 토큰 기반 검사 한계로 `3`이 발생할 수 있다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
 
 회귀 사례는 `test/v026-coverage-diff.test.cjs`에서 실행할 수 있다. [참고 출처](references.md)에는 입력 일부를 건너뛸 때의 동작과 실행 조건에 따른 결과 일치를 시험한 공개 사례를 기록했다.
+
+
+## 증거 결합 v2
+
+v0.28.0의 `evidenceTriangulation`은 같은 통제 번호만으로 결론을 합치지 않는다. 보고서 계약이며 통제 판정, 자동 수정, 복구, 배포 게이트를 변경하지 않는다.
+
+- 일반 `check`는 스캔 지문과 검사 범위 지문을 subject에 붙인다. 실행 맥락은 null이고 런타임 증거를 수집하지 않는다. 정적 발견과 CBOM은 같은 스캔에서 파생된 별개 관찰이다.
+- 빌더에 측정·외부·자문 증거를 전달하는 호출자는 `subject`의 scanSha256, coverageSha256, contextSha256 (각각 소문자 64자리 SHA-256), 통제별 claimId (예: control:72:directory-test), originSha256, artifactSha256을 명시한다. 실행 맥락 지문은 호출자가 정한 정확한 빌드·환경의 식별자다. 같은 대상과 주장에 대해 각각 다른 종류·원본·증거 식별자를 선언한 두 출처만 합의 후보이다. 근거의 실제 바이트, 독립성, 발행자 신뢰나 서명은 이 빌더가 인증하지 않는다.
+- 미실행은 not_run, 모르는 결론은 unknown, 모순된 필드는 contradictory, 대상 불일치는 subject_mismatch 등으로 제외한다. 증거가 없으면 absent, 결론 가능한 근거가 없으면 unconfirmed, 별개 주장은 mixed_scope로 남긴다. 같은 주장에 상반된 적격 결론은 conflict다. 서로 다른 주장의 결론을 합치지 않는다. 부분 범위에서 관찰한 결과도 운영 보안 통과를 보증하지 않는다.
+- v1 보고서는 그대로 읽을 수 있다. `diff.contracts.evidenceTriangulationComparable`은 계약 스키마의 일치 여부만 나타낸다. false는 측정 방식 변경이며, 요약 수 변화가 보안 개선·회귀를 의미하지 않는다. 동일 스키마도 대상·검사 범위 확인을 대체하지 않는다.
+
+참고: [ASTRA](https://github.com/astra-project/astra-spec)의 주장-산출물 연결, [FlashProve](https://www.anthropic.com/research/progress-on-flashprove)의 실행 확인과 효과 판단 구분. [Physics First Exam](https://arxiv.org/abs/2612.17605)의 독립 결과 검증은 합성 대조군 설계에 참고했다. 표준 준수 또는 암호학적 증명이라고 주장하지 않는다.
