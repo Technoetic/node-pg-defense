@@ -488,7 +488,10 @@ function runDefense(command, project, opts = {}) {
   const freshnessRevisitLadder = buildFreshnessRevisitLadder({ advisoryVintage });
   // v0.27.0 contracts (BioQ /ot_evidence·/gtex_demography·/codon/health and AstroQ /periodogram·/health
   // shapes). All inputs come from this scan or an explicit offline --timing-series file; no network.
-  const evidenceTriangulation = buildEvidenceTriangulation({ findings, measured: [], cbom, controls });
+  const evidenceTriangulation = buildEvidenceTriangulation({
+    findings, measured: [], cbom, controls,
+    subject: { scanSha256: scanFingerprint.sha256, coverageSha256: coverageFingerprint.sha256 },
+  });
   const cohortBiasSlice = buildCohortBiasSlice({
     files,
     findings,
