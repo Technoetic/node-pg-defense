@@ -61,3 +61,5 @@ v0.28.0의 `evidenceTriangulation`은 같은 통제 번호만으로 결론을 �
 - v1 보고서는 그대로 읽을 수 있다. `diff.contracts.evidenceTriangulationComparable`은 계약 스키마의 일치 여부만 나타낸다. false는 측정 방식 변경이며, 요약 수 변화가 보안 개선·회귀를 의미하지 않는다. 동일 스키마도 대상·검사 범위 확인을 대체하지 않는다.
 
 참고: [ASTRA](https://github.com/astra-project/astra-spec)의 주장-산출물 연결, [FlashProve](https://www.anthropic.com/research/progress-on-flashprove)의 실행 확인과 효과 판단 구분. [Physics First Exam](https://arxiv.org/abs/2612.17605)의 독립 결과 검증은 합성 대조군 설계에 참고했다. 표준 준수 또는 암호학적 증명이라고 주장하지 않는다.
+
+별도로 보관한 기준과 실제 증거 파일을 대조하려면 [오프라인 증거 파일 재검증](evidence-file-verification.md)을 사용한다.
