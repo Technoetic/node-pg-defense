@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const { sameFileIdentity } = require('../lib/workspace.cjs');
 
 const SUBJECT_KEYS = ['scanSha256', 'coverageSha256', 'contextSha256'];
 const isDigest = value => typeof value === 'string' && value.length === 64 && /^[0-9a-f]{64}$/.test(value);
@@ -11,16 +12,16 @@ const JSON_LIMIT = 64 * 1024;
 const ARTIFACT_LIMIT = 8 * 1024 * 1024;
 
 function consumeRegular(file, limit, consume) {
-  const named = fs.lstatSync(file);
+  const named = fs.lstatSync(file, { bigint: true });
   if (!named.isFile()) throw new Error('expected a regular file, not a link or special file');
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) |
     (fs.constants.O_NONBLOCK ?? 0));
   try {
-    const initial = fs.fstatSync(fd);
-    if (!initial.isFile() || named.dev !== initial.dev || named.ino !== initial.ino) {
+    const initial = fs.fstatSync(fd, { bigint: true });
+    if (!initial.isFile() || !sameFileIdentity(initial, named)) {
       throw new Error('file replaced before reading');
     }
-    if (initial.size > limit) throw new Error('file exceeds size limit');
+    if (initial.size > BigInt(limit)) throw new Error('file exceeds size limit');
     const buffer = Buffer.allocUnsafe(64 * 1024);
     let total = 0;
     for (;;) {
@@ -30,9 +31,12 @@ function consumeRegular(file, limit, consume) {
       if (total > limit) throw new Error('file exceeds size limit');
       consume(buffer.subarray(0, n));
     }
-    const final = fs.fstatSync(fd);
-    if (total !== initial.size || final.size !== initial.size ||
-        final.mtimeMs !== initial.mtimeMs || final.ctimeMs !== initial.ctimeMs) {
+    const final = fs.fstatSync(fd, { bigint: true });
+    const current = fs.lstatSync(file, { bigint: true });
+    if (BigInt(total) !== initial.size || final.size !== initial.size ||
+        final.mtimeNs !== initial.mtimeNs || final.ctimeNs !== initial.ctimeNs ||
+        !current.isFile() || current.dev !== named.dev || !sameFileIdentity(final, current) ||
+        current.size !== final.size || current.ctimeNs !== final.ctimeNs || current.mtimeNs !== final.mtimeNs) {
       throw new Error('file changed while reading');
     }
   } finally {
