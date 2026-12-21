@@ -38,13 +38,13 @@ test('v0.24.0: 73 controls, matching release links and current plugin manifests'
   const report = assessControls([]);
   assert.equal(report.length, 73);
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.28.0');
+  assert.equal(pkg.version, '0.29.0');
   for (const manifest of ['plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json']) {
     const doc = JSON.parse(fs.readFileSync(path.join(root, manifest), 'utf8'));
-    assert.equal(doc.version, '0.28.0', manifest);
+    assert.equal(doc.version, '0.29.0', manifest);
   }
   const marketplace = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin/marketplace.json'), 'utf8'));
-  assert.equal(marketplace.plugins[0].version, '0.28.0');
+  assert.equal(marketplace.plugins[0].version, '0.29.0');
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   assert.match(readme, /releases\/tag\/v0\.28\.0/);
   assert.match(readme, /git clone --branch v0\.28\.0/);
