@@ -11,6 +11,15 @@ Node PG Defense의 73개 통제와 검증 절차에 사용한 공개 1차 자료
 | 검토 범위 | [in-toto 논문](https://www.usenix.org/conference/usenixsecurity19/presentation/torres-arias) · [Statement v1](https://github.com/in-toto/attestation/blob/e3812a5945cb419e3829a416ea7fbed3e725bae2/spec/v1/statement.md#L35-L56) | 외부 기준의 대상 지문과 실행 맥락을 대조한다. 이 프로젝트가 정의한 제출 목록만 처리한다. |
 | 공개키 입력 방식 | [Node.js 2026년 12월 보안 공지](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) · [KISA KNVD](https://knvd.krcert.or.kr/info/cve) | CVE-2026-143948을 고려해 공개키 입력을 제한하고 지문 확인 후 DER로만 파싱한다. 런타임 업데이트도 필요하다. |
 
+## v0.30.0 검토자가 한 번만 승인하는 절차
+
+| 적용 범위 | 공개 출처 | 사용 맥락 |
+| --- | --- | --- |
+| 일회용 번호 | [NIST SP 800-63B-4의 Replay Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#replay) | 인증에 쓰는 일회용 요청 원칙을 증거 제출에 응용했다. 검토자가 발급한 난수와 정책 지문을 서명에 넣고 이미 사용한 번호를 거부한다. |
+| 키 교체와 폐기 | [Survivable Key Compromise in Software Update Systems](https://theupdateframework.github.io/papers/survivable-key-compromise-ccs2010.pdf) · [The Update Framework 보안 모델](https://theupdateframework.io/docs/security/) | 키 교체 이력과 만료 검사를 참고했다. 검토자 한 명이 한 시점에 키 하나를 허용한다. TUF 메타데이터와 역할별 정족수는 지원하지 않는다. |
+| 동시 제출 | [Node.js SQLite](https://nodejs.org/api/sqlite.html) · [SQLite 트랜잭션](https://www.sqlite.org/lang_transaction.html) · [원자적 커밋](https://www.sqlite.org/atomiccommit.html) | 파일 검사가 끝나면 쓰기 트랜잭션에서 키와 만료, 사용 여부를 다시 확인한다. 조건을 만족한 한 건만 기록하고 커밋한 뒤 성공을 출력한다. |
+| 보장 범위 비교 | [CHAINIAC](https://www.usenix.org/conference/usenixsecurity17/technical-sessions/presentation/nikitin) | 독립적인 재빌드와 다자 확인은 별도 절차다. 로컬 승인은 공개 투명성 기록이나 재현 가능한 빌드를 보장하지 않는다. |
+
 ## v0.27.0 PQC 구현 공격·셔플링·Keccak·ECDSA→ML-DSA·node-postgres 옵션·KNVD OpenSSL·계약 4종 근거
 
 | 적용 범위 | 공개 출처 | 사용 맥락 |

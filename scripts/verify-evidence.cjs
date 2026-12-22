@@ -51,16 +51,20 @@ function readBytes(file, limit) {
   return Buffer.concat(chunks);
 }
 
-function verifyEvidence({ policyFile, receiptFile, artifactDir, issuerSpkiFile }) {
-  const document = parseDocument(readBytes(policyFile, JSON_LIMIT));
+function verifyEvidence({ policyFile, ...files }) {
+  return checkEvidence(parseDocument(readBytes(policyFile, JSON_LIMIT)), files);
+}
+
+function checkEvidence(document, { receiptFile, artifactDir, issuerSpkiFile }, request) {
   const signed = document?.schema === SIGNED_POLICY;
+  if (request !== undefined && !signed) throw new Error('admission requires a signed policy');
   if (signed !== (issuerSpkiFile !== undefined) || (!signed && document?.issuer !== undefined)) {
     throw new Error('signed evidence requires both an evidence-policy/v2 and --issuer-spki');
   }
   const policy = input(document, 'policy', signed);
   const submitted = parseDocument(readBytes(receiptFile, signed ? ENVELOPE_LIMIT : JSON_LIMIT));
   const { receipt, signature } = signed
-    ? authenticateReceipt(submitted, readBytes(issuerSpkiFile, SPKI_BYTES), document.issuer)
+    ? authenticateReceipt(submitted, readBytes(issuerSpkiFile, SPKI_BYTES), document.issuer, request)
     : { receipt: input(submitted, 'receipt') };
   const root = fs.lstatSync(artifactDir);
   if (!root.isDirectory()) throw new Error('artifact root must be an explicit directory, not a link');
@@ -138,4 +142,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { verifyEvidence };
+module.exports = { verifyEvidence, checkEvidence, readBytes };

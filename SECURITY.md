@@ -1,5 +1,7 @@
 # Security Policy
 
+- **Single-use evidence admission**. Only a trusted reviewer runs `scripts/accept-evidence.cjs` from a pinned installation, with an isolated OS account, a private local directory, a reliable clock and one durable SQLite ledger. A separate receipt profile signs the challenge and policy hash. Only a successful `accept` with exit 0 and `admitted: true` commits a new admission. A status lookup or file verification cannot grant admission. Never forward untrusted arguments, load reviewer state from a submission, or let an automated workspace run administrative commands. A restored or forked ledger can re-enable old requests. After state loss or suspected rollback, stop admission, retire the affected key out of band and start fresh with a new key, new contexts and new requests. See `docs/evidence-admission.md`.
+
 ## Scope and Trust Model
 
 `node-pg-defense` is a local, zero-runtime-dependency Node.js static analyzer and narrowly bounded AST codemod for Node.js + PostgreSQL applications.
