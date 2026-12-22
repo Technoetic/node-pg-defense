@@ -44,3 +44,11 @@ gh attestation verify "$out/node-pg-defense-$tag.zip" --bundle "$out/provenance.
 - 빌드마다 ML-DSA 개인키를 Node 프로세스 메모리에서 만들고 내보내지 않는다. SSH 태그 개인키는 러너의 메모리 파일 시스템에서 만들고 단계 종료 시 삭제한다. 빌드의 신원은 GitHub Actions 증명으로 확인한다. 이 일회용 키는 개인 GitHub 계정에 등록하지 않는다. 장기 서명키를 쓰는 배포에서는 KMS·HSM에 보관하고 폐기 이력을 관리한다.
 - 관리자는 증명, 서명, 압축 내용과 커밋을 대조하고 `release.tag`를 그대로 Git 태그로 게시한다. 태그 CI를 확인한 뒤 8개 파일을 함께 공개한다. 검증에 실패하면 게시를 중단하고, 이미 공개한 태그를 옮기지 않는다.
 - `node scripts/verify-pqc.cjs --runtime --json`의 `runtime.checks.releaseSigning`은 합성 데이터로 런타임 기능을 시험한다. 배포 파일 검증은 위 명령으로 따로 진행한다. 출처 증명과 서명은 코드의 안전성이나 운영 환경의 규격 준수를 보증하지 않는다.
+
+## 저장소 전용 배포 워크플로
+
+[Verify or publish a signed release](../.github/workflows/publish-release.yml)를 `main`에서 실행한다. 서명 작업에 사용한 전체 커밋 SHA와 성공한 **Signed release bundle** 실행 ID를 입력한다. `publish=false`(기본값)는 기존 검사를 재사용해 정확히 그 커밋을 검사하며 태그·릴리스를 쓰지 않는다.
+
+`publish=true`는 해당 배포를 공개하는 명시적 실행이다. 원본 번들의 출처 증명, 서명, 태그 및 8개 파일을 검증한 뒤 동일한 Verify·TypeScript·호스트·풀러 RLS 작업을 호출한다. GitHub의 작업 토큰으로 푸시하면 기존 태그 이벤트 작업이 자동 실행되지 않으므로, 이 경로는 검사를 명시적으로 호출하고 태그 이름과 패키지 버전을 별도로 대조한다. 기존 태그·PR·main 이벤트도 그대로 유지한다.
+
+쓰기는 검사 후 별도 게시 작업에서만 가능하다. 개인 계정의 CLI 토큰이나 장기 자격 증명을 사용하지 않는다. 이미 존재하는 서명 태그를 이동하거나, 다른 태그 객체로 대체하거나, 파일이 다른 기존 릴리스를 덮어쓰지 않는다. 초안에 올라간 8개 파일의 해시가 일치해야 공개하며 공개 URL에서 다시 받아 확인한다. 저장소 정책이 쓰기를 거부하면 중단한다.
