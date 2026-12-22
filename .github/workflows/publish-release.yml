@@ -1,0 +1,104 @@
+name: Verify or publish a signed release
+on:
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Full main commit SHA used by the signing job
+        required: true
+        type: string
+      bundle_run:
+        description: Successful Signed release bundle run ID
+        required: true
+        type: string
+      publish:
+        description: Register the verified tag and publish only after all checks pass
+        required: true
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: npd-explicit-release
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      tag_object: ${{ steps.check.outputs.tag_object }}
+      manifest_sha: ${{ steps.check.outputs.manifest_sha }}
+      source_commit: ${{ steps.check.outputs.source_commit }}
+      bundle_run: ${{ steps.check.outputs.bundle_run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify original bundle and signed tag
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          BUNDLE_RUN: ${{ inputs.bundle_run }}
+        run: bash scripts/release-workflow.sh verify
+  verify:
+    needs: preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/verify.yml
+    with:
+      release_commit: ${{ needs.preflight.outputs.source_commit }}
+  typescript:
+    needs: preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ts-coverage.yml
+    with:
+      release_commit: ${{ needs.preflight.outputs.source_commit }}
+  hosts:
+    needs: preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/hosts.yml
+    with:
+      release_commit: ${{ needs.preflight.outputs.source_commit }}
+      release_tag: ${{ needs.preflight.outputs.tag }}
+  rls:
+    needs: preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rls-fixture.yml
+    with:
+      release_commit: ${{ needs.preflight.outputs.source_commit }}
+  publish:
+    if: inputs.publish && github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main'
+    needs: [preflight, verify, typescript, hosts, rls]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Register original signed tag, verify draft assets, and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ needs.preflight.outputs.source_commit }}
+          BUNDLE_RUN: ${{ needs.preflight.outputs.bundle_run }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+          TAG_OBJECT: ${{ needs.preflight.outputs.tag_object }}
+          EXPECTED_MANIFEST_SHA: ${{ needs.preflight.outputs.manifest_sha }}
+        run: bash scripts/release-workflow.sh publish
