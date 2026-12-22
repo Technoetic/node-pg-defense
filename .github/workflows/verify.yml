@@ -149,7 +149,13 @@ jobs:
           curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" -o "${archive}"
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  ${archive}" | sha256sum -c -
           tar -xzf "${archive}" -C "${tmp_dir}" actionlint
-          "${tmp_dir}/actionlint"
+          # actionlint 1.7.12 predates GitHub's $/ self-repository notation.
+          # Lint the equivalent same-commit ./ form, and audit the original below.
+          mkdir -p "${tmp_dir}/lint/.github"
+          cp -R .github/workflows "${tmp_dir}/lint/.github/workflows"
+          find "${tmp_dir}/lint/.github/workflows" -type f \( -name '*.yml' -o -name '*.yaml' \) \
+            -exec sed -i 's|^\([[:space:]]*uses:[[:space:]]*\)\$/\(.github/workflows/\)|\1./\2|' {} +
+          (cd "${tmp_dir}/lint"; git init -q; "${tmp_dir}/actionlint")
       # CI-only static workflow security analysis (never added to plugin runtime).
       - name: Workflow security static analysis (zizmor)
         run: |

@@ -55,21 +55,21 @@ jobs:
     needs: preflight
     permissions:
       contents: read
-    uses: ./.github/workflows/verify.yml
+    uses: $/.github/workflows/verify.yml
     with:
       release_commit: ${{ needs.preflight.outputs.source_commit }}
   typescript:
     needs: preflight
     permissions:
       contents: read
-    uses: ./.github/workflows/ts-coverage.yml
+    uses: $/.github/workflows/ts-coverage.yml
     with:
       release_commit: ${{ needs.preflight.outputs.source_commit }}
   hosts:
     needs: preflight
     permissions:
       contents: read
-    uses: ./.github/workflows/hosts.yml
+    uses: $/.github/workflows/hosts.yml
     with:
       release_commit: ${{ needs.preflight.outputs.source_commit }}
       release_tag: ${{ needs.preflight.outputs.tag }}
@@ -77,7 +77,7 @@ jobs:
     needs: preflight
     permissions:
       contents: read
-    uses: ./.github/workflows/rls-fixture.yml
+    uses: $/.github/workflows/rls-fixture.yml
     with:
       release_commit: ${{ needs.preflight.outputs.source_commit }}
   publish:
