@@ -60,40 +60,68 @@ case ${1:-} in
     origin=$(git remote get-url origin)
     [[ $origin == "https://github.com/$repo" || $origin == "https://github.com/$repo.git" ]] || die 'unexpected origin'
     ref="refs/tags/$tag"
+    [[ -z ${RESUME_RELEASE_ID:-} || $RESUME_RELEASE_ID =~ ^[1-9][0-9]{0,15}$ ]] || die 'invalid resume release ID'
     remote=$(git ls-remote --refs origin "$ref")
+    api="repos/$repo/releases"
+    public_url="https://api.github.com/$api/tags/$tag"
+    public_status=$(curl -sSL --retry 2 -o "$tmp/public-status.json" -w '%{http_code}' "$public_url")
+    case $public_status in
+      200)
+        cp "$tmp/public-status.json" "$tmp/release.json"
+        ;;
+      404)
+        if [[ -n ${RESUME_RELEASE_ID:-} ]]; then
+          "$gh" api "$api/$RESUME_RELEASE_ID" > "$tmp/release.json"
+        elif [[ -n $remote ]]; then
+          die 'tag already exists without a public release; inspect its draft before resuming by release ID'
+        fi
+        ;;
+      *) die "unexpected public release lookup status: $public_status" ;;
+    esac
     if [[ -z $remote ]]; then
+      [[ ! -e $tmp/release.json ]] || die 'release already exists without its tag'
+      git show "$SOURCE_COMMIT:docs/releases/$tag.md" > "$tmp/notes"
       # Job-scoped repository token only; never save credentials or force a ref.
       git -c credential.helper= -c credential.helper="!$gh auth git-credential" push origin "$object:$ref"
     fi
     test "$(git ls-remote --refs origin "$ref" | cut -f1)" = "$object"
     test "$(git ls-remote origin "$ref^{}" | cut -f1)" = "$SOURCE_COMMIT"
-    "$gh" api "repos/$repo/releases?per_page=100" --paginate --jq ".[] | select(.tag_name==\"$tag\")" > "$tmp/release.json"
-    if [[ ! -s $tmp/release.json ]]; then
-      git show "$SOURCE_COMMIT:docs/releases/$tag.md" > "$tmp/notes"
-      "$gh" release create "$tag" --repo "$repo" --verify-tag --draft --title "Node PG Defense $tag" --notes-file "$tmp/notes"
-      "$gh" api "repos/$repo/releases?per_page=100" --paginate --jq ".[] | select(.tag_name==\"$tag\")" > "$tmp/release.json"
+    if [[ ! -e $tmp/release.json ]]; then
+      # Preserve the REST creation response: tag-based endpoints only return published releases.
+      "$gh" api --method POST "$api" \
+        -f tag_name="$tag" -f target_commitish="$SOURCE_COMMIT" -f name="Node PG Defense $tag" \
+        -F body=@"$tmp/notes" -F draft=true -F prerelease=false > "$tmp/release.json"
     fi
-    id=$(jq -er --arg tag "$tag" 'select(.tag_name==$tag and .prerelease==false) | .id' "$tmp/release.json")
-    [[ $id =~ ^[0-9]+$ ]] || die 'release lookup was not unique'
+    id=$(jq -er '.id | numbers | tostring' "$tmp/release.json")
+    [[ $id =~ ^[1-9][0-9]{0,15}$ && ( -z ${RESUME_RELEASE_ID:-} || $id == "$RESUME_RELEASE_ID" ) ]] || die 'unexpected release ID'
+    printf 'Release ID for recovery: %s\n' "$id"
+    printf 'Release ID for recovery: %s\n' "$id" >> "$GITHUB_STEP_SUMMARY"
+    jq -e --arg tag "$tag" '(.tag_name==$tag) and (.prerelease==false) and (.draft|type=="boolean")' "$tmp/release.json" >/dev/null
     draft=$(jq -r .draft "$tmp/release.json")
     if [[ $draft == true ]]; then
+      upload="https://uploads.github.com/repos/$repo/releases/$id/assets"
+      jq -e --arg expected "$upload{?name,label}" '.upload_url==$expected' "$tmp/release.json" >/dev/null
       for file in "${files[@]}"; do
         if ! jq -e --arg name "$file" '.assets | any(.name==$name)' "$tmp/release.json" >/dev/null; then
-          "$gh" release upload "$tag" "$tmp/bundle/$file" --repo "$repo"
+          "$gh" api --method POST -H 'Content-Type: application/octet-stream' \
+            --input "$tmp/bundle/$file" "$upload?name=$file" |
+            jq -e --arg name "$file" '.name==$name and .state=="uploaded"' >/dev/null
         fi
       done
     fi
-    "$gh" api "repos/$repo/releases/$id" > "$tmp/server.json"
-    test "$(jq -r '.assets|length' "$tmp/server.json")" = 8
+    "$gh" api "$api/$id" > "$tmp/server.json"
+    jq -e --arg tag "$tag" --argjson id "$id" --argjson draft "$draft" \
+      '.id==$id and .tag_name==$tag and .draft==$draft and .prerelease==false and (.assets|length)==8' "$tmp/server.json" >/dev/null
     for file in "${files[@]}"; do
       expected=$(sha256sum "$tmp/bundle/$file" | cut -d' ' -f1)
       jq -e --arg name "$file" --arg digest "sha256:$expected" \
         '.assets | any(.name==$name and .digest==$digest and .state=="uploaded")' "$tmp/server.json" >/dev/null
     done
     if [[ $draft == true ]]; then
-      "$gh" release edit "$tag" --repo "$repo" --draft=false --latest
+      "$gh" api --method PATCH "$api/$id" -F draft=false -f make_latest=true |
+        jq -e --arg tag "$tag" --argjson id "$id" '.id==$id and .tag_name==$tag and .draft==false and .prerelease==false' >/dev/null
     fi
-    curl --retry 2 -fsSL "https://api.github.com/repos/$repo/releases/tags/$tag" |
+    curl --retry 2 -fsSL "$public_url" |
       jq -e --arg tag "$tag" --argjson id "$id" '.id==$id and .tag_name==$tag and .draft==false and .prerelease==false' >/dev/null
     mkdir "$tmp/public"
     for file in "${files[@]}"; do

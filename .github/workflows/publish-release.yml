@@ -10,6 +10,10 @@ on:
         description: Successful Signed release bundle run ID
         required: true
         type: string
+      resume_release_id:
+        description: Existing release ID for resuming a partial publish (optional)
+        required: false
+        type: string
       publish:
         description: Register the verified tag and publish only after all checks pass
         required: true
@@ -100,5 +104,6 @@ jobs:
           BUNDLE_RUN: ${{ needs.preflight.outputs.bundle_run }}
           TAG: ${{ needs.preflight.outputs.tag }}
           TAG_OBJECT: ${{ needs.preflight.outputs.tag_object }}
+          RESUME_RELEASE_ID: ${{ inputs.resume_release_id }}
           EXPECTED_MANIFEST_SHA: ${{ needs.preflight.outputs.manifest_sha }}
         run: bash scripts/release-workflow.sh publish
