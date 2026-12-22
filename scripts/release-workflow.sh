@@ -38,8 +38,10 @@ case ${1:-} in
         --source-ref refs/heads/main --source-digest "$SOURCE_COMMIT" --deny-self-hosted-runners
     done
     key_sha=$(sha256sum "$tmp/bundle/release-key.pem" | cut -d' ' -f1)
-    # Run the maintainers' verifier, not any code included in the artifact.
-    node scripts/release.cjs verify "$tmp/bundle" "$SOURCE_COMMIT" "$key_sha"
+    # Use the reviewed source verifier for that package version, not code from the artifact.
+    mkdir "$tmp/source"
+    git archive "$SOURCE_COMMIT" | tar -x -C "$tmp/source"
+    env -u GH_TOKEN -u GITHUB_TOKEN node "$tmp/source/scripts/release.cjs" verify "$tmp/bundle" "$SOURCE_COMMIT" "$key_sha"
     object=$(git mktag < "$tmp/bundle/release.tag")
     test "$(git rev-parse "$object^{}")" = "$SOURCE_COMMIT"
     test "$(git cat-file tag "$object" | sed -n '3s/^tag //p')" = "$tag"
