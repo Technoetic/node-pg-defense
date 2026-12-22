@@ -1,6 +1,15 @@
 # 공개 참고 출처 (References)
 
-Node PG Defense `v0.27.0`의 73개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+Node PG Defense의 73개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
+
+## 외부 증거 제출 목록의 발행 키 확인
+
+| 적용 범위 | 공개 출처 | 사용 맥락 |
+| --- | --- | --- |
+| 서명과 발행 키 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) · [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html) · [Node.js Crypto](https://nodejs.org/docs/latest-v24.x/api/crypto.html) | Node.js 내장 ML-DSA-65로 서명하고 검토자가 고정한 DER SPKI를 확인한다. |
+| 자료형과 바이트의 결합 | [DSSE v1](https://github.com/dsse-lf/dsse/blob/b24f6483c3f94ec903fe8c90cecae1309db3fd16/protocol.md#L57-L111) · [go-securesystemslib](https://github.com/secure-systems-lab/go-securesystemslib/blob/d00bb749e5a1eac84985930709efa631448d3792/dsse/envelope.go#L19-L68) · [Sigstore JS](https://github.com/sigstore/sigstore-js/blob/74f9fea2a1a7e50378ab58650273edabb63df195/packages/verify/src/bundle/dsse.ts#L28-L62) | 바이트 길이로 PAE를 구성하고, 표준·URL 안전 Base64를 지원한다. 원문 지문과 서명 대상 바이트를 구분한다. |
+| 검토 범위 | [in-toto 논문](https://www.usenix.org/conference/usenixsecurity19/presentation/torres-arias) · [Statement v1](https://github.com/in-toto/attestation/blob/e3812a5945cb419e3829a416ea7fbed3e725bae2/spec/v1/statement.md#L35-L56) | 외부 기준의 대상 지문과 실행 맥락을 대조한다. 이 프로젝트가 정의한 제출 목록만 처리한다. |
+| 공개키 입력 방식 | [Node.js 2026년 12월 보안 공지](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) · [KISA KNVD](https://knvd.krcert.or.kr/info/cve) | CVE-2026-143948을 고려해 공개키 입력을 제한하고 지문 확인 후 DER로만 파싱한다. 런타임 업데이트도 필요하다. |
 
 ## v0.27.0 PQC 구현 공격·셔플링·Keccak·ECDSA→ML-DSA·node-postgres 옵션·KNVD OpenSSL·계약 4종 근거
 

@@ -16,6 +16,7 @@ const CLI_SCRIPTS = Object.freeze({
   'install.cjs': 'scripts/install.cjs',
   'verify-postgres.cjs': 'scripts/verify-postgres.cjs',
   'verify-pqc.cjs': 'scripts/verify-pqc.cjs',
+  'verify-evidence.cjs': 'scripts/verify-evidence.cjs',
   'check-doc-parity.cjs': 'scripts/check-doc-parity.cjs',
 });
 
@@ -41,6 +42,8 @@ const REQUIRED_SECURITY_MODULES = Object.freeze([
   'lib/pqc-kit.cjs',
   'lib/contracts.cjs',
   'lib/evidence-triangulation.cjs',
+  'lib/evidence-receipt.cjs',
+  'scripts/verify-evidence.cjs',
   'lib/report-coverage.cjs',
   'lib/mlkem-kat.cjs',
   'lib/cctv-kat.cjs',
