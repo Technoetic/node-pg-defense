@@ -43,7 +43,7 @@ test('v0.23.0: catalogue grew to 73 controls with category 12 at 72-73 (manifest
   assert.equal(cat12[0].category, 'PQC 실구현·키 무결성과 사이드채널 경계');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.30.0');
+  assert.equal(pkg.version, '0.30.1');
   assert.equal(pkg.dependencies, undefined);
 
   const controlsMd = fs.readFileSync(path.join(root, 'docs', 'controls.md'), 'utf8');
@@ -91,6 +91,20 @@ test('v0.23.0: lib/pqc-kit.cjs non-native helpers (X25519 low-order, CTX AEAD, D
     keyVersion: 'v1',
   });
   assert.equal(plain.toString('utf8'), 'synthetic-pii-record');
+  for (const [field, bad] of [
+    ['version', undefined], ['version', '1'], ['version', 2],
+    ['alg', undefined], ['alg', 1], ['alg', 'unknown'],
+    ['keyVersion', undefined], ['keyVersion', 1], ['keyVersion', ''],
+  ]) {
+    assert.throws(() => pqcKit.decryptEnvelope({
+      dek, envelope: { ...env, [field]: bad }, table: 'customers', rowId: 'row-1',
+      column: 'tax_id', keyVersion: 'v1',
+    }), (e) => e && e.code === 'PQC_INVALID_CIPHERTEXT');
+  }
+  assert.throws(() => pqcKit.decryptEnvelope({
+    dek, envelope: { ...env, keyVersion: 'v2' }, table: 'customers', rowId: 'row-1',
+    column: 'tax_id', keyVersion: 'v1',
+  }), (e) => e && e.code === 'PQC_COMMITMENT_MISMATCH');
   assert.throws(
     () =>
       pqcKit.decryptEnvelope({

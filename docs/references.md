@@ -360,3 +360,7 @@ Node PG Defense의 73개 통제와 검증 절차에 사용한 공개 1차 자료
 | 39, 40 | [RFC 9266 (tls-exporter)](https://www.rfc-editor.org/rfc/rfc9266.html) | 루프백 TLS 1.3 양 끝의 32 B 내보내기 값 비교 근거 |
 | 41 | [draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/) | HPKE-ML-KEM-768 KAT 사례의 근거(키 캡슐화, TLS 핸드셰이크 아님) |
 | 39 | [RFC 8446 Section 5 (Record Payload Protection)](https://www.rfc-editor.org/rfc/rfc8446#section-5) | 키 교환 종류를 TLS 1.3 `TLS_AES_256_GCM_SHA384` 협상으로 닫는 근거 |
+
+### Node.js 26 패치 (v0.30.1)
+
+[Node.js 공식 공지](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability) · [KISA KNVD 2026-12-18](https://knvd.krcert.or.kr/info/vuln/notice/detail?id=6b24f0d798358ed962f5a6ea): CVE-2026-143945는 Node 26.0.0–26.15.0에 해당하며 26.15.1에서 수정됐습니다. Node 22·24는 이 CVE의 영향이 없고, 12월 9일 별도 CVE의 하한은 소급 변경하지 않습니다.
