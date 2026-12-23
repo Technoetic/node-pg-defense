@@ -43,7 +43,7 @@ test('v0.23.0: catalogue grew to 73 controls with category 12 at 72-73 (manifest
   assert.equal(cat12[0].category, 'PQC 실구현·키 무결성과 사이드채널 경계');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.29.0');
+  assert.equal(pkg.version, '0.30.0');
   assert.equal(pkg.dependencies, undefined);
 
   const controlsMd = fs.readFileSync(path.join(root, 'docs', 'controls.md'), 'utf8');

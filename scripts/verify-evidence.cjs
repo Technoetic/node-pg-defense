@@ -5,11 +5,12 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { sameFileIdentity } = require('../lib/workspace.cjs');
 
-const SUBJECT_KEYS = ['scanSha256', 'coverageSha256', 'contextSha256'];
-const isDigest = value => typeof value === 'string' && value.length === 64 && /^[0-9a-f]{64}$/.test(value);
-const isClaim = value => typeof value === 'string' && /^control:[0-9]{2}:[a-z0-9][a-z0-9-]{0,63}(?![\s\S])/.test(value);
-const JSON_LIMIT = 64 * 1024;
+const {
+  SUBJECT_KEYS, JSON_LIMIT, ENVELOPE_LIMIT, SIGNED_POLICY, SPKI_BYTES,
+  parseDocument, input, authenticateReceipt,
+} = require('../lib/evidence-receipt.cjs');
 const ARTIFACT_LIMIT = 8 * 1024 * 1024;
+const USAGE = 'usage: verify-evidence.cjs --policy POLICY.json --receipt RECEIPT.json --artifacts DIR [--issuer-spki PUBLIC.der]';
 
 function consumeRegular(file, limit, consume) {
   const named = fs.lstatSync(file, { bigint: true });
@@ -44,32 +45,27 @@ function consumeRegular(file, limit, consume) {
   }
 }
 
-function readJson(file) {
+function readBytes(file, limit) {
   const chunks = [];
-  consumeRegular(file, JSON_LIMIT, bytes => chunks.push(Buffer.from(bytes)));
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  consumeRegular(file, limit, bytes => chunks.push(Buffer.from(bytes)));
+  return Buffer.concat(chunks);
 }
 
-function input(value, kind) {
-  if (value?.schema !== 'node-pg-defense/evidence-' + kind + '/v1' ||
-      !SUBJECT_KEYS.every(key => isDigest(value?.subject?.[key])) ||
-      !Array.isArray(value.claims) || value.claims.length > 16 ||
-      (kind === 'policy' && value.claims.length === 0)) {
-    throw new Error('invalid ' + kind + ' schema, subject, or claim count');
-  }
-  const claims = new Map();
-  for (const claim of value.claims) {
-    if (!isClaim(claim?.claimId) || !isDigest(claim.artifactSha256) || claims.has(claim.claimId)) {
-      throw new Error('invalid or duplicate ' + kind + ' claim');
-    }
-    claims.set(claim.claimId, claim.artifactSha256);
-  }
-  return { subject: value.subject, claims };
+function verifyEvidence({ policyFile, ...files }) {
+  return checkEvidence(parseDocument(readBytes(policyFile, JSON_LIMIT)), files);
 }
 
-function verifyEvidence({ policyFile, receiptFile, artifactDir }) {
-  const policy = input(readJson(policyFile), 'policy');
-  const receipt = input(readJson(receiptFile), 'receipt');
+function checkEvidence(document, { receiptFile, artifactDir, issuerSpkiFile }, request) {
+  const signed = document?.schema === SIGNED_POLICY;
+  if (request !== undefined && !signed) throw new Error('admission requires a signed policy');
+  if (signed !== (issuerSpkiFile !== undefined) || (!signed && document?.issuer !== undefined)) {
+    throw new Error('signed evidence requires both an evidence-policy/v2 and --issuer-spki');
+  }
+  const policy = input(document, 'policy', signed);
+  const submitted = parseDocument(readBytes(receiptFile, signed ? ENVELOPE_LIMIT : JSON_LIMIT));
+  const { receipt, signature } = signed
+    ? authenticateReceipt(submitted, readBytes(issuerSpkiFile, SPKI_BYTES), document.issuer, request)
+    : { receipt: input(submitted, 'receipt') };
   const root = fs.lstatSync(artifactDir);
   if (!root.isDirectory()) throw new Error('artifact root must be an explicit directory, not a link');
   const dir = fs.realpathSync(artifactDir);
@@ -96,41 +92,54 @@ function verifyEvidence({ policyFile, receiptFile, artifactDir }) {
   const checks = [...policy.claims].sort().map(([claimId, artifactSha256]) => ({
     claimId, artifactSha256, status: status(claimId, artifactSha256),
   }));
+  const allExpectedBytesMatch = checks.every(check => check.status === 'bytes_match');
+  const uncheckedReceiptClaims = [...receipt.claims.keys()].filter(key => !policy.claims.has(key)).sort();
   return {
-    schema: 'node-pg-defense/evidence-file-check/v1',
-    scope: 'subject_claim_and_bytes_only',
-    allExpectedBytesMatch: checks.every(check => check.status === 'bytes_match'),
+    schema: signed ? 'node-pg-defense/evidence-file-check/v2' : 'node-pg-defense/evidence-file-check/v1',
+    scope: signed ? 'signed_receipt_subject_claim_and_bytes_only' : 'subject_claim_and_bytes_only',
+    ...(signed ? { signature, accepted: allExpectedBytesMatch && uncheckedReceiptClaims.length === 0 } : {}),
+    allExpectedBytesMatch,
     subjectMismatchFields: mismatch,
-    uncheckedReceiptClaims: [...receipt.claims.keys()].filter(key => !policy.claims.has(key)).sort(),
+    uncheckedReceiptClaims,
     checks,
   };
 }
 
 function main(args) {
+  if (args.length === 1 && args[0] === '--help') {
+    process.stdout.write(USAGE + '\n' +
+      'v1 checks expected files. v2 requires a signed DSSE receipt and a pinned ML-DSA-65 DER public key.\n' +
+      'Require exit 0 and accepted=true for v2. Exit 1 means invalid input or unsupported runtime. Exit 2 means a mismatch.\n');
+    return 0;
+  }
   const options = new Map();
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i], value = args[i + 1];
-    if (!['--policy', '--receipt', '--artifacts'].includes(key) || !value ||
+    if (!['--policy', '--receipt', '--artifacts', '--issuer-spki'].includes(key) || !value ||
         value.startsWith('--') || options.has(key)) throw new Error('invalid CLI arguments');
     options.set(key, value);
   }
-  if (options.size !== 3) {
-    throw new Error('usage: verify-evidence.cjs --policy POLICY.json --receipt RECEIPT.json --artifacts DIR');
+  if (!['--policy', '--receipt', '--artifacts'].every(key => options.has(key))) {
+    throw new Error(USAGE);
   }
   const output = verifyEvidence({
     policyFile: options.get('--policy'), receiptFile: options.get('--receipt'), artifactDir: options.get('--artifacts'),
+    issuerSpkiFile: options.get('--issuer-spki'),
   });
   process.stdout.write(JSON.stringify(output, null, 2) + '\n');
-  return output.allExpectedBytesMatch ? 0 : 2;
+  return (output.accepted ?? output.allExpectedBytesMatch) ? 0 : 2;
 }
 
 if (require.main === module) {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (error) {
-    process.stderr.write('INVALID_EVIDENCE_INPUT: ' + error.message + '\n');
-    process.exitCode = 1;
+    const known = ['EVIDENCE_AUTH_FAILED', 'PQC_UNSUPPORTED_RUNTIME'].includes(error.code);
+    const code = known ? error.code : 'INVALID_EVIDENCE_INPUT';
+    const message = error.code && !known ? 'cannot read evidence input' : error.message;
+    process.stderr.write(code + ': ' + message + '\n');
+    process.exitCode = code === 'EVIDENCE_AUTH_FAILED' ? 2 : 1;
   }
 }
 
-module.exports = { verifyEvidence };
+module.exports = { verifyEvidence, checkEvidence, readBytes };
