@@ -451,7 +451,9 @@ test('C4: loopback TLS verifies ML-DSA-65 X.509 cert + RFC 9266 tls-exporter + U
     assert.equal(tlsRes.mlDsa65Certificate.negotiatedGroup, 'X25519MLKEM768');
     assert.equal(tlsRes.mlDsa65Certificate.tlsExporter.ok, true);
     assert.equal(tlsRes.mlDsa65Certificate.tlsExporter.bytes, 32);
-    assert.equal(tlsRes.mlDsa65Certificate.fragmentationDiagnostics.exceedsSingleMtu, true);
+    assert.equal(tlsRes.mlDsa65Certificate.fragmentationDiagnostics.exceedsSingleMtu, null);
+    assert.equal(tlsRes.mlDsa65Certificate.fragmentationDiagnostics.exceedsAssumedSingleTcpPayload, true);
+    assert.equal(tlsRes.mlDsa65Certificate.fragmentationDiagnostics.pathMtu.status, 'not-measured');
     assert.doesNotMatch(JSON.stringify(tlsRes), /[0-9a-f]{64}/i);
   } else {
     assert.equal(tlsRes.mlDsa65Certificate.status, 'skipped');

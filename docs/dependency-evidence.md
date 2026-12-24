@@ -57,3 +57,10 @@ node scripts/dependency-evidence.cjs --libpq deploy-libpq.json \
 | `vendorStatus` | 배포판 공지가 설치된 정확한 패키지 빌드를 `fixed` 또는 `affected`로 판정할 때 사용. 미확인은 `unknown` |
 
 업스트림 수정판은 14.23, 15.18, 16.14, 17.10, 18.4입니다. 판정은 `fixed`, `affected`, `not_applicable`, `needs_review` 중 하나입니다. 미확인 배포판 백포트, 불명확한 배포 이미지 또는 오래된 관측은 추가 확인이 필요합니다. 관측 범위는 지정한 애플리케이션 경로입니다. 다른 프로세스도 같은 libpq를 쓰는 경우 그 경로는 별도로 평가합니다. [PostgreSQL 공급자 공지](https://www.postgresql.org/support/security/CVE-2026-6477/) · [KNVD](https://knvd.krcert.or.kr/info/cve/detail?id=CVE-2026-6477) · [node-postgres 네이티브 바인딩](https://node-postgres.com/features/native)
+
+
+## PostgreSQL·PgBouncer 컨테이너 버전 증거 (v0.30.2)
+
+기본 오프라인 검사에서는 `postgres:18`처럼 주 버전만 있는 숫자 태그, `pgbouncer:1` 또는 `pgbouncer:1.26`처럼 정확한 패치가 빠진 숫자 태그를 통제 30의 **정확한 실행 패치 미확인**으로 기록합니다. 패키징 접미사나 digest가 붙어도 태그의 숫자 자체가 구체화되지는 않습니다. 확인된 하한 미달 숫자 태그(예: `postgres:18.6`, `pgbouncer:1.26.1`) 및 EOL 계열은 기존 경고로 남깁니다. `postgres:18.7` 및 `pgbouncer:1.26.2`는 해당 태그의 숫자가 설정된 하한을 충족하나 실제 배포본에 대한 합격 증거는 아닙니다.
+
+배포 파이프라인에서 이미지 digest와 실행 중인 서버·풀러의 정확한 버전(예: PostgreSQL `SHOW server_version`, PgBouncer 관리 콘솔 `SHOW VERSION`)을 같은 배포본에 대해 대조한 뒤 공급자 공지와 비교하십시오. 이미지의 OS 패키지 백포트는 별도 증거입니다. 기본 스캔은 레지스트리나 DB에 접속하지 않고, 임의 태그(`latest` 등) 및 변수 참조를 해석하지 않습니다. 이 범위 밖의 배포 증거는 수동 확인합니다.

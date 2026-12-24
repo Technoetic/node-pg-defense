@@ -170,7 +170,7 @@ test('v0.20.0: Control 66 HQC/FN-DSA watchlist', () => {
 test('docs and manifests carry 73 controls and the current version', () => {
   const root = path.join(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.30.1');
+  assert.equal(pkg.version, '0.30.2');
   const controlsMd = fs.readFileSync(path.join(root, 'docs', 'controls.md'), 'utf8');
   assert.match(controlsMd, /방어 통제 73개/);
   for (const id of ['62', '63', '64', '65', '66', '67', '68', '69']) {

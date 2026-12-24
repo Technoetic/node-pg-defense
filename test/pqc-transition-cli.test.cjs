@@ -66,7 +66,21 @@ test('a PQC certificate loopback needs the openssl CLI', { skip: pqcLoopbackAvai
     assert.equal(report.keyExchange, 'X25519MLKEM768');
     assert.equal(report.peerPublicKeyType, 'ML-DSA');
     assert.equal(report.cipher, 'TLS_AES_256_GCM_SHA384');
-    assert.equal(report.fitsPathMtu, true);
+    assert.equal(report.fitsPathMtu, null);
+    assert.deepEqual(report.signatureSizePolicy, {
+      basis: 'algorithm-defined-size', maxSignatureBytes: 3309, withinLimit: true,
+    });
+    const cert = new (require('node:crypto').X509Certificate)(fs.readFileSync(path.join(dir, 'pqc-server.crt')));
+    const diagnostics = report.fragmentationDiagnostics;
+    assert.equal(diagnostics.certDerBytes, cert.raw.length);
+    assert.equal(diagnostics.assumedTcpPayloadBytes, 1460);
+    assert.equal(diagnostics.estimateScope, 'certificate-der-only');
+    assert.equal(diagnostics.estimatedCertTcpSegments, Math.ceil(cert.raw.length / 1460));
+    assert.equal(diagnostics.exceedsAssumedSingleTcpPayload, true);
+    assert.equal(diagnostics.exceedsSingleMtu, null);
+    assert.deepEqual(diagnostics.pathMtu, {
+      status: 'not-measured', bytes: null, reason: 'loopback_path_mtu_not_measured',
+    });
     assert.equal(report.reason, null);
     // only bounded strings leave the loopback: no key or certificate bytes
     assert.doesNotMatch(JSON.stringify(report), /[A-Za-z0-9+/]{120,}/);
@@ -81,9 +95,36 @@ test('an openssl binary that cannot sign ML-DSA fails the check without throwing
     const report = await runPqcCertificateLoopback(process.execPath, dir);
     assert.equal(report.passed, false);
     assert.match(report.reason, /^openssl_mldsa_/);
+    assert.equal(report.fitsPathMtu, null);
+    assert.equal(report.fragmentationDiagnostics, undefined);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('CLI keeps algorithm size, certificate size estimate and unknown path MTU separate', {
+  skip: pqcLoopbackAvailable ? false : 'openssl ML-DSA or native PQC TLS unavailable',
+}, () => {
+  const args = path.isAbsolute(openssl) ? ['--pqc-cert', '--openssl', openssl] : ['--pqc-cert'];
+  const res = runCliJson(args);
+  assert.ok(res.json, res.stderr);
+  const tls = res.json.loopbackTls;
+  assert.ok(tls, JSON.stringify(res.json));
+  if (tls.pqcCertificate.reason === 'pqc_certificate_rejected_by_tls_context') {
+    assert.equal(tls.pqcCertificate.fitsPathMtu, null);
+    return;
+  }
+  assert.equal(res.status, 0, res.stderr || JSON.stringify(tls));
+  assert.equal(tls.pqcCertificate.passed, true);
+  assert.equal(tls.pqcCertificate.signatureSizePolicy.withinLimit, true);
+  assert.equal(tls.pqcCertificate.fitsPathMtu, null);
+  const diagnostics = tls.pqcCertificate.fragmentationDiagnostics;
+  assert.ok(diagnostics.certDerBytes > tls.pqcCertificate.signatureBytes);
+  assert.equal(diagnostics.exceedsAssumedSingleTcpPayload, true);
+  assert.equal(diagnostics.estimatedCertTcpSegments, Math.ceil(diagnostics.certDerBytes / diagnostics.assumedTcpPayloadBytes));
+  assert.equal(diagnostics.pathMtu.status, 'not-measured');
+  assert.equal(diagnostics.pathMtu.bytes, null);
+  assert.equal(diagnostics.exceedsSingleMtu, null);
 });
 
 test('the CLI reports an explicit date as its own baseline, with zero age', () => {

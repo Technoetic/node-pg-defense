@@ -364,3 +364,10 @@ Node PG Defense의 73개 통제와 검증 절차에 사용한 공개 1차 자료
 ### Node.js 26 패치 (v0.30.1)
 
 [Node.js 공식 공지](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability) · [KISA KNVD 2026-12-18](https://knvd.krcert.or.kr/info/vuln/notice/detail?id=6b24f0d798358ed962f5a6ea): CVE-2026-143945는 Node 26.0.0–26.15.0에 해당하며 26.15.1에서 수정됐습니다. Node 22·24는 이 CVE의 영향이 없고, 12월 9일 별도 CVE의 하한은 소급 변경하지 않습니다.
+
+
+### 런타임 크기와 배포 버전 증거 (v0.30.2)
+
+- [IETF PQC TLS 적용 초안](https://datatracker.ietf.org/doc/html/draft-ietf-uta-pqc-app): 인증서/핸드셰이크 크기와 운반 제약을 구분하는 배경이다. 루프백 자체는 경로 MTU 측정이 아니다.
+- [PostgreSQL 공급자 보안 정보](https://www.postgresql.org/support/security/) · [PgBouncer 1.26.2 공지](https://www.pgbouncer.org/2026/12/pgbouncer-1-26-2): 기존 보안 하한은 유지하고 숫자 태그의 패치 미확정과 하한 미달을 구분한다.
+- [Injection-Recovery Study (arXiv:2506.19990)](https://arxiv.org/abs/2506.19990) · [Spinning out of focus (arXiv:2605.16491)](https://arxiv.org/abs/2605.16491): 알려진 입력의 검출/미검출을 분리하는 실험 방법론 참고. 암호학적 보안 근거나 운영 호환성 인증으로 사용하지 않는다.

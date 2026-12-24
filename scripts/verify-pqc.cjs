@@ -1904,6 +1904,39 @@ function pemCertDerBytes(pemBuffer) {
   return Buffer.from(b64, 'base64').length;
 }
 
+// This is a certificate-only size estimate, not a measurement of any network path.
+function certificateFragmentationEstimate(cert) {
+  const certDerBytes = pemCertDerBytes(cert);
+  const assumedTcpPayloadBytes = 1460; // illustrative Ethernet IPv4/TCP, no options
+  return {
+    profile: 'draft-ietf-uta-pqc-app',
+    certDerBytes,
+    certPemBytes: cert.length,
+    estimateScope: 'certificate-der-only',
+    assumedTcpPayloadBytes,
+    estimatedCertTcpSegments: Math.ceil(certDerBytes / assumedTcpPayloadBytes),
+    exceedsAssumedSingleTcpPayload: certDerBytes > assumedTcpPayloadBytes,
+    // Retain the old v1 field but no longer mistake a payload budget for path MTU.
+    exceedsSingleMtu: null,
+    pathMtu: { status: 'not-measured', bytes: null, reason: 'loopback_path_mtu_not_measured' },
+  };
+}
+
+function pqcSignatureSizeEvidence(algorithm) {
+  const signatureBytes = transition.signatureBytes(algorithm);
+  const maxSignatureBytes = 3309; // ML-DSA-65 size budget, not a transport limit.
+  return {
+    signatureBytes,
+    signatureSizePolicy: {
+      basis: 'algorithm-defined-size',
+      maxSignatureBytes,
+      withinLimit: signatureBytes === null ? null : signatureBytes <= maxSignatureBytes,
+    },
+    // Retain the old v1 field with unknown instead of a false path-level claim.
+    fitsPathMtu: null,
+  };
+}
+
 function runPqcCertificateLoopback(opensslBin, tmpDir) {
   const keyPath = path.join(tmpDir, 'pqc-server.key');
   const csrPath = path.join(tmpDir, 'pqc-server.csr');
@@ -1913,16 +1946,16 @@ function runPqcCertificateLoopback(opensslBin, tmpDir) {
   });
   const genKey = openssl('genpkey', '-algorithm', 'ML-DSA-65', '-out', keyPath);
   if (genKey.status !== 0 || genKey.error) {
-    return { passed: false, reason: 'openssl_mldsa_keygen_failed' };
+    return { passed: false, reason: 'openssl_mldsa_keygen_failed', fitsPathMtu: null };
   }
   const csr = openssl('req', '-new', '-key', keyPath, '-out', csrPath,
     '-subj', `/CN=${PQC_CERT_COMMON_NAME}`, '-addext', `subjectAltName=DNS:${PQC_CERT_COMMON_NAME}`);
   if (csr.status !== 0 || csr.error) {
-    return { passed: false, reason: 'openssl_mldsa_csr_failed' };
+    return { passed: false, reason: 'openssl_mldsa_csr_failed', fitsPathMtu: null };
   }
   const sign = openssl('x509', '-req', '-in', csrPath, '-signkey', keyPath, '-out', certPath, '-days', '1');
   if (sign.status !== 0 || sign.error) {
-    return { passed: false, reason: 'openssl_mldsa_self_sign_failed' };
+    return { passed: false, reason: 'openssl_mldsa_self_sign_failed', fitsPathMtu: null };
   }
   const key = fs.readFileSync(keyPath);
   const cert = fs.readFileSync(certPath);
@@ -1950,7 +1983,8 @@ function runPqcCertificateLoopback(opensslBin, tmpDir) {
         reason: 'pqc_certificate_rejected_by_tls_context',
         errorCode: String((err && (err.code || err.name)) || 'unknown'),
         certificateSignature: algorithm,
-        signatureBytes: transition.signatureBytes(algorithm),
+        ...pqcSignatureSizeEvidence(algorithm),
+        fragmentationDiagnostics: certificateFragmentationEstimate(cert),
       };
     }
     const signer = transition.describeSigner(algorithm);
@@ -1965,14 +1999,12 @@ function runPqcCertificateLoopback(opensslBin, tmpDir) {
       passed,
       reason: passed ? null : (hybrid.ok ? 'pqc_certificate_handshake_mismatch' : 'pqc_certificate_handshake_failed'),
       certificateSignature: algorithm,
-      signatureBytes: transition.signatureBytes(algorithm),
+      ...pqcSignatureSizeEvidence(algorithm),
       keyExchange: hybrid.ephemeral?.name || null,
       peerPublicKeyType: transition.isPqcSigner(peerKeyType) ? signer.family : (peerKeyType ? 'classical' : 'unknown'),
       cipher: hybrid.cipher || null,
       signatureChain: hybrid.signatureChain || null,
-      fitsPathMtu: transition.signatureBytes(algorithm) !== null
-        ? transition.signatureBytes(algorithm) <= 3309
-        : null,
+      fragmentationDiagnostics: certificateFragmentationEstimate(cert),
     };
   })();
 }
@@ -2125,7 +2157,6 @@ async function runLoopbackTlsVerification(explicitOpenssl) {
     } else {
       const mKey = fs.readFileSync(mldsaKeyPath);
       const mCert = fs.readFileSync(mldsaCertPath);
-      const certDerBytes = pemCertDerBytes(mCert);
       const mRes = await loopbackHandshake(
         {
           key: mKey,
@@ -2159,13 +2190,7 @@ async function runLoopbackTlsVerification(explicitOpenssl) {
         negotiatedGroup: mRes.ephemeral?.name || null,
         cipher: mRes.cipher || null,
         tlsExporter: mRes.tlsExporter || { ok: false, rfc: 'RFC 9266', bytes: 0, matched: false },
-        fragmentationDiagnostics: {
-          profile: 'draft-ietf-uta-pqc-app',
-          certDerBytes,
-          certPemBytes: mCert.length,
-          estimatedCertTcpSegments: Math.ceil(certDerBytes / 1460),
-          exceedsSingleMtu: certDerBytes > 1460,
-        },
+        fragmentationDiagnostics: certificateFragmentationEstimate(mCert),
       };
     }
 
