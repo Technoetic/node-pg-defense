@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.30.1"><img src="docs/art/badge-release.svg" alt="릴리스 v0.30.1"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.30.2"><img src="docs/art/badge-release.svg" alt="릴리스 v0.30.2"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -14,6 +14,8 @@
 > **12개 분류의 73개 항목**(SQL 방어·권한·TLS·자격증명 + **NIST FIPS 203/204/205 · RFC 10024/9964/9909/9846/10073/10082/10042/9980/9807 · SP 800-227 · PostgreSQL TOAST/B-tree · AWS KMS ML-KEM · 국정원/KpqC 포스트퀀텀 암호(PQC) · 제로 의존성 PQC 실구현 키트(`lib/pqc-kit.cjs`) · ML-KEM 수신자 키쌍 일치·인증 디렉터리(72번) · ML-DSA Hedged-only 서명·결함 주입/사이드채널 경계(73번) · ECMA-424 CycloneDX 1.6 CBOM & diff · 오프라인 검증 계약(`lib/contracts.cjs`: 치환 체인·계층 수렴·예측 vs 실측·근접 밀도 이상) · PgBouncer 1.26.2·Knex·pgvectorscale·anon·Node 2026-12 KNVD 규칙 · 서버 열 이름 프로토타입 오염(`pg` 8.21.0 하한)·PgBouncer `set_config(..., true)` 테넌트 누출·에이전트 다중 쿼리 탈출·Validate-Before-Canonicalize 호스트 검증 규칙**)을 점검하며, 설치기가 직접 고치는 범위는 **01번 ‘SQL 본문과 값 분리’의 일부**입니다. 테넌트 간 접근이나 호스트 인증·감사 로그 보존 기간·KMS/FIPS 운영 정책이 필요한 항목은 보고서에 확인할 근거를 남깁니다. [73개 항목과 확인 방법](docs/controls.md)
 
 [설치](#install) · [코드 예시](#example) · [12개 분류](#coverage) · [미리보기와 복구](#commands) · [검증](#verification) · [ML-DSA 서명 검증](docs/evidence-file-verification.md) · [일회용 승인](docs/evidence-admission.md)
+
+**v0.30.2**는 PQC 인증서의 서명 크기·인증서 크기 추정·실제 경로 MTU 미측정을 구분하고, PostgreSQL·PgBouncer의 불완전한 숫자 이미지 태그를 실행 버전 미확인으로 보고합니다. [릴리스 안내](docs/releases/v0.30.2.md)
 
 **v0.30.1**은 Node.js 26 패치 하한을 26.15.1로 올리고, V1 암호화 레코드의 버전·알고리즘·키 버전을 복호화 전에 확인합니다. [릴리스 안내](docs/releases/v0.30.1.md)
 
@@ -29,7 +31,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.30.1 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.30.2 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 

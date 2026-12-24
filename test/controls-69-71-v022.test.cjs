@@ -246,7 +246,7 @@ test('v0.22.0: Controls 04/07/08 operator injection and 36 NUL connection values
 test('docs and manifests carry 73 controls and the current version', () => {
   const root = path.join(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.30.1');
+  assert.equal(pkg.version, '0.30.2');
   const controlsMd = fs.readFileSync(path.join(root, 'docs', 'controls.md'), 'utf8');
   assert.match(controlsMd, /방어 통제 73개/);
   for (const id of ['69', '70', '71']) {

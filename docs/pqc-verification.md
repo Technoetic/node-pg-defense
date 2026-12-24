@@ -61,6 +61,12 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 | `--json` | 기계 판독용 JSON 형식으로 결과를 출력합니다. |
 | `--help` | 지원 옵션과 사용법을 출력합니다. |
 
+### 인증서 크기와 경로 MTU (v0.30.2)
+
+`loopbackTls.pqcCertificate.signatureBytes`는 알고리즘의 규격상 서명 바이트 수이며, `signatureSizePolicy`는 그 크기가 ML-DSA-65의 3,309 B 예산에 드는지 표시합니다. 네트워크 경로 제한이 아닙니다. 루프백의 두 독립적인 인증서 시험(`pqcCertificate`, `mlDsa65Certificate`)은 각각 생성한 인증서의 DER/PEM 바이트 수와 `fragmentationDiagnostics`를 기록합니다. `assumedTcpPayloadBytes: 1460`은 옵션 없는 IPv4/TCP의 예시 페이로드 예산입니다. `estimatedCertTcpSegments`는 DER 크기만 그 예산으로 나눈 올림 값이며, `exceedsAssumedSingleTcpPayload`는 동일 예산에 대한 비교입니다. TLS 레코드 오버헤드·인증서 체인·TCP 옵션·실제 분할이나 재전송은 측정하지 않습니다.
+
+기존 v1 필드 `pqcCertificate.fitsPathMtu`와 `fragmentationDiagnostics.exceedsSingleMtu`는 이름이 암시하던 실제 경로 MTU 판정을 제공하지 않으므로 `null`(미확인)로 남깁니다. 소비자는 기존 불리언에 의존하지 말고 `fragmentationDiagnostics.pathMtu.status: not-measured`를 읽으십시오. 루프백의 암호 검증 통과 여부는 별도입니다. 실제 네트워크·프록시 호환성을 완료 처리하려면 해당 경로의 독립적인 측정 증거가 필요합니다.
+
 ### 시험 결과 해석
 
 - **NIST ML-KEM 6건**. ML-KEM-512·768·1024 각각에서 정상 암호문과 암묵적 거부 암호문의 32바이트 공유 비밀을 확인합니다. 독립 CI는 고정한 `mlkem-native` 커밋을 `make acvp OPT=0`으로 빌드하고 같은 여섯 입력을 C 구현과 Node.js에 넣어 NIST 기대값까지 대조합니다. [NIST ML-KEM 사례와 원본 해시](../test/fixtures/mlkem-acvp/README.md) · [CI 교차 검증 코드](../scripts/crosscheck-mlkem.cjs)

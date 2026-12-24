@@ -242,7 +242,7 @@ test('B4 MikroORM: core and knex cover v5 and older, sql stays v7-only, postgres
   assert.match(lockfileMessages('@mikro-orm/knex', '5.9.8')[0], /v5 and older have no patched release/);
 });
 
-test('B5 PgBouncer images: every tag below 1.26.2 is flagged, two-part tags only below 1.26, major-only tags never', () => {
+test('B5 PgBouncer images: below-floor and unresolved floating tags have distinct evidence', () => {
   const flagged = [
     'pgbouncer/pgbouncer:1.11.0',
     // Just below the removed 1.17.0 lower bound.
@@ -270,15 +270,20 @@ test('B5 PgBouncer images: every tag below 1.26.2 is flagged, two-part tags only
     'bitnami/pgbouncer:1.26.2',
     'edoburu/pgbouncer:v1.26.2-p0',
     'edoburu/pgbouncer:1.27.0',
-    // A floating two-part tag on the fixed line or newer.
-    'edoburu/pgbouncer:1.26',
-    'edoburu/pgbouncer:1.27',
-    // Major-only and non-numeric tags, and a different image whose name starts with pgbouncer.
-    'edoburu/pgbouncer:1',
+    // Non-numeric tags and a different image whose name starts with pgbouncer.
     'edoburu/pgbouncer:latest',
+    'edoburu/pgbouncer:1custom',
+    'edoburu/pgbouncer:1.26custom',
     'prometheuscommunity/pgbouncer-exporter:v0.9.0',
   ];
   for (const image of clean) assert.deepEqual(containerMessages(image), [], image);
+  for (const image of ['edoburu/pgbouncer:1.26', 'edoburu/pgbouncer:1.27', 'edoburu/pgbouncer:1', 'edoburu/pgbouncer:v1.26-p0']) {
+    const findings = inspectAdvisories('FROM ' + image, 'Dockerfile');
+    assert.equal(findings.length, 1, image);
+    assert.match(findings[0].message, /does not establish the deployed patch/);
+    assert.equal(findings[0].detail, '정확한 실행 패치 미확인');
+    assert.deepEqual(citedCves(findings[0].message), []);
+  }
   // Prose and comments that mention an old tag are not image directives.
   assert.deepEqual(
     inspectAdvisories(
@@ -313,7 +318,17 @@ test('B6 PostgreSQL 14 is end-of-life after 14.25: every 14.x and major-only 14 
   const [minorMessage] = containerMessages('postgres:15.19');
   assert.match(minorMessage, /CVE-2026-120154/);
   assert.doesNotMatch(minorMessage, /end-of-life/);
-  for (const image of ['postgres:15', 'postgres:15.20', 'postgres:15.21', 'postgres:16.16', 'postgres:18.7', 'postgres:latest']) {
+  for (const image of ['postgres:15.20', 'postgres:15.21', 'postgres:16.16', 'postgres:18.7', 'postgres:latest']) {
+    assert.deepEqual(containerMessages(image), [], image);
+  }
+  for (const image of ['postgres:15', 'postgres:16', 'postgres:17', 'postgres:18-alpine']) {
+    const findings = inspectAdvisories('FROM ' + image, 'Dockerfile');
+    assert.equal(findings.length, 1, image);
+    assert.match(findings[0].message, /does not establish the deployed minor version/);
+    assert.equal(findings[0].detail, '정확한 실행 패치 미확인');
+    assert.deepEqual(citedCves(findings[0].message), []);
+  }
+  for (const image of ['postgres:18custom', 'postgres:18.7custom', 'postgres:18000000']) {
     assert.deepEqual(containerMessages(image), [], image);
   }
   // A multi-stage Dockerfile reports each stage on its own line.
@@ -476,5 +491,40 @@ test('check reports the new advisories and the ->$ marker without echoing versio
     'eb.ref(',
   ]) {
     assert.ok(!raw.includes(canary), canary + ' leaked into the report');
+  }
+});
+
+test('check distinguishes unresolved floating image versions from patch-floor findings without leaking image tags', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-v0302-images-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'fixture-image', dependencies: { pg: '8.21.0' } }));
+  const digest = 'ab'.repeat(32);
+  const docker = [
+    'FROM --platform=linux/amd64 registry.example.invalid/private-team/postgres:18-alpine@sha256:' + digest + ' AS db',
+    'FROM postgres:18.6 AS olddb',
+    'FROM postgres:18.7 AS fixdb',
+    'FROM edoburu/pgbouncer:v1.26-p0 AS floatingpool',
+    'FROM edoburu/pgbouncer:1.26.1 AS oldpool',
+    'FROM edoburu/pgbouncer:1.26.2 AS fixpool',
+    'RUN echo "FROM postgres:18"',
+    '# FROM edoburu/pgbouncer:1.26',
+  ].join('\n');
+  fs.writeFileSync(path.join(dir, 'Dockerfile'), docker);
+  fs.writeFileSync(path.join(dir, 'compose.yml'), ['services:', '  pool:', '    image: "edoburu/pgbouncer:1"'].join('\n'));
+  const run = spawnSync(process.execPath, [cli, 'check', '--project', dir, '--json'], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const report = JSON.parse(run.stdout);
+  const f30 = report.findings.filter(f => f.control === '30');
+  assert.deepEqual(f30.filter(f => f.file === 'Dockerfile').map(f => f.line), [1, 2, 4, 5]);
+  const unresolved = f30.filter(f => /does not establish/.test(f.message));
+  assert.equal(unresolved.length, 3);
+  assert.equal(unresolved.some(f => f.file === 'compose.yml' && f.line === 3), true);
+  for (const f of unresolved) assert.deepEqual(citedCves(f.message), []);
+  const evidence = report.controls.find(c => c.id === '30').evidence;
+  assert.equal(evidence.filter(e => e.detail === '정확한 실행 패치 미확인').length, 3);
+  assert.equal(evidence.filter(e => e.detail === ADVISORY_DETAIL).length, 2);
+  assert.equal(report.controls.length, 73);
+  for (const marker of ['registry.example.invalid', 'private-team', digest, 'postgres:18-alpine', 'pgbouncer:v1.26-p0']) {
+    assert.ok(!JSON.stringify(report).includes(marker), marker);
   }
 });
