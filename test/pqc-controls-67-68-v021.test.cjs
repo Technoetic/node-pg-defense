@@ -135,7 +135,7 @@ test('v0.21.0: Control 39 ssl_groups default trap and Control 36 Dec CVE pattern
 test('docs and manifests carry 73 controls and the current version', () => {
   const root = path.join(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.30.0');
+  assert.equal(pkg.version, '0.30.1');
   const controlsMd = fs.readFileSync(path.join(root, 'docs', 'controls.md'), 'utf8');
   assert.match(controlsMd, /방어 통제 73개/);
   for (const id of ['67', '68']) {

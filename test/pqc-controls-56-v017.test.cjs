@@ -191,7 +191,7 @@ test('v0.17.0: advisoryVintage, ADVISORY_NOT_ANSWERED, buildReadinessGate, and C
   assert.ok(Array.isArray(ADVISORY_NOT_ANSWERED) && ADVISORY_NOT_ANSWERED.length >= 3);
   assert.deepEqual(NODE_MIN_VERSION_BY_MAJOR[22], { major: 22, minor: 24, patch: 0 });
   assert.deepEqual(NODE_MIN_VERSION_BY_MAJOR[24], { major: 24, minor: 24, patch: 0 });
-  assert.deepEqual(NODE_MIN_VERSION_BY_MAJOR[26], { major: 26, minor: 15, patch: 0 });
+  assert.deepEqual(NODE_MIN_VERSION_BY_MAJOR[26], { major: 26, minor: 15, patch: 1 });
 
   const fresh = assessAdvisoryVintage(Date.parse('2026-12-16T00:00:00Z'));
   assert.equal(fresh.status, 'fresh');

@@ -228,13 +228,15 @@ test('C2: OpenSSL 15-CVE matrix, Node.js Dec 2026 baseline, and advisoryBaseline
   assert.equal(classifyNodeAdvisoryVersion('24.24.0'), 'outside-listed-ranges');
   assert.equal(classifyNodeAdvisoryVersion('25.1.0'), 'within-listed-range');
   assert.equal(classifyNodeAdvisoryVersion('26.14.9'), 'within-listed-range');
-  assert.equal(classifyNodeAdvisoryVersion('26.15.0'), 'outside-listed-ranges');
+  assert.equal(classifyNodeAdvisoryVersion('26.15.0'), 'within-listed-range');
+  assert.equal(classifyNodeAdvisoryVersion('26.15.1'), 'outside-listed-ranges');
+  assert.equal(classifyNodeAdvisoryVersion('26.15'), 'unknown');
   assert.equal(classifyNodeAdvisoryVersion('invalid'), 'unknown');
 
   const ev = collectPqcRuntimeEvidence();
   assert.equal(ev.advisoryBaselineAsOf, '2026-12-16');
   assert.equal(ev.advisories.length, 15);
-  assert.equal(ev.nodeAdvisories.baselineAsOf, '2026-12-16');
+  assert.equal(ev.nodeAdvisories.baselineAsOf, '2026-12-18');
   assert.equal(ev.nodeAdvisories.upstreamVersionRange, classifyNodeAdvisoryVersion(process.versions.node));
   assert.ok(ev.nodeAdvisories.cves.includes('CVE-2026-123864'));
   assert.ok(ev.nodeAdvisories.cves.includes('CVE-2026-143942'));
@@ -283,13 +285,23 @@ test('C2: inspectAdvisories flags EOL/unpatched Node.js images and keeps support
     'node:24-slim',
     'node:24.24',
     'node:24.24.0-bookworm',
-    'node:26',
-    'node:26.15.0',
+    'node:26.15.1',
     'node:lts',
     'my-node:18',
   ]) {
     assert.deepEqual(inspectAdvisories('FROM ' + clean + '\n', 'Dockerfile'), [], clean);
   }
+
+  const exact = inspectAdvisories('FROM node:26.15.0\n', 'Dockerfile');
+  assert.equal(exact.length, 1);
+  assert.match(exact[0].message, /CVE-2026-143945/);
+  for (const tag of ['26', '26.15']) {
+    const floating = inspectAdvisories('FROM node:' + tag + '\n', 'Dockerfile');
+    assert.equal(floating.length, 1);
+    assert.match(floating[0].message, /does not establish/);
+  }
+  assert.ok(!inspectAdvisories('FROM node:24.23.9\n', 'Dockerfile')[0].message.includes('143945'));
+  assert.equal(collectPqcRuntimeEvidence().nodeAdvisories.branchAdvisories[0].major, 26);
 
   // Linear-time stress check for NODE_IMAGE_RE
   const longLine = 'FROM ' + 'a/'.repeat(65536) + 'node:24.22.1';

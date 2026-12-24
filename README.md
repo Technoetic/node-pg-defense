@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.30.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.30.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.30.1"><img src="docs/art/badge-release.svg" alt="릴리스 v0.30.1"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -15,7 +15,9 @@
 
 [설치](#install) · [코드 예시](#example) · [12개 분류](#coverage) · [미리보기와 복구](#commands) · [검증](#verification) · [ML-DSA 서명 검증](docs/evidence-file-verification.md) · [일회용 승인](docs/evidence-admission.md)
 
-**v0.30.0**에서는 외부 시험 결과를 제출한 키와 파일을 확인하고, 같은 요청이 두 번 승인되는 일을 막을 수 있습니다. 검토자가 발급한 번호와 정책 지문을 ML-DSA-65로 서명합니다. 검토자 PC 한 대에서 키를 교체하거나 폐기하면 이전 키로 발급한 미처리 요청도 중단됩니다. 이 기능은 별도로 실행하며 기존 검사 결과와 자동 수정 범위는 유지됩니다.
+**v0.30.1**은 Node.js 26 패치 하한을 26.15.1로 올리고, V1 암호화 레코드의 버전·알고리즘·키 버전을 복호화 전에 확인합니다. [릴리스 안내](docs/releases/v0.30.1.md)
+
+**v0.30.0**부터 외부 시험 결과를 제출한 키와 파일을 확인하고, 같은 요청이 두 번 승인되는 일을 막을 수 있습니다. 검토자가 발급한 번호와 정책 지문을 ML-DSA-65로 서명합니다. 검토자 PC 한 대에서 키를 교체하거나 폐기하면 이전 키로 발급한 미처리 요청도 중단됩니다. 이 기능은 별도로 실행하며 기존 검사 결과와 자동 수정 범위는 유지됩니다.
 
 <a name="install"></a>
 <a name="설치하고-적용하기"></a>
@@ -27,7 +29,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.30.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.30.1 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
