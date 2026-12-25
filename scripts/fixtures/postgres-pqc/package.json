@@ -1,0 +1,7 @@
+{
+  "name": "node-pg-defense-postgres-pqc-fixture",
+  "private": true,
+  "dependencies": {
+    "pg": "8.23.1"
+  }
+}
