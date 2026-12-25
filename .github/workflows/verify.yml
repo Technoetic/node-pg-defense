@@ -125,6 +125,23 @@ jobs:
           PORT: ${{ job.services.postgres.ports['5432'] }}
           NPD_FIXTURE_PASSWORD: example-for-ephemeral-ci
         run: node scripts/verify-postgres.cjs --disposable "postgres://fixture@127.0.0.1:$PORT/fixture" --pg-module "$RUNNER_TEMP/fixture-driver/node_modules/pg"
+  postgres-pqc-tls:
+    name: PostgreSQL 18 PQC TLS (disposable)
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.release_commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify actual PostgreSQL TLS, allowed hybrid and negative controls
+        run: bash scripts/fixtures/postgres-pqc/docker-matrix.sh
   hygiene:
     permissions:
       contents: read

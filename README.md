@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.30.2"><img src="docs/art/badge-release.svg" alt="릴리스 v0.30.2"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.31.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.31.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -14,6 +14,8 @@
 > **12개 분류의 73개 항목**(SQL 방어·권한·TLS·자격증명 + **NIST FIPS 203/204/205 · RFC 10024/9964/9909/9846/10073/10082/10042/9980/9807 · SP 800-227 · PostgreSQL TOAST/B-tree · AWS KMS ML-KEM · 국정원/KpqC 포스트퀀텀 암호(PQC) · 제로 의존성 PQC 실구현 키트(`lib/pqc-kit.cjs`) · ML-KEM 수신자 키쌍 일치·인증 디렉터리(72번) · ML-DSA Hedged-only 서명·결함 주입/사이드채널 경계(73번) · ECMA-424 CycloneDX 1.6 CBOM & diff · 오프라인 검증 계약(`lib/contracts.cjs`: 치환 체인·계층 수렴·예측 vs 실측·근접 밀도 이상) · PgBouncer 1.26.2·Knex·pgvectorscale·anon·Node 2026-12 KNVD 규칙 · 서버 열 이름 프로토타입 오염(`pg` 8.21.0 하한)·PgBouncer `set_config(..., true)` 테넌트 누출·에이전트 다중 쿼리 탈출·Validate-Before-Canonicalize 호스트 검증 규칙**)을 점검하며, 설치기가 직접 고치는 범위는 **01번 ‘SQL 본문과 값 분리’의 일부**입니다. 테넌트 간 접근이나 호스트 인증·감사 로그 보존 기간·KMS/FIPS 운영 정책이 필요한 항목은 보고서에 확인할 근거를 남깁니다. [73개 항목과 확인 방법](docs/controls.md)
 
 [설치](#install) · [코드 예시](#example) · [12개 분류](#coverage) · [미리보기와 복구](#commands) · [검증](#verification) · [ML-DSA 서명 검증](docs/evidence-file-verification.md) · [일회용 승인](docs/evidence-admission.md)
+
+**v0.31.0**은 일회용 PostgreSQL 18의 동일 TLS 소켓에서 실제 협상된 X25519MLKEM768과 새 핸드셰이크 여부, 인증서 경로, SQL 및 pg_stat_ssl 증거를 대조합니다. 고전 인증서와 PQC 인증서 경로·실패·미측정·미지원 상태를 구분합니다. [릴리스 안내](docs/releases/v0.31.0.md) · [시험 및 검증 범위](docs/postgres-pqc-tls.md)
 
 **v0.30.2**는 PQC 인증서의 서명 크기·인증서 크기 추정·실제 경로 MTU 미측정을 구분하고, PostgreSQL·PgBouncer의 불완전한 숫자 이미지 태그를 실행 버전 미확인으로 보고합니다. [릴리스 안내](docs/releases/v0.30.2.md)
 
@@ -31,7 +33,7 @@
 플러그인과 대상 앱을 서로 다른 디렉터리에 둡니다. 아래 명령의 `../my-service`를 **기존 앱의 `package.json`이 있는 폴더**로 바꾸세요.
 
 ```sh
-git clone --branch v0.30.2 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.31.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 ```
 
@@ -213,6 +215,7 @@ flowchart TB
 | 세 CLI에서 설치와 복구가 실제로 동작하는가? | [임시 프로필에서 등록·활성화, 재적용, 원본 복구 확인](docs/host-verification.md) |
 | 같은 동작의 JS·TypeScript 예제에서 어느 규칙까지 검사되는가? | [기존 10쌍과 SQL·ORM·트랜잭션 등을 다룬 신규 32쌍에서 검토 위치·경고·수동 검토 결과 대조](docs/ts-coverage.md) |
 | Node.js 런타임·루프백 TLS 1.3·ACVP 벡터·오프라인 PQC CBOM은 충족되는가? | [FIPS 203–205·SP 800-227·RFC 10024 루프백 TLS·ACVP·CBOM 검증](docs/pqc-verification.md) |
+| 일회용 PostgreSQL 18 실연결에서 하이브리드 PQC가 실제 협상되는가? | [동일 TLS 소켓·인증서·SQL·pg_stat_ssl 증거 대조](docs/postgres-pqc-tls.md) |
 
 암호 시험 38건은 **외부 정답 벡터 36건**과 **HPKE-ML-KEM-1024 자체 일관성 시험 2건**으로 구성됩니다. JSON의 `kat.bySource`에서 출처별 시도·통과 건수를 확인할 수 있습니다. 현재 런타임에서 시험을 실행하고, 연결된 OpenSSL·Node.js 버전의 2026년 KISA KNVD/공급자 패치 범위와 CTX 키 커밋 AEAD·TLS 기본값을 확인하려면 다음 명령을 실행합니다. NIST·C2SP·Wycheproof·X-Wing·HPKE 검증은 오프라인으로 동작합니다. GitHub CI에서는 별도로 C 구현인 `mlkem-native` 및 `mldsa-native`와 Node.js가 같은 NIST 입력에서 같은 값을 내는지 확인합니다. [결과 해석과 검증 범위](docs/pqc-verification.md)
 

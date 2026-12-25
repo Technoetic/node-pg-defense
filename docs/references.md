@@ -371,3 +371,13 @@ Node PG Defense의 73개 통제와 검증 절차에 사용한 공개 1차 자료
 - [IETF PQC TLS 적용 초안](https://datatracker.ietf.org/doc/html/draft-ietf-uta-pqc-app): 인증서/핸드셰이크 크기와 운반 제약을 구분하는 배경이다. 루프백 자체는 경로 MTU 측정이 아니다.
 - [PostgreSQL 공급자 보안 정보](https://www.postgresql.org/support/security/) · [PgBouncer 1.26.2 공지](https://www.pgbouncer.org/2026/12/pgbouncer-1-26-2): 기존 보안 하한은 유지하고 숫자 태그의 패치 미확정과 하한 미달을 구분한다.
 - [Injection-Recovery Study (arXiv:2506.19990)](https://arxiv.org/abs/2506.19990) · [Spinning out of focus (arXiv:2605.16491)](https://arxiv.org/abs/2605.16491): 알려진 입력의 검출/미검출을 분리하는 실험 방법론 참고. 암호학적 보안 근거나 운영 호환성 인증으로 사용하지 않는다.
+
+
+### 일회용 PostgreSQL 18 실연결 PQC 증거 (v0.31.0)
+
+| 통제 | 공개 근거 | 적용 범위 |
+| --- | --- | --- |
+| 39, 49 | [RFC 10024 — PQ/T Hybrid Key Agreement for TLS 1.3](https://www.rfc-editor.org/rfc/rfc10024.html) · [PostgreSQL 18 ssl_groups](https://www.postgresql.org/docs/18/runtime-config-connection.html#GUC-SSL-GROUPS) | 일회용 서버에서 X25519MLKEM768을 명시하고 실제 협상과 고전 그룹 음성 대조군을 확인 |
+| 39, 49, 62 | [Node.js TLS getEphemeralKeyInfo](https://nodejs.org/api/tls.html#tlssocketgetephemeralkeyinfo) · [isSessionReused](https://nodejs.org/api/tls.html#tlssocketissessionreused) · [PostgreSQL pg_stat_ssl](https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-SSL-VIEW) | 동일 TLS 소켓의 협상 그룹·새 핸드셰이크 및 같은 DB 세션의 TLS/SQL 증거 대조. pg_stat_ssl에서 그룹을 추정하지 않음 |
+| 49, 63 | [IETF draft-ietf-uta-pqc-app](https://datatracker.ietf.org/doc/draft-ietf-uta-pqc-app/) · [공식 PostgreSQL 18.7-trixie 이미지 소스](https://github.com/docker-library/postgres/tree/5f4fd2610c1a678ef1bc7ec2962e39f32d895387/18/trixie) | 고정 이미지의 ECDSA/ML-DSA-65 인증서 경로 구분과 잘못된 CA·호스트명 확인. CertificateVerify 메시지, 프록시, 운영 보안 인증은 측정하지 않음 |
+| 시험 설계 | [Injection-Recovery Study (arXiv:2506.19990)](https://arxiv.org/abs/2506.19990) | 알려진 조건을 바꾼 양성·음성 대조군에 대한 독립 판정 방법만 참고. 천문학 모델과 자료를 암호학의 안전성 증거로 쓰지 않음 |

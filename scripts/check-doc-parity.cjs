@@ -15,6 +15,7 @@ const CLI_SCRIPTS = Object.freeze({
   'pg-defense.cjs': 'scripts/pg-defense.cjs',
   'install.cjs': 'scripts/install.cjs',
   'verify-postgres.cjs': 'scripts/verify-postgres.cjs',
+  'verify-postgres-pqc.cjs': 'scripts/verify-postgres-pqc.cjs',
   'verify-pqc.cjs': 'scripts/verify-pqc.cjs',
   'verify-evidence.cjs': 'scripts/verify-evidence.cjs',
   'accept-evidence.cjs': 'scripts/accept-evidence.cjs',
@@ -56,6 +57,7 @@ const REQUIRED_SECURITY_MODULES = Object.freeze([
   'vendor/acorn.cjs',
   'skills/node-pg-defense/SKILL.md',
   'scripts/verify-pqc.cjs',
+  'scripts/verify-postgres-pqc.cjs',
   'scripts/check-doc-parity.cjs',
 ]);
 

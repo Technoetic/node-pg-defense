@@ -155,6 +155,7 @@ node scripts/verify-pqc.cjs --claim claim.txt --attestation attestation.md --jso
 
 - Node.js 22.x 환경에서는 정적 분석(`pg-defense.cjs check`)과 `--cbom`이 완전히 동작하지만, 네이티브 런타임 검증(`--runtime`, `--loopback-tls`, `--acvp-prompt`)은 `unsupported-runtime`을 반환합니다.
 - `--loopback-tls`는 로컬 `127.0.0.1` 루프백 핸드셰이크를 검증하며 실제 운영 로드밸런서·WAF·PgBouncer·PostgreSQL 서버의 네트워크 미들박스(Split-ClientHello)나 FIPS 140-3 CMVP 운영환경 증적을 대체하지 않습니다.
+- v0.31.0의 [일회용 PostgreSQL 18 실연결 시험](postgres-pqc-tls.md)은 별도 명령에서 같은 TLS 소켓의 실제 X25519MLKEM768, 인증서·새 핸드셰이크 및 SQL/pg_stat_ssl 증거를 대조합니다. 일반 루프백 시험 이외의 이 명령도 운영망·프록시 각 구간·FIPS 인증을 대체하지 않습니다.
 
 ## 6. v0.27.0 PQC 구현 공격·대응책 경계와 `--timing-series`
 
