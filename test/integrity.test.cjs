@@ -30,7 +30,8 @@ test('the vendored parsers match the SHA-256 recorded in vendor/README.md', () =
     const license = fs.readFileSync(path.join(root, 'vendor', licenseFile), 'utf8');
     assert.ok(license.length > 100 && /MIT/i.test(license), licenseFile);
   }
-  assert.deepEqual(fs.readdirSync(path.join(root, 'vendor')).sort(), ['README.md', ...Object.entries(bundled).flat()].sort());
+  const files = fs.readdirSync(path.join(root, 'vendor'), { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
+  assert.deepEqual(files.sort(), ['README.md', ...Object.entries(bundled).flat()].sort());
 });
 
 test('repository text files contain zero Trojan Source Bidi or dangerous invisible Unicode controls', () => {

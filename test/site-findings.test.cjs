@@ -2,10 +2,10 @@
 // The entries of the report that are made from the list of SQL places: the control of a place, the text of a
 // warning, and which older findings the list makes unnecessary.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
-const { ESCAPING, REPLACED, buildSqlSites, markAutomaticEdits, placeNote, siteGroups, siteLine, siteWarnings } = require('../lib/site-findings.cjs');
+const { CALL_SHAPE_MESSAGES, MSG_ESCAPING: ESCAPING } = require('../lib/js-scan.cjs');
+const { UNFIXED_TEXT } = require('../lib/refactor.cjs');
+const { REPLACED, buildSqlSites, markAutomaticEdits, placeNote, siteGroups, siteLine, siteWarnings } = require('../lib/site-findings.cjs');
 const { APP, MANIFEST } = require('./fixtures/sql-sites/read.cjs');
 
 const plain = (text) => String(text);
@@ -14,15 +14,10 @@ const handler = (...lines) => js('a.js', APP, "app.get('/', async (req, res) => 
 const build = (...files) => buildSqlSites([MANIFEST, ...files]);
 const [RAW] = [...REPLACED];
 
-test('every text that the list replaces is still written by a scanner', () => {
-  // A text that was changed in the scanner only would stand in the report beside the list.
-  const source = (file) => fs.readFileSync(path.join(__dirname, '..', 'lib', file), 'utf8');
-  const [scan, refactor] = [source('js-scan.cjs'), source('refactor.cjs')];
-  for (const message of REPLACED) {
-    const writer = message.startsWith('The SQL text of this query is not fixed') ? refactor : scan;
-    assert.ok(writer.includes(message), message);
-  }
-  assert.ok(scan.includes(ESCAPING));
+test('the texts that the list replaces are the ones of the scanners', () => {
+  // A copy of a text would miss the next change of the scanner, and the finding would stand beside the list.
+  assert.deepEqual([...REPLACED].sort(), [...Object.values(UNFIXED_TEXT), ...CALL_SHAPE_MESSAGES].sort());
+  assert.ok([...REPLACED, ESCAPING].every((message) => typeof message === 'string' && message.length > 20));
   assert.equal(REPLACED.has(ESCAPING), false);
 });
 
@@ -134,6 +129,7 @@ test('an older finding goes only where the list has read the call', () => {
     handler("  await pool.query('SELECT 1 FROM t WHERE a = ' + req.query.a);", "  await pool.query('SELECT 1');", '  await other(req.query.a);'),
     js('b.js', "const q = 'SELECT 1 FROM t' +;"),
     js('test/a.test.js', 'pool.query(text);'),
+    js('c.js', "exports.quoted = (s) => s.replace(/'/g, `''`);"),
   );
   assert.equal(sqlSites.complete, false);
   assert.equal(sqlSites.finished, true);
@@ -145,6 +141,7 @@ test('an older finding goes only where the list has read the call', () => {
     assert.equal(replaces(message, 'test/a.test.js', 1), true, 'a test is left out, and the report says so');
   }
   assert.deepEqual(['a.js', 'b.js', 'test/a.test.js'].map((file) => replaces(ESCAPING, file, 5)), [true, false, true]);
+  assert.equal(replaces(ESCAPING, 'c.js', 1), false, 'a file without SQL text was not analysed');
   assert.deepEqual(['a.js', 'b.js'].map(covers), [true, false]);
   assert.equal(replaces('Another finding.', 'a.js', 3), false);
 });
