@@ -64,6 +64,9 @@ const GROWING = {
   'marks in two versions': (n) => js(`${APP}\nconst db = require('pg-promise')()('x');\napp.get('/x', async (req) => {\nlet q = 'SELECT 1';\n` + rep(n, (i) => `if (req.query.a${i}) q += ', $1:name'; else q += ', $1:alias';\n`) + "q += ', $2:' + (req.query.y ? 'raw' : 'name'); await db.any(q, [1, req.query.z]);\n});\n"),
   'optional marks of a format text': (n) => js(`${APP}\nconst format = require('pg-format');\napp.get('/x', async (req) => {\nlet q = 'SELECT 1';\n` + rep(n, (i) => `if (req.query.a${i}) q += ' AND %I = %L';\n`) + "q += ' ORDER BY %1$s'; await pool.query(format(q, req.query.z" + rep(2 * n, (i) => `, req.query.b${i}`) + "));\n});\n"),
   'columns of a ColumnSet': (n) => js(`${APP}\nconst pgp = require('pg-promise')();\nconst db = pgp('x');\nconst cs = new pgp.helpers.ColumnSet([` + rep(n, (i) => `'c${i}', `) + "'z^'], { table: 't' });\napp.get('/x', (req) => db.none(pgp.helpers.insert(req.body, cs)));\n"),
+  'values of a text that is formatted again': (n) => js(`${APP}\nconst format = require('pg-format');\napp.get('/x', async (req) => {\nlet more = '';\n` + rep(n, (i) => `if (req.query.a${i}) more += format(' AND a = %L', req.query.a${i});\n`) + "await pool.query(format('SELECT 1 WHERE b = %L' + more + ' ORDER BY %1$s', req.query.z));\n});\n"),
+  'marks before a name between quotes': (n) => js(`${APP}\nconst knex = require('knex')({ client: 'pg' });\napp.get('/x', async (req) => {\nlet q = 'SELECT 1';\nconst values = [];\n` + rep(n, (i) => `if (req.query.a${i}) { q += ', ?'; values.push(${i}); }\n`) + "values.push(req.query.z); await knex.raw(q + \", nextval('??')\", values);\n});\n"),
+  'names of nested pieces between quotes': (n) => js(`${APP}\nconst knex = require('knex')({ client: 'pg' });\napp.get('/x', async (req) => {\nlet f = knex.raw('??', ['a']);\n` + rep(n, (i) => `f = knex.raw('? ? ??', [f, f, Number(req.query.a${i})]);\n`) + "await knex.raw(\"SELECT '?'\", [knex.raw('? ??', [f, req.query.z])]);\n});\n"),
   'files between the request and the call': (n) => {
     const files = [js("const pool = new (require('pg').Pool)();\nexports.f = (a) => pool.query('SELECT ' + a);\n", 'src/m0.js')];
     for (let i = 1; i <= Math.min(n, 60); i++) files.push(js(`const { f } = require('./m${i - 1}');\nexports.f = (a) => f(a);\n`, `src/m${i}.js`));
@@ -72,7 +75,7 @@ const GROWING = {
   },
 };
 // These two cost seconds for each size: every loop is run again, and every part has two versions.
-const SIZES = { 'nested loops': [1, 8, 65], 'open conditions': [1, 26, 130, 420], 'optional parts of a pg-promise text': [1, 26, 130, 420], 'optional marks of a format text': [1, 26, 130, 420] };
+const SIZES = { 'nested loops': [1, 8, 65], 'open conditions': [1, 26, 130, 420], 'optional parts of a pg-promise text': [1, 26, 130, 420], 'optional marks of a format text': [1, 26, 130, 420], 'values of a text that is formatted again': [1, 26, 130, 420] };
 for (const [name, make] of Object.entries(GROWING)) {
   test(`a place does not disappear behind many ${name}`, () => {
     for (const n of SIZES[name] ?? [1, 12, 26, 65, 130, 420, 1100]) {
