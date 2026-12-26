@@ -262,8 +262,8 @@ test('v0.27.0: KNVD 2026-12-02 OpenSSL advisories and PostgreSQL CVE-2026-19385 
   const ev = collectPqcRuntimeEvidence();
   assert.equal(ev.advisories.length, 15);
 
-  // PostgreSQL floors unchanged; CVE-2026-19385 appears in the container message (already covered by floor).
-  assert.deepEqual({ ...PG_MIN_MINOR_BY_MAJOR }, { 18: 7, 17: 12, 16: 16, 15: 20 });
+  // PostgreSQL 19 joined in v0.32.0 (19.0 is its first release); CVE-2026-19385 appears in the container message (already covered by floor).
+  assert.deepEqual({ ...PG_MIN_MINOR_BY_MAJOR }, { 19: 0, 18: 7, 17: 12, 16: 16, 15: 20 });
   const pg = inspectAdvisories('FROM postgres:18.6.0\n', 'Dockerfile');
   assert.equal(pg.length, 1);
   assert.match(pg[0].message, /CVE-2026-19385/);

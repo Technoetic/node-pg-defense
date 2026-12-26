@@ -1,0 +1,456 @@
+'use strict';
+
+// v0.32.0: version rules (control 30) and post-quantum configuration rules (controls 39 and 59).
+// Every group checks both sides: what must be reported, and what must stay quiet.
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  ADVISORY_NOT_ANSWERED,
+  assessAdvisoryVintage,
+  inspectAdvisories,
+  listAdvisoryMeasurements,
+  NODE_MIN_VERSION_BY_MAJOR,
+  PG_MIN_MINOR_BY_MAJOR,
+} = require('../lib/advisories.cjs');
+const { inspectJsSecurity } = require('../lib/js-scan.cjs');
+const { inspectPqcSecurity } = require('../lib/pqc-scan.cjs');
+
+const BELOW_FLOOR = '보안 공지 수정 하한 미만 또는 주의 버전 표식';
+const UNRESOLVED = '정확한 실행 패치 미확인';
+
+const lock = (packages) =>
+  inspectAdvisories(
+    JSON.stringify({
+      name: 'fixture',
+      lockfileVersion: 3,
+      packages: Object.fromEntries(Object.entries(packages).map(([name, version]) => ['node_modules/' + name, { version }])),
+    }),
+    'package-lock.json',
+  );
+const manifest = (fields) => inspectAdvisories(JSON.stringify({ name: 'fixture', ...fields }, null, 2), 'package.json');
+const from = (image) => inspectAdvisories('FROM ' + image + '\n', 'Dockerfile');
+const compose = (image) => inspectAdvisories('services:\n  db:\n    image: ' + image + '\n', 'docker-compose.yml');
+const control = (id, text, file) => inspectPqcSecurity(text, file).filter((f) => f.control === id);
+
+// New and changed messages are English and at most two sentences long.
+function assertShortEnglish(message) {
+  assert.doesNotMatch(message, /[\u3131-\u318e\uac00-\ud7a3]/, message);
+  const sentences = message.replace(/e\.g\./g, 'eg').match(/\.(?=\s|$)/g) || [];
+  assert.ok(sentences.length >= 1 && sentences.length <= 2, sentences.length + ' sentences: ' + message);
+}
+
+const OTEL = {
+  // [last affected release before the fix, first fixed release] of GHSA-qqmp-wf37-98f9
+  '@opentelemetry/instrumentation-cassandra-driver': ['0.65.0', '0.66.0'],
+  '@opentelemetry/instrumentation-knex': ['0.64.0', '0.65.0'],
+  '@opentelemetry/instrumentation-mongoose': ['0.66.0', '0.67.0'],
+  '@opentelemetry/instrumentation-mysql': ['0.66.0', '0.67.0'],
+  '@opentelemetry/instrumentation-mysql2': ['0.66.0', '0.67.0'],
+  '@opentelemetry/instrumentation-oracledb': ['0.45.0', '0.46.0'],
+  '@opentelemetry/instrumentation-pg': ['0.72.0', '0.73.0'],
+  '@opentelemetry/instrumentation-tedious': ['0.39.0', '0.40.0'],
+};
+
+test('OpenTelemetry instrumentations are reported below the version that fixed CVE-2026-104872 and not from it on', () => {
+  for (const [pkg, [affected, fixed]] of Object.entries(OTEL)) {
+    for (const version of ['0.1.0', affected]) {
+      const findings = lock({ [pkg]: version });
+      assert.equal(findings.length, 1, pkg + '@' + version);
+      assert.equal(findings[0].detail, BELOW_FLOOR);
+      assert.ok(findings[0].message.includes('CVE-2026-104872') && findings[0].message.includes('>= ' + fixed), pkg);
+      assertShortEnglish(findings[0].message);
+    }
+    for (const version of [fixed, '0.99.0', '1.0.0']) assert.deepEqual(lock({ [pkg]: version }), [], pkg + '@' + version);
+    // Same reading as the neighbouring rules: an exact pin in package.json counts, a range does not.
+    assert.equal(manifest({ dependencies: { [pkg]: affected } }).length, 1);
+    assert.deepEqual(manifest({ dependencies: { [pkg]: '^' + affected } }), []);
+    assert.deepEqual(manifest({ dependencies: { [pkg]: '*' } }), []);
+  }
+  // Lockfile v1 and npm-shrinkwrap.json.
+  const v1 = JSON.stringify({ lockfileVersion: 1, dependencies: { '@opentelemetry/instrumentation-pg': { version: '0.72.0' } } });
+  for (const file of ['package-lock.json', 'npm-shrinkwrap.json']) assert.equal(inspectAdvisories(v1, file).length, 1, file);
+});
+
+test('loading an OpenTelemetry instrumentation is no longer a warning by itself: the version decides', () => {
+  for (const file of ['src/tracing.js', 'src/tracing.ts']) {
+    const source =
+      "const { KnexInstrumentation } = require('@opentelemetry/instrumentation-knex');\n" +
+      "const { PgInstrumentation } = require('@opentelemetry/instrumentation-pg');\n" +
+      'const instrumentations = [new KnexInstrumentation(), new PgInstrumentation()];\n';
+    assert.deepEqual(inspectJsSecurity(source, file).findings, [], file);
+  }
+});
+
+test('a pinned auto-instrumentations-node below 0.79.0 is reported from package.json only', () => {
+  const META = '@opentelemetry/auto-instrumentations-node';
+  const [finding, ...rest] = manifest({ dependencies: { pg: '8.23.1', [META]: '0.78.0' } });
+  assert.deepEqual(rest, []);
+  assert.equal(finding.line, 5);
+  assert.match(finding.message, /below 0\.79\.0 .*CVE-2026-104872.*>= 0\.79\.0/);
+  assertShortEnglish(finding.message);
+  assert.deepEqual(manifest({ dependencies: { [META]: '0.79.0' } }), []);
+  assert.deepEqual(manifest({ dependencies: { [META]: '^0.78.0' } }), []);
+  // An override may already install the fixed instrumentation.
+  for (const field of [
+    { overrides: { '@opentelemetry/instrumentation-pg': '0.73.0' } },
+    { resolutions: { '@opentelemetry/instrumentation-pg': '0.73.0' } },
+    { pnpm: { overrides: { '@opentelemetry/instrumentation-pg': '0.73.0' } } },
+  ]) {
+    assert.deepEqual(manifest({ dependencies: { [META]: '0.78.0' }, ...field }), []);
+  }
+  assert.equal(manifest({ dependencies: { [META]: '0.78.0' }, overrides: { semver: '7.7.0' } }).length, 1);
+  // A lockfile lists what is installed, so only the instrumentations count there.
+  assert.deepEqual(lock({ [META]: '0.78.0', '@opentelemetry/instrumentation-pg': '0.73.0' }), []);
+  assert.equal(lock({ [META]: '0.78.0', '@opentelemetry/instrumentation-pg': '0.72.0' }).length, 1);
+});
+
+test('pg-protocol is reported up to 1.16.1, the last version CVE-2026-142201 covers', () => {
+  for (const version of ['1.7.0', '1.10.3', '1.16.0', '1.16.1']) {
+    const findings = lock({ 'pg-protocol': version });
+    assert.equal(findings.length, 1, version);
+    assert.match(findings[0].message, /CVE-2026-142201; no fixed release existed on 2026-12-26/);
+    assertShortEnglish(findings[0].message);
+  }
+  for (const version of ['1.16.2', '1.17.0', '2.0.0']) assert.deepEqual(lock({ 'pg-protocol': version }), [], version);
+  assert.deepEqual(manifest({ dependencies: { 'pg-protocol': '^1.10.0' } }), [], 'a range is not resolved');
+});
+
+test('pg-connection-string 2.x is not warned about sslmode, 3.x is', () => {
+  for (const version of ['2.13.0', '2.14.0', '2.14.1']) assert.deepEqual(lock({ 'pg-connection-string': version }), [], version);
+  // Below 2.13.0 only the prototype rule is left.
+  const old = lock({ 'pg-connection-string': '2.10.0' });
+  assert.equal(old.length, 1);
+  assert.match(old[0].message, /below 2\.13\.0/);
+  for (const version of ['3.0.0', '3.1.4', '3.0.0-beta.1']) {
+    const findings = lock({ 'pg-connection-string': version });
+    assert.equal(findings.length, 1, version);
+    assert.match(findings[0].message, /sslmode=verify-full/);
+    assertShortEnglish(findings[0].message);
+  }
+});
+
+test('an app on the newest node-postgres packages gets the one warning that has no fixed release', () => {
+  const findings = lock({
+    pg: '8.23.1',
+    'pg-pool': '3.14.0',
+    'pg-connection-string': '2.14.1',
+    'pg-protocol': '1.16.1',
+    '@opentelemetry/instrumentation-knex': '0.71.0',
+    '@opentelemetry/instrumentation-pg': '0.80.0',
+  });
+  assert.deepEqual(
+    findings.map((f) => f.message.match(/CVE-\d{4}-\d+/)[0]),
+    ['CVE-2026-142201'],
+  );
+});
+
+const DIGEST = '@sha256:' + 'ab'.repeat(32);
+
+test('an image without a readable version says that the version check did not run', () => {
+  const cases = {
+    PostgreSQL: [
+      'postgres',
+      'postgres:latest',
+      'postgres:alpine',
+      'postgres:19beta1',
+      'postgres:${PG_VERSION}',
+      'postgres:$PG_VERSION',
+      'postgres:${PG_VERSION:-18.7}-alpine',
+      'postgres' + DIGEST,
+      'docker.io/library/postgres',
+      '${REGISTRY}/postgres:latest',
+      'postgis/postgis:latest',
+      'bitnami/postgresql:latest',
+    ],
+    PgBouncer: ['edoburu/pgbouncer', 'edoburu/pgbouncer:latest', 'pgbouncer:${TAG}', 'edoburu/pgbouncer' + DIGEST],
+    'Node.js': ['node', 'node:latest', 'node:lts-alpine', 'node:current', 'node:${NODE_VERSION}', 'node:$NODE_VERSION-slim', 'node' + DIGEST],
+  };
+  for (const [product, images] of Object.entries(cases)) {
+    for (const image of images) {
+      for (const [findings, line] of [
+        [from(image), 1],
+        [from('--platform=linux/amd64 ' + image + ' AS base'), 1],
+        [compose(image), 3],
+        [compose('"' + image + '"'), 3],
+      ]) {
+        assert.equal(findings.length, 1, image);
+        assert.equal(findings[0].control, '30');
+        assert.equal(findings[0].line, line);
+        assert.equal(findings[0].detail, UNRESOLVED);
+        assert.ok(findings[0].message.startsWith('The ' + product + ' image version is not known'), image);
+        assert.match(findings[0].message, /so the version check did not run\./);
+        assertShortEnglish(findings[0].message);
+        assert.ok(!findings[0].message.includes('REGISTRY') && !findings[0].message.includes('sha256'), 'no source text');
+      }
+    }
+  }
+});
+
+test('the advice for an unknown image version names the current floors', () => {
+  for (const [major, minor] of Object.entries(PG_MIN_MINOR_BY_MAJOR)) {
+    assert.match(from('postgres')[0].message, new RegExp('[ /]' + major + '\\.' + minor + '[ .]'));
+  }
+  for (const { major, minor, patch } of Object.values(NODE_MIN_VERSION_BY_MAJOR)) {
+    assert.match(from('node:lts')[0].message, new RegExp('[ /]' + [major, minor, patch].join('\\.') + '[ .]'));
+  }
+  assert.match(from('pgbouncer')[0].message, / 1\.26\.2 or later\.$/);
+});
+
+test('images with a readable version keep their own answer, and other images stay quiet', () => {
+  for (const image of [
+    'postgres:18.7',
+    'postgres:19.0-alpine',
+    'postgres:18.7' + DIGEST,
+    '${REGISTRY}/postgres:16.16',
+    'bitnami/postgresql:18.7.0-debian-12-r0',
+    'edoburu/pgbouncer:v1.26.2-p0',
+    'node:24.24.0-alpine',
+    // Supported floating Node.js lines stay quiet on purpose.
+    'node:22',
+    'node:24-slim',
+    'scratch',
+    '${BASE_IMAGE}',
+    'my-node',
+    // Called "node", but not Node.js.
+    'calico/node:v3.27.0',
+    'quay.io/calico/node:latest',
+    'kindest/node:v1.31.0' + DIGEST,
+    'example/postgres-exporter:latest',
+    'prom/node-exporter',
+    'postgresql-client:latest',
+  ]) {
+    assert.deepEqual(from(image), [], image);
+    assert.deepEqual(compose(image), [], image);
+  }
+  // A registry variable or a longer tag does not hide the version behind it.
+  for (const image of ['${REGISTRY}/postgres:16.2', '${REG:-docker.io/library}/postgres:16.2', 'supabase/postgres:15.8.1.060', 'cloudnative-pg/postgresql:16.2']) {
+    assert.match(from(image)[0].message, /below the 2026-11 security patch baseline/, image);
+  }
+  assert.match(from('bitnami/postgresql:14.1.0')[0].message, /end-of-life major release/);
+  assert.match(from('${REGISTRY}/node:20')[0].message, /end-of-life or unsupported release line/);
+  assert.match(from('cimg/node:18.20')[0].message, /end-of-life or unsupported release line/);
+  assert.match(from('postgis/postgis:15-3.4')[0].message, /does not establish the deployed minor version/);
+  // Prose and comments are not image lines.
+  assert.deepEqual(inspectAdvisories('RUN echo "from postgres"\n# FROM postgres\nENV X=image: node\n', 'Dockerfile'), []);
+});
+
+test('an image named only by a variable cannot be recognised, and the report lists that limit', () => {
+  for (const image of ['${POSTGRES_IMAGE}', '${IMAGE:-postgres:16}', '$IMAGE']) assert.deepEqual(from(image), [], image);
+  assert.ok(ADVISORY_NOT_ANSWERED.some((limit) => limit.includes('images named only by a variable')));
+  assert.deepEqual(assessAdvisoryVintage().notAnswered, [...ADVISORY_NOT_ANSWERED]);
+});
+
+test('a later FROM that names an earlier build stage is not an image without a version', () => {
+  const dockerfile = [
+    'FROM node:24.24.0-alpine AS node',
+    'FROM node AS build',
+    'FROM postgres:18.7 AS Postgres',
+    'FROM postgres',
+    'FROM node:24.24.0 AS other',
+    'FROM pgbouncer',
+  ].join('\n');
+  assert.deepEqual(
+    inspectAdvisories(dockerfile, 'Dockerfile').map((f) => f.line),
+    [6],
+  );
+});
+
+test('PostgreSQL 19 has a floor, and a major version without one is named instead of skipped', () => {
+  assert.equal(PG_MIN_MINOR_BY_MAJOR[19], 0);
+  assert.deepEqual(from('postgres:19.0'), []);
+  assert.deepEqual(from('postgres:19.1-trixie'), []);
+  assert.match(from('postgres:19')[0].message, /does not establish the deployed minor version/);
+  for (const [image, product] of [
+    ['postgres:20.1', 'PostgreSQL'],
+    ['node:28.1.0', 'Node.js'],
+    ['node:27', 'Node.js'],
+  ]) {
+    const findings = from(image);
+    assert.equal(findings.length, 1, image);
+    assert.equal(findings[0].detail, UNRESOLVED);
+    assert.ok(findings[0].message.startsWith('This tool has no security baseline for this ' + product + ' major version'), image);
+    assert.match(findings[0].message, /so the version check did not run\./);
+    assertShortEnglish(findings[0].message);
+  }
+  const floor = listAdvisoryMeasurements().find((m) => m.quantity === 'postgresql_minor_19');
+  assert.deepEqual(floor, {
+    quantity: 'postgresql_minor_19',
+    value: 0,
+    unit: 'minor_version',
+    source: 'vendor',
+    sourceRelease: '2026-11-19',
+  });
+});
+
+test('control 59: the word dot is not DNS over TLS', () => {
+  const quiet = [
+    "const help = 'Use dot notation, for example author.name';",
+    'const dot = a.x * b.x; const dotProduct = dot / 2;',
+    "const dot = fileName.lastIndexOf('.');",
+    "const dot = dnsName.lastIndexOf('.');",
+    "const DOT = '.'; const labels = dnsName.split(DOT);",
+    "const files = await glob('**/*', { dot: true });",
+    "const graph = 'schema.dot';",
+    "const label = 'DoT damage per tick';",
+    "const theme = {\n  dot: { fill: 'red' },\n  line: { stroke: 'blue' },\n};",
+    // A function body is not a DNS setting, although it talks to DNS.
+    "function encode(o) {\n  const s = o.kind === 'dot' ? '.' : '-';\n  return dnsEncode(s);\n}",
+  ];
+  for (const code of quiet) {
+    for (const [file, text] of [
+      ['src/a.js', code],
+      // A type annotation sends the file through the token-based path.
+      ['src/a.ts', code + '\nconst typed: number = 1;'],
+    ]) {
+      assert.deepEqual(control('59', text, file), [], file + ': ' + code);
+    }
+  }
+  const jsx = "export const Chart = () => <Line dataKey=\"n\" dot={false} activeDot={{ r: 4 }} />;";
+  for (const file of ['src/chart.jsx', 'src/chart.tsx']) assert.deepEqual(control('59', jsx, file), [], file);
+});
+
+test('control 59: DoT, DoH, DoQ and QUIC settings are still reported', () => {
+  const reported = [
+    ["const resolver = { doh: 'https://dns.example/dns-query', ecdhCurve: 'X25519' };", 1],
+    ["const doh = 'https://dns.example/dns-query';", 1],
+    ["const upstream = {\n  host: '192.0.2.1',\n  port: 853,\n  dot: true,\n};", 4],
+    ["const upstream = {\n  protocol: 'dot',\n  host: 'dns.example',\n};", 2],
+    ["const upstreams = [\n  // primary\n  {\n    kind: 'doq',\n    address: '192.0.2.1',\n    port: 853,\n  },\n];", 4],
+    ["const servers = ['tls://192.0.2.1:853']; const mode = 'dot';", 1],
+    ["const transport = 'dns-over-tls';", 1],
+    ["logger.info('DoT resolver enabled');", 1],
+    ['const r = dotResolver;', 1],
+    ["const t = { quic: true, alpn: 'h3' };", 1],
+  ];
+  for (const [code, line] of reported) {
+    for (const [file, text] of [
+      ['src/a.js', code],
+      ['src/a.ts', code + '\nconst typed: number = 1;'],
+    ]) {
+      assert.deepEqual(
+        control('59', text, file).map((f) => f.line),
+        [line],
+        file + ': ' + code,
+      );
+    }
+  }
+  // A hybrid group in the file still clears the warning.
+  assert.deepEqual(control('59', "const resolver = { doh: 'https://dns.example', ecdhCurve: 'X25519MLKEM768' };", 'src/a.js'), []);
+});
+
+const HAPROXY_OK = 'global\n  ssl-default-bind-curves X25519MLKEM768:X25519\n  ssl-default-bind-options ssl-min-ver TLSv1.3\n';
+const haproxy = (text) => control('39', text, 'haproxy.cfg');
+
+test('HAProxy: curves, ciphersuites and ssl-min-ver on a bind or server line are read', () => {
+  // Present and classical-only.
+  for (const line of [
+    'bind :443 ssl crt /a.pem curves X25519:P-256',
+    'bind :443 ssl crt /a.pem curves "X25519:P-256" alpn h2',
+    'server db 192.0.2.1:5432 ssl verify required curves P-256',
+    'server-template db 3 db.example:5432 ssl curves P-256',
+    'default-server ssl curves P-256',
+  ]) {
+    const findings = haproxy('frontend f\n  ' + line + '\n');
+    assert.deepEqual(findings.map((f) => f.line), [2], line);
+    assert.match(findings[0].message, /omits RFC 10024 hybrid PQC groups; put X25519MLKEM768/);
+    assertShortEnglish(findings[0].message);
+  }
+  assert.match(haproxy('listen l\n  bind :443 ssl crt /a.pem ciphersuites TLS_AES_128_GCM_SHA256\n')[0].message, /128-bit/);
+  const old = haproxy('listen l\n  bind :443 ssl crt /a.pem curves X25519MLKEM768:X25519 ssl-min-ver TLSv1.2\n');
+  assert.deepEqual(old.map((f) => f.line), [2]);
+  assert.match(old[0].message, /Set ssl-min-ver TLSv1\.3; if some clients still need TLS 1\.2/);
+  assertShortEnglish(old[0].message);
+  // The bind line inherits the default minimum version.
+  assert.deepEqual(
+    haproxy('global\n  ssl-default-bind-options ssl-min-ver TLSv1.2\nlisten l\n  bind :443 ssl crt /a.pem curves X25519MLKEM768\n').map((f) => f.line),
+    [2],
+  );
+  // Hybrid and TLS 1.3 only, and absent.
+  assert.deepEqual(haproxy('listen l\n  bind :443 ssl crt /a.pem curves X25519MLKEM768:X25519 ssl-min-ver TLSv1.3\n'), []);
+  assert.deepEqual(haproxy('listen l\n  bind :443 ssl crt /a.pem\n  server db 192.0.2.1:5432 ssl\n'), []);
+});
+
+test('HAProxy: a hybrid default keeps plain bind lines quiet and an overriding line is judged by its own values', () => {
+  assert.deepEqual(haproxy(HAPROXY_OK + 'listen l\n  bind :443 ssl crt /a.pem\n  bind :8443 ssl crt /b.pem alpn h2 ssl-min-ver TLSv1.3\n'), []);
+  // Names and values that only look like options, comments and variables say nothing about the groups.
+  assert.deepEqual(
+    haproxy(HAPROXY_OK + 'listen l\n  bind /run/curves ssl crt /a.pem\n  server curves 192.0.2.1:5432 ssl\n  # bind :9443 ssl curves P-256\n  bind :9443 ssl crt /a.pem curves "$CURVES"\n'),
+    [],
+  );
+  const override = haproxy(HAPROXY_OK + 'listen l\n  bind :443 ssl crt /a.pem curves X25519 ssl-min-ver TLSv1.2\n');
+  assert.deepEqual(override.map((f) => f.line), [5]);
+  assert.match(override[0].message, /omits RFC 10024/);
+  assert.deepEqual(haproxy(HAPROXY_OK + 'listen l\n  bind :443 ssl crt /a.pem ssl-min-ver TLSv1.2\n').map((f) => f.line), [5]);
+});
+
+const nginx = (text) => control('39', text, 'nginx.conf');
+
+test('nginx: a directive is read to its semicolon, not to the end of the line', () => {
+  const split = nginx('http {\n  ssl_protocols TLSv1.3;\n  ssl_ecdh_curve\n    X25519:prime256v1;\n}\n');
+  assert.deepEqual(split.map((f) => f.line), [3]);
+  assert.match(split[0].message, /only classical curves .*; put X25519MLKEM768/);
+  assertShortEnglish(split[0].message);
+  assert.deepEqual(nginx('server { listen 443 ssl; ssl_ecdh_curve X25519:prime256v1; }\n').map((f) => f.line), [1]);
+  const old = nginx('ssl_ecdh_curve X25519MLKEM768:X25519;\nssl_protocols\n  TLSv1.2 # old clients\n  TLSv1.3;\n');
+  assert.deepEqual(old.map((f) => f.line), [2]);
+  assert.match(old[0].message, /Allow only TLSv1\.3; if some clients still need TLS 1\.2/);
+  assertShortEnglish(old[0].message);
+
+  for (const clean of [
+    'http {\n  ssl_protocols\n    TLSv1.3;\n  ssl_ecdh_curve\n    X25519MLKEM768:X25519;\n}\n',
+    'ssl_ecdh_curve "X25519MLKEM768 / X25519:prime256v1";\n',
+    'http {\n  ssl_protocols TLSv1.3;\n}\n',
+    '# ssl_ecdh_curve\n#   X25519;\n',
+    // `auto` leaves the list to OpenSSL, so it is not a classical-only list.
+    'ssl_ecdh_curve auto;\n',
+  ]) {
+    assert.deepEqual(nginx(clean), [], clean);
+  }
+  // A line without its semicolon does not swallow the directive after it.
+  assert.deepEqual(nginx('ssl_session_timeout 1d\nssl_ecdh_curve X25519;\n').map((f) => f.line), [2]);
+  assert.deepEqual(nginx('<% if tls %>\nssl_ecdh_curve X25519;\n<% end %>\n').map((f) => f.line), [2]);
+});
+
+test('postgresql.conf: ssl_ecdh_curve and the missing ssl_groups are one finding', () => {
+  const pg = (text) => control('39', text, 'postgresql.conf');
+  const findings = pg("ssl = on\nssl_ecdh_curve = 'prime256v1'\nssl_min_protocol_version = 'TLSv1.2'\n");
+  assert.deepEqual(findings.map((f) => f.line), [2]);
+  assert.match(findings[0].message, /On PostgreSQL 18 or later replace it with ssl_groups .* on 17 or older keep it until you upgrade/);
+  // PostgreSQL 18 renamed the setting and still accepts the old name.
+  assert.doesNotMatch(findings[0].message, /removed/);
+  assertShortEnglish(findings[0].message);
+  // Both causes stay reported when they are separate.
+  assert.deepEqual(pg('ssl = on\n').map((f) => f.line), [1]);
+  assert.deepEqual(pg("ssl = on\nssl_ecdh_curve = 'prime256v1'\nssl_groups = 'X25519:prime256v1'\n").map((f) => f.line), [2, 3]);
+  assert.deepEqual(pg("ssl = on\nssl_groups = 'X25519MLKEM768:X25519'\nssl_min_protocol_version = 'TLSv1.3'\n"), []);
+});
+
+test('the new line readers stay linear on 128 KiB adversarial input', () => {
+  const size = 128 * 1024;
+  const fill = (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+  const inputs = [
+    ['Dockerfile', 'FROM ' + fill('${A}/') + 'postgres'],
+    ['Dockerfile', 'FROM ' + fill('a') + '/node'],
+    ['Dockerfile', 'FROM x' + fill(' AS ')],
+    ['Dockerfile', 'FROM x AS y' + fill(' ') + 'z'],
+    ['docker-compose.yml', 'image: ' + fill('postgres:')],
+    ['nginx.conf', fill(';')],
+    ['nginx.conf', 'ssl_ecdh_curve ' + fill('X25519 ')],
+    ['nginx.conf', fill('ssl_ecdh_curve\n')],
+    ['nginx.conf', fill('{ ssl_ecdh_curve ')],
+    ['haproxy.cfg', 'bind :443 ' + fill('curves ')],
+    ['haproxy.cfg', fill('bind :1 curves P-256\n')],
+    ['src/a.js', '// @ts-nocheck\nconst x = {\n' + fill('  dot: 1,\n') + '};\n'],
+    ['src/a.ts', 'let t: number = 1;\n' + fill('{ dot: 1, ')],
+    ['src/a.ts', 'let t: number = 1;\n' + fill('dot = {\n')],
+    ['src/a.ts', 'let t: number = 1;\nconst s = "' + fill('dot dns') + '";'],
+  ];
+  for (const [file, text] of inputs) {
+    const inspect = /docker/i.test(file) ? inspectAdvisories : inspectPqcSecurity;
+    const started = process.hrtime.bigint();
+    inspect(text, file);
+    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+    assert.ok(elapsedMs < 2000, file + ' ' + JSON.stringify(text.slice(0, 40)) + ' took ' + Math.round(elapsedMs) + ' ms');
+  }
+});
