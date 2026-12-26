@@ -2284,6 +2284,212 @@ const isPatch = ajv.compile({ type: 'object', properties: { sort: { $ref: 'colum
   ],
 });
 
+// What a schema or a class says holds only when something runs it in front of the handler and refuses.
+const NEST_DTO = (dto, { pipe = 'app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));', param = '@Query() query: ListDto', value = 'dto.sort' } = {}) => Object.fromEntries(Object.entries({
+  'src/main.ts': code`
+    import { NestFactory } from '@nestjs/core';
+    import { ValidationPipe } from '@nestjs/common';
+    import { AppModule } from './app.module';
+    async function start() {
+      const app = await NestFactory.create(AppModule);
+      PIPE
+      await app.listen(3000);
+    }
+    start();`,
+  'src/items/list.dto.ts': code`
+    import { IsIn, IsEnum, IsInt, IsOptional, IsString, Matches, Max } from 'class-validator';
+    import { Transform, Type } from 'class-transformer';
+    import { applyDecorators, PickType } from './helpers';
+    DTO`,
+  'src/items/helpers.ts': code`
+    export { applyDecorators } from '@nestjs/common';
+    export { PickType } from '@nestjs/mapped-types';`,
+  'src/items/items.controller.ts': code`
+    import { Controller, Get, Query, ValidationPipe } from '@nestjs/common';
+    import { ItemsService } from './items.service';
+    import { ListDto } from './list.dto';
+    @Controller('items')
+    export class ItemsController {
+      constructor(private readonly items: ItemsService) {}
+      @Get() list(PARAM) { return this.items.list(query); }
+    }`,
+  'src/items/items.service.ts': code`
+    import { Injectable } from '@nestjs/common';
+    import { Pool } from 'pg';
+    @Injectable()
+    export class ItemsService {
+      private readonly pool = new Pool();
+      async list(dto: any) { return (await this.pool.query(~SELECT * FROM items ORDER BY #{VALUE}~)).rows; }
+    }`,
+}).map(([path, text]) => [path, text.replace('PIPE', () => pipe).replace('DTO', () => dto).replace('PARAM', () => param).replace('VALUE', () => value)]));
+const WITH_DTO = FILES('@nestjs/common', '@nestjs/core', '@nestjs/mapped-types', 'class-validator', 'class-transformer', 'pg');
+
+kind('checks in front of a handler, more shapes', {
+  safe: [
+    ['express-validator: a list of chains and matchedData()', using(['express-validator'], `const { query, validationResult, matchedData } = require('express-validator');`, EXPRESS), code`
+      const rules = [query('sort').optional().trim().isIn(['name', 'price']), query('limit').default(20).isInt({ min: 1, max: 100 }).toInt()];
+      app.get('/items', rules, async (req, res) => {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+        const { sort = 'name', limit } = matchedData(req);
+        res.json((await pool.query(~SELECT * FROM items ORDER BY #{sort} LIMIT #{limit}~)).rows);
+      });`],
+    ['express-validator: checkSchema() and throw()', using(['express-validator'], `const { checkSchema, validationResult } = require('express-validator');`, EXPRESS), code`
+      app.get('/items', checkSchema({ sort: { in: ['query'], matches: { options: /^[a-z_]{1,30}$/ } } }), async (req, res) => {
+        validationResult(req).throw();
+        res.json((await pool.query(~SELECT * FROM items ORDER BY #{req.query.sort}~)).rows);
+      });`],
+    ['express-validator: a chain that the handler runs itself', using(['express-validator'], `const { body } = require('express-validator');`), code`
+      const result = await body('id').isUUID().run(req);
+      if (result.array().length > 0) return res.status(400).end();
+      res.json((await pool.query(~SELECT * FROM items WHERE id = '#{req.body.id}'~)).rows);`],
+    ['celebrate with a segment', using(['celebrate'], `const { celebrate, Joi, Segments } = require('celebrate');`, EXPRESS), code`
+      app.get('/items/:column', celebrate({ [Segments.PARAMS]: Joi.object().keys({ column: Joi.string().valid('name', 'price').required() }) }), async (req, res) => {
+        res.json((await pool.query(~SELECT #{req.params.column} FROM items~)).rows);
+      });`],
+    ['fastify: route() with a shared schema', FILES('fastify', 'pg'), {
+      'server.js': code`const fastify = require('fastify')({ logger: true });
+        const { Pool } = require('pg');
+        const pool = new Pool();
+        fastify.addSchema({ $id: 'sorting', type: 'object', properties: { column: { type: 'string', enum: ['name', 'price'] }, limit: { type: 'integer' } } });
+        fastify.route({
+          method: 'GET', url: '/items', schema: { querystring: { $ref: 'sorting#' } },
+          handler: async (request) => (await pool.query(~SELECT * FROM items ORDER BY #{request.query.column} LIMIT #{request.query.limit}~)).rows,
+        });
+        fastify.listen({ port: 3000 });`,
+    }],
+    ['fastify: typebox in a plugin', FILES('fastify', '@sinclair/typebox', 'pg'), {
+      'src/routes/items.ts': code`import { FastifyInstance } from 'fastify';
+        import { Type, Static } from '@sinclair/typebox';
+        import { pool } from '../db';
+        const Query = Type.Object({ sort: Type.Union([Type.Literal('name'), Type.Literal('price')]), after: Type.Optional(Type.String({ format: 'date' })) });
+        export default async function routes(app: FastifyInstance) {
+          app.get<{ Querystring: Static<typeof Query> }>('/items', { schema: { querystring: Query } }, async (request, reply) => {
+            const { sort, after = '2020-01-01' } = request.query;
+            return reply.send((await pool.query(~SELECT * FROM items WHERE day > '#{after}' ORDER BY #{sort}~)).rows);
+          });
+        }`,
+      'src/db.ts': `import { Pool } from 'pg';\nexport const pool = new Pool();\n`,
+    }],
+    ['hapi: a number in the path', FILES('@hapi/hapi', 'joi', 'pg'), {
+      'server.js': code`const Hapi = require('@hapi/hapi');
+        const Joi = require('joi');
+        const { Pool } = require('pg');
+        const pool = new Pool();
+        const init = async () => {
+          const server = Hapi.server({ port: 3000 });
+          server.route([{ method: 'GET', path: '/items/{id}', handler: async (request, h) => h.response((await pool.query(~SELECT * FROM items WHERE id = #{request.params.id}~)).rows), options: { validate: { params: Joi.object({ id: Joi.number().integer() }) } } }]);
+          await server.start();
+        };
+        init();`,
+    }],
+    ['a procedure of tRPC on a base with a middleware', FILES('@trpc/server', 'zod', 'pg'), {
+      'src/router.ts': code`import { initTRPC, TRPCError } from '@trpc/server';
+        import { z } from 'zod';
+        import { Pool } from 'pg';
+        const pool = new Pool();
+        const t = initTRPC.context<{ user?: string }>().create();
+        const signedIn = t.procedure.use(({ ctx, next }) => { if (!ctx.user) throw new TRPCError({ code: 'UNAUTHORIZED' }); return next({ ctx }); });
+        const paged = signedIn.input(z.object({ limit: z.number().int().max(100).default(20) }));
+        export const items = t.router({
+          list: paged.input(z.object({ sort: z.string().refine((v) => ['name', 'price'].includes(v)) })).query(async ({ input }) =>
+            (await pool.query(~SELECT * FROM items ORDER BY #{input.sort} LIMIT #{input.limit}~)).rows),
+        });`,
+    }],
+    ['Nest: numbers, an enum and a default of the class', WITH_DTO, NEST_DTO(`enum Sort { Name = 'name', Price = 'price' }
+      class PageDto { @IsOptional() @Type(() => Number) @IsInt() @Max(100) limit?: number = 20; }
+      export class ListDto extends PageDto { @IsOptional() @IsEnum(Sort) readonly sort?: Sort = Sort.Name; }`, { value: '`${dto.sort} LIMIT ${dto.limit}`' })],
+    ['Nest: a pipe on the parameter, own decorators, part of a class', WITH_DTO, NEST_DTO(`const IsColumn = () => applyDecorators(IsString(), Matches(/^[a-z_]+$/));
+      class ItemDto { @Transform(({ value }) => value.trim().toLowerCase()) @IsColumn() sort: string; @IsString() note: string; }
+      export class ListDto extends PickType(ItemDto, ['sort'] as const) {}`, { pipe: '', param: '@Query(new ValidationPipe({ transform: true })) query: ListDto' })],
+    ['class-validator: a class of its own that a helper checks', using(['class-validator', 'class-transformer'], `const { IsIn, validate } = require('class-validator');\nconst { plainToInstance } = require('class-transformer');
+class Listing { @IsIn(['name', 'price']) sort; }
+async function read(type, input) {
+  const dto = plainToInstance(type, input);
+  const errors = await validate(dto);
+  if (errors.length > 0) throw new Error('not valid');
+  return dto;
+}`), code`
+      const { sort } = await read(Listing, req.query);
+      res.json((await pool.query(~SELECT * FROM items ORDER BY #{sort}~)).rows);`],
+  ],
+  wrong: [
+    ['express-validator: the errors are only logged', using(['express-validator'], `const { query, validationResult } = require('express-validator');`, EXPRESS), code`
+      app.get('/items', query('sort').isIn(['name', 'price']), async (req, res) => {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) console.warn(errors.array());
+        res.json((await pool.query(~SELECT * FROM items ORDER BY #{req.query.sort}~)).rows);
+      });`],
+    ['express-validator: another part of the request is checked', using(['express-validator'], `const { body, validationResult } = require('express-validator');`, EXPRESS), code`
+      app.post('/items', body('sort').isIn(['name', 'price']), async (req, res) => {
+        if (!validationResult(req).isEmpty()) return res.sendStatus(400);
+        res.json((await pool.query(~SELECT * FROM items ORDER BY #{req.query.sort}~)).rows);
+      });`],
+    ['express-validator: one of two groups checks the name', using(['express-validator'], `const { oneOf, query, validationResult } = require('express-validator');`, EXPRESS), code`
+      app.get('/items', oneOf([query('sort').isIn(['name', 'price']), query('view').equals('all')]), async (req, res) => {
+        if (!validationResult(req).isEmpty()) return res.sendStatus(400);
+        res.json((await pool.query(~SELECT * FROM items ORDER BY #{req.query.sort}~)).rows);
+      });`],
+    ['express-validator: escape() leaves spaces and brackets', using(['express-validator'], `const { query } = require('express-validator');`, EXPRESS), code`
+      app.get('/items', query('sort').trim().escape(), async (req, res) => {
+        res.json((await pool.query(~SELECT * FROM items ORDER BY #{req.query.sort}~)).rows);
+      });`],
+    ['celebrate lets unknown names through', using(['celebrate'], `const { celebrate, Joi } = require('celebrate');`, EXPRESS), code`
+      app.get('/items', celebrate({ query: Joi.object({ page: Joi.number() }).unknown() }), async (req, res) => {
+        res.json((await pool.query(~SELECT * FROM items ORDER BY #{req.query.sort}~)).rows);
+      });`],
+    ['fastify: the handler has to look at the error itself', FILES('fastify', 'pg'), {
+      'server.js': code`const fastify = require('fastify')();
+        const { Pool } = require('pg');
+        const pool = new Pool();
+        const schema = { querystring: { type: 'object', properties: { sort: { type: 'string', enum: ['name', 'price'] } } } };
+        fastify.get('/items', { schema, attachValidation: true }, async (request) => (await pool.query(~SELECT * FROM items ORDER BY #{request.query.sort}~)).rows);`,
+    }],
+    ['fastify: the schema does not name the property', FILES('fastify', 'pg'), {
+      'server.js': code`const fastify = require('fastify')();
+        const { Pool } = require('pg');
+        const pool = new Pool();
+        fastify.get('/items', { schema: { querystring: { type: 'object', properties: { limit: { type: 'integer' } } } } }, async (request) => (await pool.query(~SELECT * FROM items ORDER BY #{request.query.sort}~)).rows);`,
+    }],
+    ['hapi only logs what does not fit', FILES('@hapi/hapi', 'joi', 'pg'), {
+      'server.js': code`const Hapi = require('@hapi/hapi');
+        const Joi = require('joi');
+        const { Pool } = require('pg');
+        const pool = new Pool();
+        const server = Hapi.server({ port: 3000 });
+        server.route({ method: 'GET', path: '/items', options: { validate: { query: Joi.object({ sort: Joi.valid('name', 'price') }), failAction: 'log' } }, handler: async (request) => (await pool.query(~SELECT * FROM items ORDER BY #{request.query.sort}~)).rows });`,
+    }],
+    ['hono: the handler reads a part that nothing checks', FILES('hono', '@hono/zod-validator', 'zod', 'pg'), {
+      'src/index.ts': code`import { Hono } from 'hono';
+        import { zValidator } from '@hono/zod-validator';
+        import { z } from 'zod';
+        import { Pool } from 'pg';
+        const app = new Hono();
+        const pool = new Pool();
+        app.post('/items', zValidator('json', z.object({ sort: z.enum(['name', 'price']) })), async (c) => c.json((await pool.query(~SELECT * FROM items ORDER BY #{c.req.query('sort')}~)).rows));
+        export default app;`,
+    }],
+    ['a procedure of tRPC that keeps unknown keys', FILES('@trpc/server', 'zod', 'pg'), {
+      'src/router.ts': code`import { initTRPC } from '@trpc/server';
+        import { z } from 'zod';
+        import { Pool } from 'pg';
+        const pool = new Pool();
+        const t = initTRPC.create();
+        export const save = t.procedure.input(z.object({ name: z.string() }).passthrough()).mutation(async (opts) =>
+          pool.query(~INSERT INTO items (#{Object.keys(opts.input).join(', ')}) VALUES (#{Object.keys(opts.input).map((_, i) => ~$#{i + 1}~)})~, Object.values(opts.input)));`,
+    }],
+    ['Nest: nothing runs the decorators', WITH_DTO, NEST_DTO(`export class ListDto { @IsIn(['name', 'price']) sort: string; }`, { pipe: '// app.useGlobalPipes(new ValidationPipe());' })],
+    ['Nest: the type of the parameter is no class', WITH_DTO, NEST_DTO(`export class ListDto { @IsIn(['name', 'price']) sort: string; }`, { param: '@Query() query: Partial<ListDto>' })],
+    ['Nest: the names of a class that keeps other names', WITH_DTO, NEST_DTO(`export class ListDto { @IsIn(['name', 'price']) sort: string; }`, { pipe: 'app.useGlobalPipes(new ValidationPipe({ transform: true }));', value: `Object.keys(dto).join(', ')` })],
+    ['Nest: the inner class is not checked', WITH_DTO, NEST_DTO(`class OrderDto { @IsIn(['name', 'price']) by: string; }
+      export class ListDto { @IsOptional() @Type(() => OrderDto) order: OrderDto; }`, { pipe: 'app.useGlobalPipes(new ValidationPipe({ transform: true }));', value: 'dto.order.by' })],
+    ['class-validator: nobody looks at the errors', using(['class-validator', 'class-transformer'], `const { IsIn, validate } = require('class-validator');\nconst { plainToInstance } = require('class-transformer');\nclass Listing { @IsIn(['name', 'price']) sort; }`), code`
+      const dto = plainToInstance(Listing, req.query);
+      await validate(dto);
+      res.json((await pool.query(~SELECT * FROM items ORDER BY #{dto.sort}~)).rows);`],
+  ],
+});
+
 // Samples whose answer is not right yet. The expectation is the right one.
 const OPEN = new Set([
   // Safe, and shown as 'first' or 'check'.
@@ -2298,17 +2504,11 @@ const OPEN = new Set([
   'functions and middleware that refuse: app.param checks the parameter',
   'functions and middleware that refuse: assert from node',
   'validation libraries: zod in a middleware',
-  'validation libraries: express-validator',
-  'validation libraries: fastify schema',
-  'validation libraries: class-validator IsIn behind a ValidationPipe',
   'quoting by the library: pg-promise helpers with a ColumnSet',
   'columns for INSERT and UPDATE: the entries of the body, filtered with a Set',
   'columns for INSERT and UPDATE: a loop over the body that refuses',
   'other frameworks: koa with ctx.assert',
   'other frameworks: koa with ctx.throw',
-  'other frameworks: hono with a validator',
-  'other frameworks: hapi with joi',
-  'other frameworks: trpc input',
   'the same checks, written in other ways: the errors are collected',
   'the same checks, written in other ways: router.use with a check for all routes',
   'the same checks, written in other ways: assert.ok',
@@ -2325,7 +2525,6 @@ const OPEN = new Set([
   'shapes from public apps: a channel name that the database computes',
   'shapes from public apps: a recursive builder that counts its places',
   // Not protected, and shown as 'check' or not at all.
-  'other frameworks: trpc input with any text',
   'shapes from public apps: the request helper returns the query as it came',
   'shapes from public apps: the middleware passes the value on without a check',
 ]);
