@@ -442,3 +442,42 @@ test('a token is not accepted on or after its expiry time plus the allowed skew'
   await verify(NOW + 29);
   await assert.rejects(verify(NOW + 30), hasCode('PQC_TOKEN_EXPIRED'));
 });
+
+// Looks like a Buffer of the given size to the kit without taking any memory.
+function claimedBuffer(length) {
+  return Object.create(Buffer.prototype, { length: { value: length } });
+}
+
+const TOO_LARGE = 2 ** 31 - 1;
+const cell = { table: 't', rowId: '1', column: 'c', keyVersion: 'v1' };
+
+test('data that node:crypto cannot take in one call gets a named error', async () => {
+  const dek = Buffer.alloc(32, 7);
+  const envelope = kit.encryptEnvelope({ dek, plaintext: 'x', ...cell });
+  const tooLarge = hasCode('PQC_INPUT_TOO_LARGE', /2147483647 bytes.*Split the file/);
+  assert.throws(() => kit.encryptEnvelope({ dek, plaintext: claimedBuffer(TOO_LARGE), ...cell }), tooLarge);
+  assert.throws(() => kit.decryptEnvelope({ dek, envelope: { ...envelope, ciphertext: claimedBuffer(TOO_LARGE) }, ...cell }), tooLarge);
+  await assert.rejects(kit.wrapBackupArtifact({}, claimedBuffer(TOO_LARGE), { backupId: 'b' }), tooLarge);
+  // One byte less passes the size check. The stand-in has no memory behind it, so another error follows.
+  const passesTheCheck = (e) => e.code !== 'PQC_INPUT_TOO_LARGE';
+  assert.throws(() => kit.encryptEnvelope({ dek, plaintext: claimedBuffer(TOO_LARGE - 1), ...cell }), passesTheCheck);
+});
+
+test('HPKE and signatures name data that is too large', needsNative, async () => {
+  const kem = crypto.generateKeyPairSync('ml-kem-768');
+  const sealed = kit.hpkeSeal({ recipientPublicKey: kem.publicKey, plaintext: 'x' });
+  const tooLarge = hasCode('PQC_INPUT_TOO_LARGE', /Split the file/);
+  for (const field of ['plaintext', 'aad', 'info']) {
+    assert.throws(() => kit.hpkeSeal({ recipientPublicKey: kem.publicKey, plaintext: 'x', [field]: claimedBuffer(TOO_LARGE) }), tooLarge);
+  }
+  const open = (extra) => kit.hpkeOpen({ recipientPrivateKey: kem.privateKey, enc: sealed.enc, ciphertext: sealed.ciphertext, ...extra });
+  for (const field of ['aad', 'info']) assert.throws(() => open({ [field]: claimedBuffer(TOO_LARGE) }), tooLarge);
+  // The 16-byte tag at the end is not passed to the cipher, so the largest message that can be sealed can also be opened.
+  assert.throws(() => open({ ciphertext: claimedBuffer(TOO_LARGE + 16) }), tooLarge);
+  assert.throws(() => open({ ciphertext: claimedBuffer(TOO_LARGE + 15) }), (e) => e.code !== 'PQC_INPUT_TOO_LARGE');
+
+  const signer = crypto.generateKeyPairSync('ml-dsa-65');
+  await assert.rejects(kit.signPqAsync(signer.privateKey, claimedBuffer(TOO_LARGE)), tooLarge);
+  await assert.rejects(kit.verifyPqAsync(signer.publicKey, claimedBuffer(TOO_LARGE), Buffer.alloc(3309)), tooLarge);
+  assert.equal(await kit.verifyPqAsync(signer.publicKey, 'x', Buffer.alloc(3309)), false);
+});
