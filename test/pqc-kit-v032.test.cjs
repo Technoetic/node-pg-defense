@@ -547,9 +547,12 @@ test('an incomplete backup bundle is neither signed nor accepted', needsNative, 
   for (const none of [null, '', signature.toString('base64'), Buffer.alloc(0), {}]) assert.equal(await verify(bundle, none), false);
   assert.equal(await kit.verifyBackupArtifact(signer.publicKey, bundle), false);
 
-  const big = { ...bundle, payload: { ...bundle.payload, ciphertext: claimedBuffer(TOO_LARGE - 1) } };
-  await assert.rejects(kit.signBackupArtifact(signer.privateKey, big), hasCode('PQC_INPUT_TOO_LARGE', /Split the file/));
-  await assert.rejects(verify(big), hasCode('PQC_INPUT_TOO_LARGE'));
+  // 2 ** 32 does not even fit into the length field in front of the bytes.
+  for (const size of [TOO_LARGE - 1, 2 ** 32]) {
+    const big = { ...bundle, payload: { ...bundle.payload, ciphertext: claimedBuffer(size) } };
+    await assert.rejects(kit.signBackupArtifact(signer.privateKey, big), hasCode('PQC_INPUT_TOO_LARGE', /Split the file/));
+    await assert.rejects(verify(big), hasCode('PQC_INPUT_TOO_LARGE'));
+  }
 });
 
 test('the signed backup bytes and their FIPS 204 context stay as they were released', needsNative, async () => {
