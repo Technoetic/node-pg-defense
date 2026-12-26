@@ -2166,7 +2166,6 @@ const OPEN = new Set([
   'shapes from public apps: a middleware keeps the parsed query',
   'shapes from public apps: the default import of crypto',
   'shapes from public apps: validator/lib/isUUID',
-  'shapes from public apps: the first part of a path with a known start',
   'shapes from public apps: a channel name that the database computes',
   'shapes from public apps: a recursive builder that counts its places',
   // Not protected, and shown as 'check' or not at all.
