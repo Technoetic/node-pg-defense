@@ -2122,6 +2122,74 @@ kind('shapes from public apps', {
   ],
 });
 
+kind('packages that check, more shapes', {
+  safe: [
+    ['a zod record with known names, one text part for each entry', using(['zod'], ZOD), code`
+      const Patch = z.record(z.enum(['name', 'price']), z.string());
+      const entries = Object.entries(Patch.parse(req.body));
+      const sets = entries.map(([column], i) => ~#{column} = $#{i + 1}~).join(', ');
+      res.json((await pool.query(~UPDATE items SET #{sets} WHERE id = 1~, entries.map(([, v]) => v))).rows);`],
+    ['a zod intersection: one side knows the values', using(['zod'], ZOD), code`
+      const Paging = z.object({ sort: z.string(), page: z.coerce.number() });
+      const Query = Paging.and(z.object({ sort: z.enum(['name', 'price']) }));
+      const { sort, page } = Query.parse(req.query);
+      res.json((await pool.query(~SELECT * FROM items ORDER BY #{sort} OFFSET #{page * 20}~)).rows);`],
+    ['zod: split, then each name is checked', using(['zod'], ZOD), code`
+      const Fields = z.string().transform((s) => s.split(',')).pipe(z.array(z.enum(['id', 'name', 'price'])));
+      res.json((await pool.query(~SELECT #{Fields.parse(req.query.fields).join(', ')} FROM items~)).rows);`],
+    ['zod: a function looks at the whole object', using(['zod'], ZOD + `\nconst COLUMNS = new Set(['name', 'price']);`), code`
+      const Query = z.object({ sort: z.string(), dir: z.enum(['asc', 'desc']) }).refine((q) => COLUMNS.has(q.sort), 'unknown column');
+      const q = Query.parse(req.query);
+      res.json((await pool.query(~SELECT * FROM items ORDER BY #{q.sort} #{q.dir}~)).rows);`],
+    ['zod superRefine adds an issue', using(['zod'], ZOD + `\nconst COLUMNS = ['name', 'price'];`), code`
+      const Sort = z.string().superRefine((v, ctx) => {
+        if (!COLUMNS.includes(v)) ctx.addIssue({ code: 'custom', message: 'unknown column' });
+      });
+      res.json((await pool.query(~SELECT * FROM items ORDER BY #{Sort.parse(req.query.sort)}~)).rows);`],
+    ['one helper parses with any schema', using(['zod'], ZOD + `
+const ListQuery = z.object({ sort: z.enum(['name', 'price']) });
+function check(schema, value) {
+  const result = schema.safeParse(value);
+  if (!result.success) throw Object.assign(new Error('bad request'), { status: 400 });
+  return result.data;
+}`), code`
+      const q = check(ListQuery, req.query);
+      res.json((await pool.query(~SELECT * FROM items ORDER BY #{q.sort}~)).rows);`],
+    ['validator isIn with a table of names', using(['validator'], `const validator = require('validator');\nconst COLUMNS = { name: 'text', price: 'numeric' };`), code`
+      const { column } = req.body;
+      if (!validator.isIn(column, COLUMNS)) return res.sendStatus(400);
+      res.json((await pool.query(~SELECT #{column} FROM items~)).rows);`],
+    ['crypto.randomBytes with a function that gets the bytes', using([], `const crypto = require('node:crypto');`), code`
+      crypto.randomBytes(8, async (error, bytes) => {
+        if (error) return res.sendStatus(500);
+        res.json((await pool.query(~CREATE TABLE export_#{bytes.toString('hex')} (id int)~)).rows);
+      });`],
+  ],
+  wrong: [
+    ['a zod intersection with a loose object', using(['zod'], ZOD), code`
+      const Query = z.object({ dir: z.enum(['asc', 'desc']) }).and(z.object({ page: z.coerce.number() }).passthrough());
+      const q = Query.parse(req.query);
+      res.json((await pool.query(~SELECT * FROM items ORDER BY #{q.sort} #{q.dir}~)).rows);`],
+    ['a zod record checks the values and not the names', using(['zod'], ZOD), code`
+      const entries = Object.entries(z.record(z.string(), z.number()).parse(req.body));
+      res.json((await pool.query('UPDATE items SET ' + entries.map(([k], i) => ~#{k} = $#{i + 1}~).join(', '), entries.map(([, v]) => v))).rows);`],
+    ['zod: one of two schemas accepts any text', using(['zod'], ZOD), code`
+      const Query = z.object({ sort: z.enum(['name', 'price']).or(z.string().max(40)) });
+      res.json((await pool.query(~SELECT * FROM items ORDER BY #{Query.parse(req.query).sort}~)).rows);`],
+    ['zod tuple: only the first part is an enum', using(['zod'], ZOD), code`
+      const [column, direction] = z.tuple([z.enum(['name', 'price']), z.string()]).parse(req.body.order);
+      res.json((await pool.query(~SELECT * FROM items ORDER BY #{column} #{direction}~)).rows);`],
+    ['zod superRefine only writes a log line', using(['zod'], ZOD + `\nconst COLUMNS = ['name', 'price'];`), code`
+      const Sort = z.string().superRefine((v) => {
+        if (!COLUMNS.includes(v)) console.warn('unknown column', v);
+      });
+      res.json((await pool.query(~SELECT * FROM items ORDER BY #{Sort.parse(req.query.sort)}~)).rows);`],
+    ['zod: one value is checked and another one is used', using(['zod'], ZOD), code`
+      z.object({ sort: z.enum(['name', 'price']) }).parse(req.query);
+      res.json((await pool.query(~SELECT * FROM items ORDER BY #{req.query.order}~)).rows);`],
+  ],
+});
+
 // Samples whose answer is not right yet. The expectation is the right one.
 const OPEN = new Set([
   // Safe, and shown as 'first' or 'check'.
@@ -2138,7 +2206,6 @@ const OPEN = new Set([
   'dates, UUIDs and generated names: dayjs format',
   'dates, UUIDs and generated names: moment format',
   'dates, UUIDs and generated names: date-fns format',
-  'validation libraries: zod safeParse',
   'validation libraries: zod in a middleware',
   'validation libraries: joi valid',
   'validation libraries: yup oneOf',
@@ -2162,23 +2229,16 @@ const OPEN = new Set([
   'shapes from public apps: the check runs only when the value is not undefined',
   'shapes from public apps: a checked value makes an optional fragment',
   'shapes from public apps: the options of a package, checked when they are set',
-  'shapes from public apps: zod coerce.number',
-  'shapes from public apps: zod refine with a list',
   'shapes from public apps: a request helper returns the parsed query or an error',
   'shapes from public apps: a middleware keeps the parsed query',
-  'shapes from public apps: the default import of crypto',
   'shapes from public apps: the digits of an ISO time',
   'shapes from public apps: lower case after the other characters are gone',
-  'shapes from public apps: validator/lib/isUUID',
   'shapes from public apps: the first part of a path with a known start',
   'shapes from public apps: a channel name that the database computes',
   'shapes from public apps: a recursive builder that counts its places',
   // Not protected, and shown as 'check' or not at all.
   'validation libraries: the error of joi is not looked at',
-  'validation libraries: zod passthrough keeps the names that a sender adds',
   'other frameworks: trpc input with any text',
-  'the same checks, written in other ways: the zod object is loose',
-  'the same checks, written in other ways: zod catchall keeps the names that a sender adds',
   'shapes from public apps: the request helper returns the query as it came',
   'shapes from public apps: the middleware passes the value on without a check',
 ]);
