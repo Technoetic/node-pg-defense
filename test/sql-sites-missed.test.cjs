@@ -1574,6 +1574,50 @@ app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM ite
   const { currency } = await r.json();
   res.json((await pool.query(\`SELECT * FROM rates WHERE currency = '\${currency}'\`)).rows);
 });`, 'check'],
+  ['zod passthrough keeps unknown keys', null, `const { z } = require('zod');
+const Filter = z.object({ page: z.coerce.number() }).passthrough();
+app.get('/', async (req, res) => {
+  const { page, ...rest } = Filter.parse(req.query);
+  const where = Object.keys(rest).map((k, i) => \`\${k} = $\${i + 1}\`).join(' AND ');
+  res.json((await pool.query('SELECT * FROM items WHERE ' + where, Object.values(rest))).rows);
+});`],
+  ['zod: an unknown method of the schema', null, `const { z } = require('zod');
+const Query = z.object({ sort: z.string().somethingNew() });
+app.get('/', async (req, res) => {
+  const { sort } = Query.parse(req.query);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${sort}\`)).rows);
+});`, 'check'],
+  ['zod: a part of the shape comes from elsewhere', null, `const { z } = require('zod');
+const { sorting } = require('@acme/shapes');
+const Query = z.object({ ...sorting, page: z.coerce.number() });
+app.get('/', async (req, res) => {
+  const { sort } = Query.parse(req.query);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${sort}\`)).rows);
+});`, 'check'],
+  ['text that crypto decrypts', null, `const crypto = require('crypto');
+app.get('/', async (req, res) => {
+  const decipher = crypto.createDecipheriv('aes-256-cbc', process.env.KEY, Buffer.from(req.query.iv, 'hex'));
+  const name = decipher.update(req.query.name, 'hex', 'utf8') + decipher.final('utf8');
+  res.json((await pool.query(\`SELECT * FROM items WHERE name = '\${name}'\`)).rows);
+});`, 'check'],
+  ['joi: a method that is not known', null, `const Joi = require('joi');
+const schema = Joi.object({ sort: Joi.string().valid('name').somethingNew() });
+app.get('/', async (req, res) => {
+  const { error, value } = schema.validate(req.query);
+  if (error) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${value.sort}\`)).rows);
+});`, 'check'],
+  ['moment repeats what it was made from', null, `const moment = require('moment');
+app.get('/', async (req, res) => {
+  const made = moment(req.query.from).creationData();
+  res.json((await pool.query(\`SELECT * FROM items WHERE day > '\${made.input}'\`)).rows);
+});`, 'check'],
+  ['ajv: a part of the schema stands elsewhere', null, `const Ajv = require('ajv');
+const check = new Ajv().compile({ type: 'object', properties: { sort: { $ref: 'https://example.org/column.json' } } });
+app.post('/', async (req, res) => {
+  if (!check(req.body)) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${req.body.sort}\`)).rows);
+});`, 'check'],
 ];
 
 const OPEN = [
@@ -1777,13 +1821,6 @@ const pool = new Pool();
 const schema = buildSchema('type Query { items(name: String!): [String] }');
 const rootValue = { items: async ({ name }) => (await pool.query("SELECT * FROM items WHERE name = '" + name + "'")).rows };
 module.exports = createHandler({ schema, rootValue });`],
-  ['zod passthrough keeps unknown keys', null, `const { z } = require('zod');
-const Filter = z.object({ page: z.coerce.number() }).passthrough();
-app.get('/', async (req, res) => {
-  const { page, ...rest } = Filter.parse(req.query);
-  const where = Object.keys(rest).map((k, i) => \`\${k} = $\${i + 1}\`).join(' AND ');
-  res.json((await pool.query('SELECT * FROM items WHERE ' + where, Object.values(rest))).rows);
-});`],
   ['data object copied into an instance', 'GET /?sort={B}', `class ListOptions {
   constructor(data) { this.sort = 'id'; Object.assign(this, data); }
 }
