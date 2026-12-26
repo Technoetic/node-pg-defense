@@ -3,7 +3,11 @@
 // place disappear: the place stays 'first' or 'check', or problems names the file.
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const vm = require('node:vm');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
+const { Analysis } = require('../lib/sites/interp.cjs');
+const { Library } = require('../lib/sites/library.cjs');
+const { Project } = require('../lib/sites/project.cjs');
 const { APP, MANIFEST } = require('./fixtures/sql-sites/read.cjs');
 
 const rep = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('');
@@ -117,16 +121,58 @@ test('a file that is too large, cannot be parsed or nests too deep is named', ()
   assert.deepEqual(reasons(place + `const deep = ${'['.repeat(6000)}${']'.repeat(6000)};\n`), [{ file: 'src/a.js', reason: 'not_parsed' }]);
 });
 
-// What is wrong today, with what is right.
-test('not right yet: SQL behind the first 400,000 characters of a file', { todo: true }, () => {
+test('SQL behind the first 400,000 characters of a file is found', () => {
   const out = run(js(`const data = [\n${rep(40_000, (i) => `  'item ${i}',\n`)}];\n${APP}\napp.get('/x', (req) => pool.query('SELECT ' + req.query.a));\n`));
   assert.ok(kept(out));
 });
-test('not right yet: a file whose parsing takes longer than the time for one file', { todo: true }, () => {
+
+test('a file is read when it holds the words of a statement near each other, wherever they stand', () => {
+  const seeds = (text) => run(js(text)).stats.seedFiles;
+  const far = `/* ${'long '.repeat(100_000)} */\n`;
+  for (const text of ["q = 'select a from b';", "q = 'INSERT  INTO t VALUES (1)';", "q = `with x\nas (y)`;", "q = 'update t'; // insert into", 'db.query(q);', 'Prisma.raw(q);']) {
+    assert.equal(seeds(text), 1, text);
+    assert.equal(seeds(far + text), 1, `far behind: ${text}`);
+  }
+  assert.equal(seeds(`q = 'select${' '.repeat(400)}from';`), 1);
+  assert.equal(seeds(`q = 'select${' '.repeat(401)}from';`), 0);
+  for (const text of ["q = 'insert into t';", "q = 'from a'; r = 'select';", 'const selected = fromList;', far]) assert.equal(seeds(text), 0, text.slice(0, 40));
+});
+
+test('a file whose parsing takes longer than the time for one file is named', () => {
   // How far the parser comes in this time depends on the machine, so several times are tried.
   const file = js(rep(8000, (i) => `const a${i} = { b: [${i}, 'x'] };\n`) + GROWING['handlers in one file'](1).text);
   for (const fileMilliseconds of [1, 2, 3, 5, 8]) {
     const out = run(file, { fileMilliseconds });
     assert.ok(kept(out), `${fileMilliseconds} ms`);
   }
+});
+
+test('a time limit inside files that load each other names every file that was not read to its end', () => {
+  const project = new Project([
+    js("const b = require('./b');\nexports.x = b.x;\n"),
+    js("exports.x = 1;\nif (process.env.LONG) {\n  exports.x = 2;\n  exports.x = require('./c').x;\n}\n", 'src/b.js'),
+    js('exports.x = 3;\n', 'src/c.js'),
+    js('exports.x = 4;\n', 'src/d.js'),
+  ]);
+  const analysis = new Analysis(project, { library: new Library(project), onSink() {}, onText() {} });
+  for (const file of ['src/a.js', 'src/b.js']) analysis.module(file);
+  const get = project.files.get.bind(project.files);
+  project.files.get = (file) => {
+    while (file === 'src/c.js'); // a parser that does not come to its end
+    return get(file);
+  };
+  const key = Symbol.for('node-pg-defense.limits-test');
+  globalThis[key] = () => analysis.load('src/a.js');
+  try {
+    assert.throws(() => new vm.Script("globalThis[Symbol.for('node-pg-defense.limits-test')]()").runInThisContext({ timeout: 100 }), { code: 'ERR_SCRIPT_EXECUTION_TIMEOUT' });
+  } finally {
+    delete globalThis[key];
+  }
+  analysis.recover();
+  assert.deepEqual([...analysis.problems].sort(), ['src/a.js', 'src/b.js', 'src/c.js'].map((file) => [file, 'stopped_at_limit']));
+  assert.deepEqual([analysis.frame, analysis.journal, analysis.facts, analysis.depth, analysis.loops], [null, null, null, 0, []]);
+  // The next file is read as usual.
+  analysis.load('src/d.js');
+  assert.equal(analysis.modules.get('src/d.js').state, 'done');
+  assert.ok(!analysis.problems.has('src/d.js'));
 });
