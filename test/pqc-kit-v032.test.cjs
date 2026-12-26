@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 const kit = require('../lib/pqc-kit.cjs');
+const { inspectSqlSecurity, extractSqlStatements } = require('../lib/sql-scan.cjs');
 
 const native = kit.isNativePqcSupported();
 const needsNative = { skip: !native && 'native PQC runtime required' };
@@ -728,4 +729,49 @@ test('visibly broken seeds are refused, and the check does not claim more than t
   // Predictable, but not visibly broken: the check passes it, and the documentation says so.
   assert.equal(check(crypto.createHash('sha512').update('password').digest()).length, 64);
   assert.equal(check(bytes(64, (i) => i * 3)).distinctBytes, 64);
+});
+
+// Column names per table, read from the generated SQL.
+function ddlColumns(ddl) {
+  const tables = {};
+  for (const [, name, body] of ddl.matchAll(/CREATE TABLE IF NOT EXISTS \w+\.(\w+) \(\n([\s\S]*?)\n\);/g)) {
+    tables[name] = body.split('\n').map((line) => line.trim().split(' ')[0]).filter((word) => /^[a-z]/.test(word));
+  }
+  return tables;
+}
+
+test('the PostgreSQL tables have a column for everything the kit returns', () => {
+  const tables = ddlColumns(kit.buildPg18PqcDdl());
+  assert.deepEqual(Object.keys(tables), ['pqc_key_lifecycle', 'pqc_recipient_keys', 'pqc_envelopes']);
+  for (const column of [
+    'tenant_id', 'key_id', 'epoch', 'kem_variant', 'mlkem_ciphertext', 'x25519_ephemeral_public',
+    'wrap_version', 'wrap_alg', 'wrap_iv', 'wrapped_dek', 'wrap_auth_tag', 'wrap_commit_tag', 'public_key_fingerprint', 'state', 'retire_after',
+  ]) assert.ok(tables.pqc_key_lifecycle.includes(column), column);
+  for (const column of [
+    'tenant_id', 'key_id', 'epoch', 'table_name', 'row_id', 'column_name', 'key_version', 'envelope_version', 'alg', 'iv', 'ciphertext', 'auth_tag', 'commit_tag',
+  ]) assert.ok(tables.pqc_envelopes.includes(column), column);
+  for (const column of ['kem_variant', 'public_key', 'public_key_fingerprint', 'directory_sig', 'issued_at', 'expires_at']) {
+    assert.ok(tables.pqc_recipient_keys.includes(column), column);
+  }
+  const ddl = kit.buildPg18PqcDdl({ schema: 'app', tablePrefix: 'x' });
+  // Tenant and key together: a row of one tenant cannot point at a key of another.
+  assert.match(ddl, /FOREIGN KEY \(tenant_id, key_id, epoch\) REFERENCES app\.x_key_lifecycle \(tenant_id, key_id, epoch\)/);
+  assert.match(ddl, /WHEN 'X25519MLKEM768' THEN 1088 WHEN 'X25519MLKEM1024' THEN 1568 END/);
+  assert.match(ddl, /WHEN 'X25519MLKEM768' THEN 1216 WHEN 'ML-KEM-768' THEN 1184 WHEN 'X25519MLKEM1024' THEN 1600 WHEN 'ML-KEM-1024' THEN 1568 END/);
+  assert.deepEqual(inspectSqlSecurity(extractSqlStatements(ddl), ddl.split('\n'), 'migrations/001.sql'), []);
+});
+
+test('the PostgreSQL trigger allows exactly the changes canTransitionKeyState allows', () => {
+  const ddl = kit.buildPg18PqcDdl();
+  const allowed = new Set();
+  for (const [, from, list] of ddl.matchAll(/OLD\.state = '(\w+)' AND NEW\.state IN \(([^)]*)\)/g)) {
+    for (const [, to] of list.matchAll(/'(\w+)'/g)) allowed.add(from + ' ' + to);
+  }
+  assert.equal(allowed.size, 5);
+  for (const from of kit.KEY_LIFECYCLE_STATES) {
+    for (const to of kit.KEY_LIFECYCLE_STATES) {
+      assert.equal(allowed.has(from + ' ' + to), kit.canTransitionKeyState(from, to), from + ' -> ' + to);
+    }
+  }
+  assert.match(ddl, /BEFORE UPDATE ON pqc_vault\.pqc_key_lifecycle\n {2}FOR EACH ROW WHEN \(OLD\.state IS DISTINCT FROM NEW\.state\)/);
 });
