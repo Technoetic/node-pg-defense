@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
 const T = require('../lib/sites/text-safety.cjs');
+const { EMPTY } = require('../lib/sites/values.cjs');
 const { APP, MANIFEST, readPackages, placesIn } = require('./fixtures/sql-sites/read.cjs');
 
 const js = (path, ...lines) => ({ path, text: lines.join('\n') + '\n' });
@@ -182,6 +183,30 @@ test('a schema that is given to a package that was not read', () => {
     'tools.guard(z.object({ query: z.object({ page: z.coerce.number() }) }))', 'tools.limit({ max: 100 })']) assert.deepEqual(behind(check), ['first'], check);
   // The schema of the rows of a database call.
   assert.deepEqual(list("app.get('/', async (req) => tools.query(`SELECT * FROM t ORDER BY ${req.query.sort}`, z.object({ id: z.number() })));"), ['first']);
+});
+
+// The pipe that the documentation of Nest shows. For some types it lets every value through.
+test('a pipe that a package of Nest wrote itself', () => {
+  const pipe = (end, start = 'if (!metatype || !this.toValidate(metatype)) return value;') => js('src/dto.pipe.ts', "import { PipeTransform, Injectable, ArgumentMetadata, BadRequestException } from '@nestjs/common';",
+    "import { validate } from 'class-validator';", "import { plainToInstance } from 'class-transformer';", '@Injectable()', 'export class DtoPipe implements PipeTransform<any> {', '  async transform(value: any, { metatype }: ArgumentMetadata) {', '    ' + start,
+    '    const object = plainToInstance(metatype, value);', '    const errors = await validate(object);', `    if (errors.length > 0) ${end}`, '    return value;', '  }', '  private toValidate(metatype: Function): boolean { return ![String, Boolean, Number, Array, Object].includes(metatype as any); }', '}');
+  const levels = (check, ...pipeParts) => run(pipe(...pipeParts), js('src/items.controller.ts', "import { Controller, Get, Query } from '@nestjs/common';", "import { IsIn, IsString } from 'class-validator';", "import { Pool } from 'pg';", "import { DtoPipe } from './dto.pipe';",
+    `class ListDto { ${check} sort: string; }`, "@Controller('items')", 'export class ItemsController {', '  private pool = new Pool();', '  @Get()', '  async list(@Query(new DtoPipe()) query: ListDto) { return (await this.pool.query(`SELECT * FROM t ORDER BY ${query.sort}`)).rows; }', '}')).sites.map((s) => s.level);
+  const refuses = "throw new BadRequestException('Validation failed');";
+  assert.deepEqual(levels("@IsIn(['name', 'price'])", refuses), ['check']);
+  assert.deepEqual(levels("@IsIn(['name', 'price'])", refuses, ''), ['low']);
+  assert.deepEqual(levels('@IsString()', refuses), ['first']);
+  assert.deepEqual(levels("@IsIn(['name', 'price'])", 'console.warn(errors);'), ['first']);
+  // This list is shared by all values.
+  assert.equal(EMPTY.length, 0);
+});
+
+test('a check that the package adds to express-validator', () => {
+  const list = (check) => run(js('a.js', APP, "const { ExpressValidator } = require('express-validator');", "const own = new ExpressValidator({ isKnownColumn: (v) => ['name'].includes(v) });", `app.get('/', ${check}, async (req) => {`,
+    '  if (!own.validationResult(req).isEmpty()) return;', '  pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`);', '});')).sites.map((s) => s.level);
+  assert.deepEqual(list("own.query('sort').isKnownColumn()"), ['check']);
+  assert.deepEqual(list("own.query('sort').isIn(['name'])"), ['low']);
+  assert.deepEqual(list("own.query('sort').notEmpty()"), ['first']);
 });
 
 test('text that is composed and not seen in a call stays in the list', () => {
