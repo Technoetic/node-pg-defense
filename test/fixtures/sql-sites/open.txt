@@ -1,67 +1,6 @@
 Packages for which the list is wrong today, with the right places. The number in front groups the
 packages that share one cause. A package moves to one of the other files when the list is right.
 
-=== 01 a request is spread over an object with defaults
---- a.js
-%app
-app.get('/', async (req, res) => {
-  const o = { sort: 'id', dir: 'asc', ...req.query };
-  await pool.query('SELECT * FROM t ORDER BY ' + o.sort); //> first | o.sort | ORDER BY
-});
-
-=== 01 Object.assign of a request onto defaults
---- a.js
-%app
-app.get('/', async (req, res) => {
-  const o = Object.assign({ sort: 'id' }, req.query);
-  await pool.query('SELECT * FROM t ORDER BY ' + o.sort); //> first | o.sort | ORDER BY
-});
-
-=== 01 defaults of the module and the request in one helper
---- a.js
-%app
-const DEFAULTS = { sort: 'id', dir: 'asc' };
-const options = (q) => ({ ...DEFAULTS, ...q });
-app.get('/', async (req, res) => {
-  const { sort, dir } = options(req.query);
-  await pool.query(`SELECT * FROM t ORDER BY ${sort} ${dir}`); //> first | sort | ORDER BY ;; first | dir | ORDER BY
-});
-
-=== 01 lodash merge of a request onto defaults
---- a.js
-%app
-const _ = require('lodash');
-app.get('/', async (req, res) => {
-  const o = _.merge({ sort: 'id' }, req.query);
-  await pool.query('SELECT * FROM t ORDER BY ' + o.sort); //> check | o.sort | ORDER BY
-});
-
-=== 01 a parameter without known callers is spread over defaults
---- a.js
-const pool = new (require('pg').Pool)();
-exports.list = (opts) => {
-  const o = { sort: 'id', ...opts };
-  return pool.query(`SELECT * FROM t ORDER BY ${o.sort}`); //> check | o.sort | ORDER BY
-};
-
-=== 01 keys of a request are written into an object with defaults
---- a.js
-%app
-app.get('/', async (req, res) => {
-  const o = { sort: 'id' };
-  for (const k of Object.keys(req.query)) o[k] = req.query[k];
-  await pool.query(`SELECT * FROM t ORDER BY ${o.sort}`); //> first | o.sort | ORDER BY
-});
-
-=== 01 keys that the object already has are written from a request
---- a.js
-%app
-app.get('/', async (req, res) => {
-  const o = { sort: 'id' };
-  for (const k in req.query) if (k in o) o[k] = req.query[k];
-  await pool.query(`SELECT * FROM t ORDER BY ${o.sort}`); //> first | o.sort | ORDER BY
-});
-
 === 01 Object.assign of a request onto a checked object
 --- a.js
 %app
@@ -183,15 +122,6 @@ const assert = require('node:assert');
 app.get('/', async (req, res) => {
   assert.ok(['a'].includes(req.query.s));
   await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> low | req.query.s | ORDER BY
-});
-
-=== 12 a setter keeps the value
---- a.js
-%app
-class Q { set sort(v) { this._s = v; } get text() { return 'SELECT * FROM t ORDER BY ' + this._s; } } //> first | this._s | ORDER BY
-app.get('/', async (req, res) => {
-  const q = new Q(); q.sort = req.query.s;
-  await pool.query(q.text);
 });
 
 === 07 a switch that returns for everything unknown

@@ -759,6 +759,200 @@ app.get('/', async (req, res) => {
   await pool.query(`SELECT * FROM t WHERE n = $1 ORDER BY ${o.sort}`, [o.n]);
 });
 
+=== a request is spread over an object with defaults
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const o = { sort: 'id', dir: 'asc', ...req.query };
+  await pool.query('SELECT * FROM t ORDER BY ' + o.sort); //> first | o.sort | ORDER BY
+});
+
+=== Object.assign of a request onto defaults
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const o = Object.assign({ sort: 'id' }, req.query);
+  await pool.query('SELECT * FROM t ORDER BY ' + o.sort); //> first | o.sort | ORDER BY
+});
+
+=== defaults of the module and the request in one helper
+--- a.js
+%app
+const DEFAULTS = { sort: 'id', dir: 'asc' };
+const options = (q) => ({ ...DEFAULTS, ...q });
+app.get('/', async (req, res) => {
+  const { sort, dir } = options(req.query);
+  await pool.query(`SELECT * FROM t ORDER BY ${sort} ${dir}`); //> first | sort | ORDER BY ;; first | dir | ORDER BY
+});
+
+=== lodash merge of a request onto defaults
+--- a.js
+%app
+const _ = require('lodash');
+app.get('/', async (req, res) => {
+  const o = _.merge({ sort: 'id' }, req.query);
+  await pool.query('SELECT * FROM t ORDER BY ' + o.sort); //> first | o.sort | ORDER BY
+});
+
+=== a parameter without known callers is spread over defaults
+--- a.js
+const pool = new (require('pg').Pool)();
+exports.list = (opts) => {
+  const o = { sort: 'id', ...opts };
+  return pool.query(`SELECT * FROM t ORDER BY ${o.sort}`); //> check | o.sort | ORDER BY
+};
+
+=== keys of a request are written into an object with defaults
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const o = { sort: 'id' };
+  for (const k of Object.keys(req.query)) o[k] = req.query[k];
+  await pool.query(`SELECT * FROM t ORDER BY ${o.sort}`); //> first | o.sort | ORDER BY
+});
+
+=== keys that the object already has are written from a request
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const o = { sort: 'id' };
+  for (const k in req.query) if (k in o) o[k] = req.query[k];
+  await pool.query(`SELECT * FROM t ORDER BY ${o.sort}`); //> first | o.sort | ORDER BY
+});
+
+=== a setter keeps the value
+--- a.js
+%app
+class Q { set sort(v) { this._s = v; } get text() { return 'SELECT * FROM t ORDER BY ' + this._s; } } //> first | this._s | ORDER BY
+app.get('/', async (req, res) => {
+  const q = new Q(); q.sort = req.query.s;
+  await pool.query(q.text);
+});
+
+=== two requests in one object, and one key is checked
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const o = { ...req.query, ...req.body };
+  if (!/^\w+$/.test(o.sort)) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${o.sort} ${o.dir}`); //> low | o.sort | ORDER BY ;; first | o.dir | ORDER BY
+});
+
+=== the rest of a pattern, omit() and delete take a key away
+--- a.js
+%app
+const _ = require('lodash');
+app.get('/', async (req, res) => {
+  const { sort, ...more } = req.query;
+  const a = { sort: ['id', 'name'].includes(sort) ? sort : 'id', dir: 'asc', ...more };
+  await pool.query(`SELECT * FROM t ORDER BY ${a.sort} ${a.dir}`); //> low | a.sort | ORDER BY ;; first | a.dir | ORDER BY
+  const b = { sort: 'id', dir: 'asc', ..._.omit(req.query, ['sort']) };
+  await pool.query(`SELECT * FROM t ORDER BY ${b.sort} ${b.dir}`); //> first | b.dir | ORDER BY
+  const q = { ...req.query };
+  delete q.sort;
+  const c = { sort: 'id', dir: 'asc', ...q };
+  await pool.query(`SELECT * FROM t ORDER BY ${c.sort} ${c.dir}`); //> first | c.dir | ORDER BY
+});
+
+=== a key of a fixed list leaves the other keys as they are
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const o = { sort: 'id', page: 1, size: 10 };
+  for (const k of ['page', 'size']) if (req.query[k]) o[k] = req.query[k];
+  await pool.query(`SELECT * FROM t ORDER BY ${o.sort} LIMIT ${o.size}`); //> first | o.size | LIMIT
+});
+
+=== functions that are registered under a name and called with a name of the request
+--- a.js
+%app
+const actions = {};
+const on = (name, run) => { actions[name] = run; };
+on(process.env.LIST ?? 'list', (q) => pool.query('SELECT * FROM t ORDER BY ' + q.sort)); //> first | q.sort | ORDER BY
+app.get('/:action', async (req, res) => { res.json(await actions[req.params.action](req.query)); });
+
+=== Object.assign runs the setters of a class
+--- list.ts
+export class ListOptions {
+  column = 'id';
+  set sort(value: string) { this.column = value; }
+  constructor(data: Record<string, unknown>) { Object.assign(this, data); }
+}
+--- a.ts
+import express from 'express';
+import { Pool } from 'pg';
+import { ListOptions } from './list';
+const app = express();
+const pool = new Pool();
+app.get('/', async (req, res) => {
+  const options = new ListOptions(req.query);
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${options.column}`)); //> first | options.column | ORDER BY
+});
+
+=== methods of a constructor function, of its parent, in other files
+--- base.js
+function Base(db) { this.db = db; }
+Base.prototype.list = function (table, by) {
+  return this.db.query(`SELECT * FROM ${table} ORDER BY ${by}`); //> first | by | ORDER BY
+};
+module.exports = Base;
+--- users.js
+const util = require('util');
+const Base = require('./base');
+function Users(db) { Base.call(this, db); }
+util.inherits(Users, Base);
+Object.assign(Users.prototype, { all(by) { return this.list('users', by); } });
+module.exports = Users;
+--- a.js
+%app
+const users = new (require('./users'))(pool);
+app.get('/', async (req, res) => { res.json(await users.all(req.query.by)); });
+
+=== a static field that a request replaces
+--- a.js
+%app
+class Report {
+  static table = 'items';
+  static by = 'id';
+  all() { return pool.query(`SELECT * FROM ${this.constructor.table} ORDER BY ${this.constructor.by}`); } //> first | this.constructor.table | a table or schema name
+}
+app.get('/', async (req, res) => {
+  Report.table = req.query.table;
+  res.json(await new Report().all());
+});
+
+=== an object of a class as text
+--- a.js
+%app
+class Note { constructor(data) { this.text = data.text; } }
+app.post('/', async (req, res) => {
+  await pool.query(`INSERT INTO n (body) VALUES ('${JSON.stringify(new Note(req.body))}')`); //> first | JSON.stringify(new Note(...)) | a value between quotes
+});
+
+=== size of a set, of an uploaded file and of a request
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const ids = new Set([1, 2]);
+  await pool.query('SELECT * FROM t LIMIT ' + ids.size);
+  await pool.query('SELECT * FROM t WHERE bytes > ' + req.file.size);
+  await pool.query('SELECT * FROM t LIMIT ' + req.body.size); //> first | req.body.size | LIMIT
+});
+
+=== the type of this in TypeScript is no parameter
+--- list.ts
+import type { Pool } from 'pg';
+export function list(this: { db: Pool }, by: string, limit: number) {
+  return this.db.query(`SELECT * FROM t ORDER BY ${by} LIMIT ${Number(limit)}`); //> first | by | ORDER BY
+}
+--- a.ts
+import express from 'express';
+import { Pool } from 'pg';
+import { list } from './list';
+const app = express();
+const pool = new Pool();
+app.get('/', async (req, res) => { res.json(await list.call({ db: pool }, req.query.by as string, 10)); });
+
 === copies of an object
 --- a.js
 %app

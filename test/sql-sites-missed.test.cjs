@@ -60,6 +60,84 @@ const CASES = [
   const { sort: column = 'id' } = req.query;
   res.json((await pool.query(\`SELECT * FROM items ORDER BY \${column}\`)).rows);
 });`],
+  ['spread over defaults', 'GET /?sort={B}', `const DEFAULTS = { sort: 'id', dir: 'asc' };
+app.get('/', async (req, res) => {
+  const options = { ...DEFAULTS, ...req.query };
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${options.sort}\`)).rows);
+});`],
+  ['Object.assign over defaults', 'GET /?sort={B}', `app.get('/', async (req, res) => {
+  const o = Object.assign({ sort: 'id' }, req.query);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
+});`],
+  ['config object from a factory with defaults', 'GET /?size=(select boom()::int)', `const paging = require('./paging');
+app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ' + paging(req).sql)).rows); });
+//// src/paging.js
+module.exports = function paging(req, max = 100) {
+  const size = Math.min(max, 20) && (req.query.size || 20);
+  const page = parseInt(req.query.page, 10) || 0;
+  return { page, size, get sql() { return \`LIMIT \${this.size} OFFSET \${this.page}\`; } };
+};`],
+  ['data object copied into an instance', 'GET /?sort={B}', `class ListOptions {
+  constructor(data) { this.sort = 'id'; Object.assign(this, data); }
+}
+app.get('/', async (req, res) => {
+  const o = new ListOptions(req.query);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
+});`],
+  ['class fields as defaults and Object.assign', 'GET /?sort={B}', `class Options { sort = 'id'; limit = 20; static from(q) { return Object.assign(new Options(), q); } }
+app.get('/', async (req, res) => {
+  const o = Options.from(req.query);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
+});`],
+  ['loop copies the query over defaults', 'GET /?sort={B}', `app.get('/', async (req, res) => {
+  const o = { sort: 'id', dir: 'asc' };
+  for (const key of Object.keys(req.query)) if (key in o) o[key] = req.query[key];
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
+});`],
+  ['own merge helper', 'GET /?sort={B}', `const merge = (...list) => list.reduce((out, x) => ({ ...out, ...x }), {});
+app.get('/', async (req, res) => {
+  const o = merge({ sort: 'id' }, req.query);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
+});`],
+  ['defaults spread in a parameter object of a service', { m: 'POST', u: '/', b: { sort: '{B}' } }, `const search = async (options) => {
+  const { sort, limit } = { sort: 'id', limit: 20, ...options };
+  return (await pool.query(\`SELECT * FROM items ORDER BY \${sort} LIMIT \${Number(limit)}\`)).rows;
+};
+app.post('/', async (req, res) => { res.json(await search(req.body)); });`],
+  ['lodash defaults', 'GET /?sort={B}', `const _ = require('lodash');
+app.get('/', async (req, res) => {
+  const o = _.defaults({}, req.query, { sort: 'id' });
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
+});`],
+  ['lodash merge', { m: 'POST', u: '/', b: { sort: { column: '{B}' } } }, `const _ = require('lodash');
+app.post('/', async (req, res) => {
+  const o = _.merge({ sort: { column: 'id' } }, req.body);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort.column}\`)).rows);
+});`],
+  ['page object with a getter for the offset', 'GET /?size=1 offset (select boom()::int)', `class Page {
+  constructor({ page = 1, size = 20 } = {}) { this.page = page; this.size = size; }
+  get offset() { return (this.page - 1) * this.size; }
+  toSql() { return \`LIMIT \${this.size}\`; }
+}
+app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ' + new Page(req.query).toSql())).rows); });`],
+  ['sequelize static method of the model', 'GET /?name={Q}', SEQ + `Item.search = function (term) { return this.sequelize.query(\`SELECT * FROM items WHERE name = '\${term}'\`); };
+app.get('/', async (req, res) => { res.json(await Item.search(req.query.name)); });`],
+  ['page size without conversion', 'GET /?page=1&size=(select boom()::int)', `app.get('/', async (req, res) => {
+  const { page = 0, size = 20 } = req.query;
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY id LIMIT \${size} OFFSET \${Number(page)}\`)).rows);
+});`],
+  ['a field called length', { m: 'POST', u: '/', b: { length: '0 or boom() is null' } }, `app.post('/', async (req, res) => {
+  res.json((await pool.query('SELECT * FROM items WHERE price = ' + req.body.length)).rows);
+});`],
+  ['a text field called size in quotes', { m: 'POST', u: '/', b: { size: '{Q}', name: 'a' } }, `app.post('/', async (req, res) => {
+  const { size, name } = req.body;
+  await pool.query(\`UPDATE items SET status = '\${size}' WHERE name = $1\`, [name]);
+  res.end();
+});`],
+  ['prototype methods', 'GET /?sort={B}', `function Items(db) { this.db = db; }
+Items.prototype.list = function (sort) { return this.db.query('SELECT * FROM items ORDER BY ' + sort); };
+const items = new Items(pool);
+app.get('/', async (req, res) => { res.json((await items.list(req.query.sort)).rows); });`],
   ['nested destructuring in the parameter list', 'GET /?sort={B}', `app.get('/', async ({ query: { sort = 'id', ...rest } }, res) => {
   res.json((await pool.query('SELECT * FROM items ORDER BY ' + sort)).rows);
 });`],
@@ -1807,15 +1885,6 @@ export const pool = new Pool();`],
 ];
 
 const OPEN = [
-  ['spread over defaults', 'GET /?sort={B}', `const DEFAULTS = { sort: 'id', dir: 'asc' };
-app.get('/', async (req, res) => {
-  const options = { ...DEFAULTS, ...req.query };
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${options.sort}\`)).rows);
-});`],
-  ['Object.assign over defaults', 'GET /?sort={B}', `app.get('/', async (req, res) => {
-  const o = Object.assign({ sort: 'id' }, req.query);
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
-});`],
   ['event emitter as audit log', 'GET /?name={Q}', `const { EventEmitter } = require('node:events');
 const bus = new EventEmitter();
 bus.on('search', (term, done) => { pool.query(\`INSERT INTO audit (note) VALUES ('\${term}')\`).then(() => done(), done); });
@@ -1855,14 +1924,6 @@ app.get('/', async (req, res) => {
   if (!ALLOWED.includes(list[0])) return res.sendStatus(400);
   res.json((await pool.query(\`SELECT * FROM items ORDER BY \${list.join(', ')}\`)).rows);
 });`],
-  ['config object from a factory with defaults', 'GET /?size=(select boom()::int)', `const paging = require('./paging');
-app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ' + paging(req).sql)).rows); });
-//// src/paging.js
-module.exports = function paging(req, max = 100) {
-  const size = Math.min(max, 20) && (req.query.size || 20);
-  const page = parseInt(req.query.page, 10) || 0;
-  return { page, size, get sql() { return \`LIMIT \${this.size} OFFSET \${this.page}\`; } };
-};`],
   ['lodash pick, map and join', { m: 'POST', u: '/', b: { cols: ['{B}'] } }, `const _ = require('lodash');
 app.post('/', async (req, res) => {
   const cols = _.join(_.map(_.get(req, 'body.cols', ['id']), _.trim), ', ');
@@ -1907,49 +1968,6 @@ const pool = new Pool();
 const schema = buildSchema('type Query { items(name: String!): [String] }');
 const rootValue = { items: async ({ name }) => (await pool.query("SELECT * FROM items WHERE name = '" + name + "'")).rows };
 module.exports = createHandler({ schema, rootValue });`],
-  ['data object copied into an instance', 'GET /?sort={B}', `class ListOptions {
-  constructor(data) { this.sort = 'id'; Object.assign(this, data); }
-}
-app.get('/', async (req, res) => {
-  const o = new ListOptions(req.query);
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
-});`],
-  ['class fields as defaults and Object.assign', 'GET /?sort={B}', `class Options { sort = 'id'; limit = 20; static from(q) { return Object.assign(new Options(), q); } }
-app.get('/', async (req, res) => {
-  const o = Options.from(req.query);
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
-});`],
-  ['loop copies the query over defaults', 'GET /?sort={B}', `app.get('/', async (req, res) => {
-  const o = { sort: 'id', dir: 'asc' };
-  for (const key of Object.keys(req.query)) if (key in o) o[key] = req.query[key];
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
-});`],
-  ['own merge helper', 'GET /?sort={B}', `const merge = (...list) => list.reduce((out, x) => ({ ...out, ...x }), {});
-app.get('/', async (req, res) => {
-  const o = merge({ sort: 'id' }, req.query);
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
-});`],
-  ['defaults spread in a parameter object of a service', { m: 'POST', u: '/', b: { sort: '{B}' } }, `const search = async (options) => {
-  const { sort, limit } = { sort: 'id', limit: 20, ...options };
-  return (await pool.query(\`SELECT * FROM items ORDER BY \${sort} LIMIT \${Number(limit)}\`)).rows;
-};
-app.post('/', async (req, res) => { res.json(await search(req.body)); });`],
-  ['lodash defaults', 'GET /?sort={B}', `const _ = require('lodash');
-app.get('/', async (req, res) => {
-  const o = _.defaults({}, req.query, { sort: 'id' });
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
-});`],
-  ['lodash merge', { m: 'POST', u: '/', b: { sort: { column: '{B}' } } }, `const _ = require('lodash');
-app.post('/', async (req, res) => {
-  const o = _.merge({ sort: { column: 'id' } }, req.body);
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort.column}\`)).rows);
-});`],
-  ['page object with a getter for the offset', 'GET /?size=1 offset (select boom()::int)', `class Page {
-  constructor({ page = 1, size = 20 } = {}) { this.page = page; this.size = size; }
-  get offset() { return (this.page - 1) * this.size; }
-  toSql() { return \`LIMIT \${this.size}\`; }
-}
-app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ' + new Page(req.query).toSql())).rows); });`],
   ['async check in another file without await', 'GET /?table=items where boom() is null', `const { isKnownTable } = require('./tables');
 app.get('/', async (req, res) => {
   const { table } = req.query;
@@ -1998,20 +2016,6 @@ app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM ite
   const name = String.fromCharCode(...req.query.codes.split(',').map(Number));
   res.json((await pool.query(\`SELECT * FROM items WHERE name = '\${name}'\`)).rows);
 });`],
-  ['sequelize static method of the model', 'GET /?name={Q}', SEQ + `Item.search = function (term) { return this.sequelize.query(\`SELECT * FROM items WHERE name = '\${term}'\`); };
-app.get('/', async (req, res) => { res.json(await Item.search(req.query.name)); });`],
-  ['page size without conversion', 'GET /?page=1&size=(select boom()::int)', `app.get('/', async (req, res) => {
-  const { page = 0, size = 20 } = req.query;
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY id LIMIT \${size} OFFSET \${Number(page)}\`)).rows);
-});`],
-  ['a field called length', { m: 'POST', u: '/', b: { length: '0 or boom() is null' } }, `app.post('/', async (req, res) => {
-  res.json((await pool.query('SELECT * FROM items WHERE price = ' + req.body.length)).rows);
-});`],
-  ['a text field called size in quotes', { m: 'POST', u: '/', b: { size: '{Q}', name: 'a' } }, `app.post('/', async (req, res) => {
-  const { size, name } = req.body;
-  await pool.query(\`UPDATE items SET status = '\${size}' WHERE name = $1\`, [name]);
-  res.end();
-});`],
   ['field and direction from one split', 'GET /?sort=name_(select boom())', `const FIELDS = ['id', 'name'];
 app.get('/', async (req, res) => {
   const [field, dir = 'asc'] = req.query.sort.split('_');
@@ -2033,10 +2037,6 @@ app.get('/', async (req, res) => {
   ['WeakMap with the request as key', 'GET /?sort={B}', `const seen = new WeakMap();
 app.use((req, res, next) => { seen.set(req, { sort: req.query.sort }); next(); });
 app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + seen.get(req).sort)).rows); });`],
-  ['prototype methods', 'GET /?sort={B}', `function Items(db) { this.db = db; }
-Items.prototype.list = function (sort) { return this.db.query('SELECT * FROM items ORDER BY ' + sort); };
-const items = new Items(pool);
-app.get('/', async (req, res) => { res.json((await items.list(req.query.sort)).rows); });`],
   ['iterator of an own class', 'GET /?name={Q}', `class Filters { constructor(q) { this.q = q; } *[Symbol.iterator]() { for (const k of ['name', 'status']) if (this.q[k]) yield \`\${k} = '\${this.q[k]}'\`; } }
 app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items WHERE ' + [...new Filters(req.query)].join(' AND '))).rows); });`],
   ['Object.defineProperty on the request', 'GET /?sort={B}', `app.use((req, res, next) => { Object.defineProperty(req, 'order', { get: () => req.query.sort }); next(); });
@@ -2245,6 +2245,13 @@ const o = {}; const k = 's' + ''; o[k] = s; s = o.s;
 const o = { s: 'id' }; if (s) o.s = s; s = o.s;
 const o = { s: 'id', ...{ s } }; s = o.s;
 const o = { ...req.query, t: 'x' }; s = o.s;
+s = Object.entries(req.query).reduce((o, [k, v]) => { o[k] = v; return o; }, { s: 'id' }).s;
+const o = { s: 'id' }; const k = req.query.k; o[k] = s; s = o.s;
+const o = { s: 'id', ...req.query }; s = o.s;
+const o = Object.assign({}, { s: 'id' }, req.query); s = o.s;
+const o = Object.create({ s }); s = o.s;
+const o = new (class { constructor(q) { for (const k in q) this[k] = q[k]; } })(req.query); s = o.s;
+const o = new (class { constructor(q) { Object.assign(this, q); } })(req.query); s = o.s;
 const { s: a, ...r } = { ...req.query }; s = a;
 const { t: _t, ...r } = req.query; s = r.s;
 const { t: _t, ...r } = req.query; s = Object.values(r).join();
@@ -2345,18 +2352,11 @@ const x = Reflect.apply((a) => a, null, [s]); s = x;
 `.trim().split('\n');
 
 const OPEN_LINES = String.raw`
-s = Object.entries(req.query).reduce((o, [k, v]) => { o[k] = v; return o; }, { s: 'id' }).s;
 s = new Set([s]).values().next().value;
 s = [s].toString();
 const [a, b] = s.split(' '); if (!/^\w+$/.test(a)) return; s = a + ' ' + b;
 const [a, b] = s.split('.'); if (!['i'].includes(a)) return; s = a + '.' + b;
 const a = s.split('.'); if (a.length !== 2 || a[0] !== 'i') return; s = a.join('.');
-const o = { s: 'id' }; const k = req.query.k; o[k] = s; s = o.s;
-const o = { s: 'id', ...req.query }; s = o.s;
-const o = Object.assign({}, { s: 'id' }, req.query); s = o.s;
-const o = Object.create({ s }); s = o.s;
-const o = new (class { constructor(q) { for (const k in q) this[k] = q[k]; } })(req.query); s = o.s;
-const o = new (class { constructor(q) { Object.assign(this, q); } })(req.query); s = o.s;
 const x = (function* () { yield s; })().next().value; s = x;
 const x = await new Promise((resolve) => setTimeout(resolve, 1, s)); s = x;
 const x = [s].entries().next().value[1]; s = x;

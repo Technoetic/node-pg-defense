@@ -3,7 +3,11 @@
 // place disappear: the place stays 'first' or 'check', or problems names the file.
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const vm = require('node:vm');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
+const { Analysis } = require('../lib/sites/interp.cjs');
+const { Library } = require('../lib/sites/library.cjs');
+const { Project } = require('../lib/sites/project.cjs');
 const { APP, MANIFEST } = require('./fixtures/sql-sites/read.cjs');
 
 const rep = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('');
@@ -30,6 +34,17 @@ const GROWING = {
   'parts with a number': (n) => route("let q = 'SELECT 1';\n" + rep(n, (i) => `q += ' AND a = ' + Number(req.query.b${i});\n`) + 'q += req.query.a; await pool.query(q);'),
   'brackets around the text': (n) => route('let q = req.query.a;\n' + rep(n, () => "q = '(' + q + ')';\n") + "await pool.query('SELECT ' + q);"),
   'keys of an object': (n) => route('const o = {' + rep(n, (i) => `k${i}: 1,`) + "z: req.query.a }; await pool.query('SELECT ' + o.z);"),
+  'keys under a spread': (n) => route('const o = { ' + rep(n, (i) => `k${i}: 1, `) + "z: 'id', ...req.query }; await pool.query('SELECT ' + o.z);"),
+  'spreads of the request': (n) => route("const o = { z: 'id'" + rep(n, (i) => `, k${i}: 1, ...req.query.a${i}`) + " }; await pool.query('SELECT ' + o.z);"),
+  'copies with one more key': (n) => route("let o = { z: 'id', ...req.query };\n" + rep(n, (i) => `o = { ...o, k${i}: ${i} };\n`) + "await pool.query('SELECT ' + o.z);"),
+  'writes with a key of the request': (n) => route("const o = { z: 'id' };\n" + rep(n, (i) => `o[req.query.a${i}] = req.query.b${i};\n`) + "await pool.query('SELECT ' + o.z);"),
+  'deleted keys': (n) => route('const o = { ...req.query };\n' + rep(n, (i) => `delete o.a${i};\n`) + "await pool.query('SELECT ' + o.z);"),
+  'setters': (n) => route("const o = { z: 'id'" + rep(n, (i) => `, set k${i}(v) { this.z = v; }`) + " }; Object.assign(o, req.query); await pool.query('SELECT ' + o.z);"),
+  'getters that read twice': (n) => route('const o = { ' + rep(n, (i) => `get k${i}() { return this.k${i + 1} || this.k${i + 1}; }, `) + `k${n}: req.query.z }; await pool.query('SELECT ' + o.k0);`),
+  'prototypes behind each other': (n) => route('let o = { z: req.query.z };\n' + rep(n, () => 'o = Object.create(o);\n') + "await pool.query('SELECT ' + o.z);"),
+  'methods on a prototype': (n) => js(`${APP}\nfunction M() {}\n` + rep(n, (i) => `M.prototype.f${i} = function (a) { return this.f${i + 1}(a); };\n`) + `M.prototype.f${n} = function (a) { return pool.query('SELECT ' + a); };\napp.get('/x', (req) => new M().f0(req.query.a));\n`),
+  'methods on a prototype that call each other': (n) => js(`${APP}\nfunction M() {}\n` + rep(n, (i) => `M.prototype.f${i} = function (a) { return this.f${(i * 7 + 1) % n}(a + ${i}) || new M().f${(i * 11 + 3) % n}('b' + a) || pool.query('SELECT ' + a); };\n`) + "app.get('/x', (req) => new M().f0(req.query.a));\n"),
+  'instances that hold each other': (n) => route('class S { constructor(p, v) { this.p = p; this.v = v; } }\nlet s = new S(null, req.query.z);\n' + rep(n, (i) => `s = new S(s, ${i});\n`) + "await pool.query('SELECT ' + JSON.stringify(s));"),
   'items of a list': (n) => route('const o = [' + rep(n, (i) => `'k${i}',`) + "req.query.a]; await pool.query('SELECT ' + o.join(','));"),
   'objects in a list': (n) => route('const o = [' + rep(n, (i) => `{ a: 'k${i}' },`) + "{ a: req.query.a }]; await pool.query('SELECT ' + o.map((x) => x.a).join(','));"),
   'objects inside each other': (n) => route('const o = ' + '{ a: '.repeat(n) + 'req.query.a' + ' }'.repeat(n) + "; await pool.query('SELECT ' + JSON.stringify(o));"),
@@ -69,7 +84,7 @@ for (const [name, make] of Object.entries(GROWING)) {
 }
 
 test('the steps grow no faster than the input', () => {
-  for (const name of ['conditions with else', 'parts with a number', 'pushes', 'cases of a switch', 'callers of one helper', 'checks in front', 'handlers in one file', 'keys of an object', 'replacements']) {
+  for (const name of ['conditions with else', 'parts with a number', 'pushes', 'cases of a switch', 'callers of one helper', 'checks in front', 'handlers in one file', 'keys of an object', 'replacements', 'keys under a spread', 'writes with a key of the request', 'deleted keys', 'setters', 'methods on a prototype']) {
     const [small, large] = [200, 800].map((n) => run(GROWING[name](n)));
     assert.deepEqual(small.problems, [], name);
     assert.deepEqual(large.problems, [], name);
@@ -139,16 +154,58 @@ test('a file that is too large, cannot be parsed or nests too deep is named', ()
   assert.deepEqual(reasons(place + `const deep = ${'['.repeat(6000)}${']'.repeat(6000)};\n`), [{ file: 'src/a.js', reason: 'not_parsed' }]);
 });
 
-// What is wrong today, with what is right.
-test('not right yet: SQL behind the first 400,000 characters of a file', { todo: true }, () => {
+test('SQL behind the first 400,000 characters of a file is found', () => {
   const out = run(js(`const data = [\n${rep(40_000, (i) => `  'item ${i}',\n`)}];\n${APP}\napp.get('/x', (req) => pool.query('SELECT ' + req.query.a));\n`));
   assert.ok(kept(out));
 });
-test('not right yet: a file whose parsing takes longer than the time for one file', { todo: true }, () => {
+
+test('a file is read when it holds the words of a statement near each other, wherever they stand', () => {
+  const seeds = (text) => run(js(text)).stats.seedFiles;
+  const far = `/* ${'long '.repeat(100_000)} */\n`;
+  for (const text of ["q = 'select a from b';", "q = 'INSERT  INTO t VALUES (1)';", "q = `with x\nas (y)`;", "q = 'update t'; // insert into", 'db.query(q);', 'Prisma.raw(q);']) {
+    assert.equal(seeds(text), 1, text);
+    assert.equal(seeds(far + text), 1, `far behind: ${text}`);
+  }
+  assert.equal(seeds(`q = 'select${' '.repeat(400)}from';`), 1);
+  assert.equal(seeds(`q = 'select${' '.repeat(401)}from';`), 0);
+  for (const text of ["q = 'insert into t';", "q = 'from a'; r = 'select';", 'const selected = fromList;', far]) assert.equal(seeds(text), 0, text.slice(0, 40));
+});
+
+test('a file whose parsing takes longer than the time for one file is named', () => {
   // How far the parser comes in this time depends on the machine, so several times are tried.
   const file = js(rep(8000, (i) => `const a${i} = { b: [${i}, 'x'] };\n`) + GROWING['handlers in one file'](1).text);
   for (const fileMilliseconds of [1, 2, 3, 5, 8]) {
     const out = run(file, { fileMilliseconds });
     assert.ok(kept(out), `${fileMilliseconds} ms`);
   }
+});
+
+test('a time limit inside files that load each other names every file that was not read to its end', () => {
+  const project = new Project([
+    js("const b = require('./b');\nexports.x = b.x;\n"),
+    js("exports.x = 1;\nif (process.env.LONG) {\n  exports.x = 2;\n  exports.x = require('./c').x;\n}\n", 'src/b.js'),
+    js('exports.x = 3;\n', 'src/c.js'),
+    js('exports.x = 4;\n', 'src/d.js'),
+  ]);
+  const analysis = new Analysis(project, { library: new Library(project), onSink() {}, onText() {} });
+  for (const file of ['src/a.js', 'src/b.js']) analysis.module(file);
+  const get = project.files.get.bind(project.files);
+  project.files.get = (file) => {
+    while (file === 'src/c.js'); // a parser that does not come to its end
+    return get(file);
+  };
+  const key = Symbol.for('node-pg-defense.limits-test');
+  globalThis[key] = () => analysis.load('src/a.js');
+  try {
+    assert.throws(() => new vm.Script("globalThis[Symbol.for('node-pg-defense.limits-test')]()").runInThisContext({ timeout: 100 }), { code: 'ERR_SCRIPT_EXECUTION_TIMEOUT' });
+  } finally {
+    delete globalThis[key];
+  }
+  analysis.recover();
+  assert.deepEqual([...analysis.problems].sort(), ['src/a.js', 'src/b.js', 'src/c.js'].map((file) => [file, 'stopped_at_limit']));
+  assert.deepEqual([analysis.frame, analysis.journal, analysis.facts, analysis.depth, analysis.loops], [null, null, null, 0, []]);
+  // The next file is read as usual.
+  analysis.load('src/d.js');
+  assert.equal(analysis.modules.get('src/d.js').state, 'done');
+  assert.ok(!analysis.problems.has('src/d.js'));
 });

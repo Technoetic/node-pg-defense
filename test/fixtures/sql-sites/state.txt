@@ -4,7 +4,7 @@
 function list(q) {
   const page = Number(q.page) || 1, size = Number(q.size) || 20, off = (page - 1) * size;
   const names = ['a', 'b', 'c'].map((x) => x + '_name'), more = names.filter((x) => x.length > 2).join(', ');
-  return pool.query('SELECT ' + more + ' FROM t ORDER BY ' + q.sort + ' LIMIT ' + size + ' OFFSET ' + off); //> first | q.sort | ORDER BY ;; low | off | OFFSET
+  return pool.query('SELECT ' + more + ' FROM t ORDER BY ' + q.sort + ' LIMIT ' + size + ' OFFSET ' + off); //> first | q.sort | ORDER BY ;; low | size | LIMIT ;; low | off | OFFSET
 }
 app.get('/a', async (req, res) => {
   if (!['id', 'name'].includes(req.query.sort)) return res.end();
