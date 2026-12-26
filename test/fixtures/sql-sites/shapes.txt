@@ -381,7 +381,7 @@ const { AsyncLocalStorage } = require('async_hooks');
 const als = new AsyncLocalStorage();
 app.use((req, res, next) => als.run({ tenant: req.headers['x-t'] }, next));
 app.get('/', async (req, res) => {
-  await pool.query(`SELECT * FROM ${als.getStore().tenant}.t`); //> check | als.getStore().tenant | a table or schema name
+  await pool.query(`SELECT * FROM ${als.getStore().tenant}.t`); //> first | als.getStore().tenant | a table or schema name
 });
 
 === values that a middleware leaves
