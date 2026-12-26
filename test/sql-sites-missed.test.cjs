@@ -1650,6 +1650,25 @@ app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM ite
 app.get('/', list);`],
   ['app settings', 'GET /?schema=items where boom() is null --', `app.use((req, res, next) => { app.locals.schema = req.query.schema; next(); });
 app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${req.app.locals.schema}.items\`)).rows); });`],
+  ['Next.js route handler with awaited params', null, `//// app/api/items/[name]/route.ts
+import { sql } from '@/lib/db';
+export async function GET(_req: Request, { params }: { params: Promise<{ name: string }> }) {
+  const { name } = await params;
+  return Response.json(await sql.unsafe(\`SELECT * FROM items WHERE name = '\${name}'\`));
+}
+//// lib/db.ts
+import postgres from 'postgres';
+export const sql = postgres(process.env.DATABASE_URL!);`],
+  ['Next.js server action with form data', null, `//// app/actions.ts
+'use server';
+import { pool } from './db';
+export async function addItem(formData: FormData) {
+  const name = formData.get('name') as string;
+  await pool.query(\`INSERT INTO items (name) VALUES ('\${name}')\`);
+}
+//// app/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();`],
 ];
 
 const OPEN = [
@@ -1763,25 +1782,6 @@ export class ItemsController {
   constructor(private readonly pool: Pool) {}
   @Get() async list(@Tenant() tenant: string) { return (await this.pool.query(\`SELECT * FROM \${tenant}.items\`)).rows; }
 }`],
-  ['Next.js route handler with awaited params', null, `//// app/api/items/[name]/route.ts
-import { sql } from '@/lib/db';
-export async function GET(_req: Request, { params }: { params: Promise<{ name: string }> }) {
-  const { name } = await params;
-  return Response.json(await sql.unsafe(\`SELECT * FROM items WHERE name = '\${name}'\`));
-}
-//// lib/db.ts
-import postgres from 'postgres';
-export const sql = postgres(process.env.DATABASE_URL!);`],
-  ['Next.js server action with form data', null, `//// app/actions.ts
-'use server';
-import { pool } from './db';
-export async function addItem(formData: FormData) {
-  const name = formData.get('name') as string;
-  await pool.query(\`INSERT INTO items (name) VALUES ('\${name}')\`);
-}
-//// app/db.ts
-import { Pool } from 'pg';
-export const pool = new Pool();`],
   ['tRPC procedure with a free text', null, `//// src/router.ts
 import { initTRPC } from '@trpc/server';
 import { z } from 'zod';

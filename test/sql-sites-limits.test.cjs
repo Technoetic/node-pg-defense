@@ -94,6 +94,24 @@ test('a budget for each start ends one handler and not the others', () => {
   assert.ok(out.sites.some((s) => s.value === 'req.query.z' && s.level === 'first'));
 });
 
+test('a caller that was stopped at a limit does not count as a known one', () => {
+  const long = rep(400, (i) => `n += req.query.a${i};\n`);
+  const callers = (name) => `const app = require('express')();\nconst { ${name} } = require('./db');\napp.get('/a', () => ${name}('id'));\napp.get('/b', async (req) => {\nlet n = 0;\n${long}await ${name}(req.query.sort);\n});\n`;
+  const db = "const pool = new (require('pg').Pool)();\n";
+  const files = {
+    'next to SQL': [js(`${db}exports.list = (column) => pool.query('SELECT * FROM t ORDER BY ' + column);\n`, 'src/db.js'), js(callers('list'))],
+    'one call away from SQL': [js(`${db}const run = (text) => pool.query(text);\nexports.list = (column) => run('SELECT * FROM t ORDER BY ' + column);\n`, 'src/db.js'), js(callers('list'))],
+    'the whole text': [js(`${db}exports.run = (text) => pool.query(text);\n`, 'src/db.js'), js(callers('run'))],
+  };
+  for (const [name, list] of Object.entries(files)) {
+    assert.deepEqual(levels(run(list)), ['first'], name);
+    const out = run(list, { limits: { rootSteps: 300 } });
+    assert.deepEqual(out.problems, [{ file: 'src/a.js', reason: 'stopped_at_limit' }], name);
+    // One caller passes fixed text. What the other one passes was not seen, so the place is not settled.
+    assert.deepEqual(out.sites.map((s) => [s.file, s.level]), [['src/db.js', 'check']], name);
+  }
+});
+
 test('small budgets end in problems, never in an exception', () => {
   const file = GROWING['handlers in one file'](300);
   for (const limits of [{ steps: 0 }, { steps: 1 }, { steps: 50 }, { rootSteps: 0 }, { rootSteps: 1 }, { rootSteps: 5 }, { steps: 200, rootSteps: 10 }]) {

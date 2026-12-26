@@ -164,41 +164,6 @@ app.get('/', (req, res) => {
   pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> first | req.query.s | ORDER BY
 });
 
-=== 06 a page of Next.js that has params only
---- app/[id]/page.tsx
-import { pool } from '../../lib/pool';
-export default async function Page({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
-  await pool.query(`SELECT * FROM t WHERE id = ${id}`); //> first | id | a condition
-  return null;
-}
---- lib/pool.ts
-import { Pool } from 'pg';
-export const pool = new Pool();
-
-=== 06 a route handler of Next.js with params as the second argument
---- app/api/[id]/route.js
-import { pool } from '../../../lib/pool';
-export async function GET(request, { params }) {
-  const { id } = await params;
-  return Response.json(await pool.query(`SELECT * FROM t WHERE id = ${id}`)); //> first | id | a condition
-}
---- lib/pool.js
-import { Pool } from 'pg';
-export const pool = new Pool();
-
-=== 06 a server action of Next.js
---- app/actions.ts
-'use server';
-import { pool } from '../lib/pool';
-export async function create(formData: FormData) {
-  const name = formData.get('name');
-  await pool.query(`INSERT INTO t (name) VALUES ('${name}')`); //> first | name | a value between quotes
-}
---- lib/pool.ts
-import { Pool } from 'pg';
-export const pool = new Pool();
-
 === 07 a value that must be in the list when it is there
 --- a.js
 %app
