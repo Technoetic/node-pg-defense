@@ -1882,9 +1882,6 @@ export async function addItem(formData: FormData) {
 //// app/db.ts
 import { Pool } from 'pg';
 export const pool = new Pool();`],
-];
-
-const OPEN = [
   ['event emitter as audit log', 'GET /?name={Q}', `const { EventEmitter } = require('node:events');
 const bus = new EventEmitter();
 bus.on('search', (term, done) => { pool.query(\`INSERT INTO audit (note) VALUES ('\${term}')\`).then(() => done(), done); });
@@ -1912,18 +1909,6 @@ app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \$
   if (!Number.isInteger(size)) return res.sendStatus(400);
   res.json((await pool.query(\`SELECT * FROM items LIMIT \${req.query.size}\`)).rows);
 });`],
-  ['async check without await', 'GET /?sort={B}', `const isColumn = async (c) => ['id', 'name'].includes(c);
-app.get('/', async (req, res) => {
-  const { sort } = req.query;
-  if (!isColumn(sort)) return res.sendStatus(400);
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${sort}\`)).rows);
-});`],
-  ['checks the first of several', 'GET /?sort=id&sort=(select boom())', `const ALLOWED = ['id', 'name'];
-app.get('/', async (req, res) => {
-  const list = [].concat(req.query.sort);
-  if (!ALLOWED.includes(list[0])) return res.sendStatus(400);
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${list.join(', ')}\`)).rows);
-});`],
   ['lodash pick, map and join', { m: 'POST', u: '/', b: { cols: ['{B}'] } }, `const _ = require('lodash');
 app.post('/', async (req, res) => {
   const cols = _.join(_.map(_.get(req, 'body.cols', ['id']), _.trim), ', ');
@@ -1941,6 +1926,38 @@ app.get('/', async (req, res) => { res.json((await pool.query(list({ sort: req.q
 app.get('/items', async (req, res) => { res.json(await db.items.where(req.query.where)); });`],
   ['delay with setTimeout and arguments', 'GET /?name={Q}', `const audit = (note, next) => { pool.query("INSERT INTO audit (note) VALUES ('" + note + "')").catch(next); };
 app.get('/', (req, res, next) => { setTimeout(audit, 1, req.query.name, next); });`],
+  ['toPrimitive of an own class', 'GET /?sort={B}', `class Sql { constructor(s) { this.s = s; } [Symbol.toPrimitive]() { return this.s; } }
+app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ' + new Sql('ORDER BY ' + req.query.sort))).rows); });`],
+  ['text decoder', { m: 'POST', u: '/', b: { data: [39, 124, 124, 98, 111, 111, 109, 40, 41, 124, 124, 39] } }, `app.post('/', async (req, res) => {
+  const name = new TextDecoder().decode(Uint8Array.from(req.body.data));
+  res.json((await pool.query(\`SELECT * FROM items WHERE name = '\${name}'\`)).rows);
+});`],
+  ['String.fromCharCode', 'GET /?codes=39,124,124,98,111,111,109,40,41,124,124,39', `app.get('/', async (req, res) => {
+  const name = String.fromCharCode(...req.query.codes.split(',').map(Number));
+  res.json((await pool.query(\`SELECT * FROM items WHERE name = '\${name}'\`)).rows);
+});`],
+  ['WeakMap with the request as key', 'GET /?sort={B}', `const seen = new WeakMap();
+app.use((req, res, next) => { seen.set(req, { sort: req.query.sort }); next(); });
+app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + seen.get(req).sort)).rows); });`],
+  ['iterator of an own class', 'GET /?name={Q}', `class Filters { constructor(q) { this.q = q; } *[Symbol.iterator]() { for (const k of ['name', 'status']) if (this.q[k]) yield \`\${k} = '\${this.q[k]}'\`; } }
+app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items WHERE ' + [...new Filters(req.query)].join(' AND '))).rows); });`],
+  ['Object.defineProperty on the request', 'GET /?sort={B}', `app.use((req, res, next) => { Object.defineProperty(req, 'order', { get: () => req.query.sort }); next(); });
+app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + req.order)).rows); });`],
+];
+
+const OPEN = [
+  ['async check without await', 'GET /?sort={B}', `const isColumn = async (c) => ['id', 'name'].includes(c);
+app.get('/', async (req, res) => {
+  const { sort } = req.query;
+  if (!isColumn(sort)) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${sort}\`)).rows);
+});`],
+  ['checks the first of several', 'GET /?sort=id&sort=(select boom())', `const ALLOWED = ['id', 'name'];
+app.get('/', async (req, res) => {
+  const list = [].concat(req.query.sort);
+  if (!ALLOWED.includes(list[0])) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${list.join(', ')}\`)).rows);
+});`],
   ['NestJS own parameter decorator', null, `//// src/tenant.decorator.ts
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 export const Tenant = createParamDecorator((_: unknown, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().headers['x-tenant']);
@@ -2006,16 +2023,6 @@ app.get('/', async (req, res) => {
   if (!col) return res.sendStatus(400);
   res.json((await pool.query(\`SELECT * FROM items ORDER BY \${col} \${dir}\`)).rows);
 });`],
-  ['toPrimitive of an own class', 'GET /?sort={B}', `class Sql { constructor(s) { this.s = s; } [Symbol.toPrimitive]() { return this.s; } }
-app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ' + new Sql('ORDER BY ' + req.query.sort))).rows); });`],
-  ['text decoder', { m: 'POST', u: '/', b: { data: [39, 124, 124, 98, 111, 111, 109, 40, 41, 124, 124, 39] } }, `app.post('/', async (req, res) => {
-  const name = new TextDecoder().decode(Uint8Array.from(req.body.data));
-  res.json((await pool.query(\`SELECT * FROM items WHERE name = '\${name}'\`)).rows);
-});`],
-  ['String.fromCharCode', 'GET /?codes=39,124,124,98,111,111,109,40,41,124,124,39', `app.get('/', async (req, res) => {
-  const name = String.fromCharCode(...req.query.codes.split(',').map(Number));
-  res.json((await pool.query(\`SELECT * FROM items WHERE name = '\${name}'\`)).rows);
-});`],
   ['field and direction from one split', 'GET /?sort=name_(select boom())', `const FIELDS = ['id', 'name'];
 app.get('/', async (req, res) => {
   const [field, dir = 'asc'] = req.query.sort.split('_');
@@ -2034,13 +2041,6 @@ app.get('/', async (req, res) => {
   if (!['name', 'status'].includes(column)) return res.sendStatus(400);
   res.json((await pool.query(\`SELECT * FROM items WHERE \${column} = '\${value}'\`)).rows);
 });`],
-  ['WeakMap with the request as key', 'GET /?sort={B}', `const seen = new WeakMap();
-app.use((req, res, next) => { seen.set(req, { sort: req.query.sort }); next(); });
-app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + seen.get(req).sort)).rows); });`],
-  ['iterator of an own class', 'GET /?name={Q}', `class Filters { constructor(q) { this.q = q; } *[Symbol.iterator]() { for (const k of ['name', 'status']) if (this.q[k]) yield \`\${k} = '\${this.q[k]}'\`; } }
-app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items WHERE ' + [...new Filters(req.query)].join(' AND '))).rows); });`],
-  ['Object.defineProperty on the request', 'GET /?sort={B}', `app.use((req, res, next) => { Object.defineProperty(req, 'order', { get: () => req.query.sort }); next(); });
-app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + req.order)).rows); });`],
 ];
 
 // One line between the reading of the query and its use in ORDER BY. s is req.query.s and t is req.query.t.
@@ -2349,19 +2349,19 @@ s = (console.log(s), s);
 s = await s;
 if (!s.split(',').every(async (c) => ['id'].includes(c))) return;
 const x = Reflect.apply((a) => a, null, [s]); s = x;
-`.trim().split('\n');
-
-const OPEN_LINES = String.raw`
 s = new Set([s]).values().next().value;
 s = [s].toString();
-const [a, b] = s.split(' '); if (!/^\w+$/.test(a)) return; s = a + ' ' + b;
-const [a, b] = s.split('.'); if (!['i'].includes(a)) return; s = a + '.' + b;
-const a = s.split('.'); if (a.length !== 2 || a[0] !== 'i') return; s = a.join('.');
 const x = (function* () { yield s; })().next().value; s = x;
 const x = await new Promise((resolve) => setTimeout(resolve, 1, s)); s = x;
 const x = [s].entries().next().value[1]; s = x;
 const x = new Error(s); s = x.message;
 const x = Function.prototype.call.call((a) => a, null, s); s = x;
+`.trim().split('\n');
+
+const OPEN_LINES = String.raw`
+const [a, b] = s.split(' '); if (!/^\w+$/.test(a)) return; s = a + ' ' + b;
+const [a, b] = s.split('.'); if (!['i'].includes(a)) return; s = a + '.' + b;
+const a = s.split('.'); if (a.length !== 2 || a[0] !== 'i') return; s = a.join('.');
 `.trim().split('\n');
 
 const inRoute = (line) => `app.get('/', async (req, res) => {
