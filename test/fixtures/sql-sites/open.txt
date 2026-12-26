@@ -253,33 +253,6 @@ export async function create(formData: FormData) {
 import { Pool } from 'pg';
 export const pool = new Pool();
 
-=== 07 a value that must be in the list when it is there
---- a.js
-%app
-app.get('/', async (req, res) => {
-  const { s } = req.query;
-  if (s !== undefined && !['a'].includes(s)) return res.status(400).end();
-  await pool.query('SELECT * FROM t' + (s ? ' ORDER BY ' + s : '')); //> low | s | ORDER BY
-});
-
-=== 07 a value that must be in the list when it is there, with a default
---- a.js
-%app
-app.get('/', async (req, res) => {
-  const s = req.query.s;
-  if (s && !['a'].includes(s)) return res.end();
-  await pool.query(`SELECT * FROM t ORDER BY ${s || 'id'}`); //> low | s || "id" | ORDER BY
-});
-
-=== 07 if and else if with fixed values, and a return for the rest
---- a.js
-%app
-app.get('/', async (req, res) => {
-  const s = req.query.s;
-  if (s === 'a') { /* fine */ } else if (s === 'b') { /* fine */ } else { return res.end(); }
-  await pool.query('SELECT * FROM t ORDER BY ' + s); //> low | s | ORDER BY
-});
-
 === 08 assert() of a check
 --- a.js
 %app

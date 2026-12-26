@@ -341,3 +341,81 @@ app.get('/', async (req, res) => {
   if (typeof req.query.a !== 'string' || req.query.a.length > 100) return res.end();
   res.json(await pool.query(`SELECT * FROM t WHERE a = '${req.query.a}'`)); //> first | req.query.a | a value between quotes
 });
+
+=== a value that must be in the list when it is there
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { s } = req.query;
+  if (s !== undefined && !['a'].includes(s)) return res.status(400).end();
+  await pool.query('SELECT * FROM t' + (s ? ' ORDER BY ' + s : '')); //> low | s | ORDER BY
+});
+
+=== a value that must be in the list when it is there, with a default
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const s = req.query.s;
+  if (s && !['a'].includes(s)) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${s || 'id'}`); //> low | s || "id" | ORDER BY
+});
+
+=== if and else if with fixed values, and a return for the rest
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const s = req.query.s;
+  if (s === 'a') { /* fine */ } else if (s === 'b') { /* fine */ } else { return res.end(); }
+  await pool.query('SELECT * FROM t ORDER BY ' + s); //> low | s | ORDER BY
+});
+
+=== a check that runs when the value is there, in other words
+--- a.js
+%app
+const LIST = ['name', 'id'];
+app.get('/', async (req, res) => {
+  const { a, b, c, d } = req.query;
+  if (a != null) { if (!LIST.includes(a)) return res.end(); }
+  await pool.query('SELECT * FROM t ORDER BY ' + (a ?? 'id')); //> low | a ?? "id" | ORDER BY
+  if ('b' in req.query && !LIST.includes(b)) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + b); //> low | b | ORDER BY
+  if (typeof c === 'string' && !LIST.includes(c)) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + c); //> first | c | ORDER BY
+  if (a && !LIST.includes(d)) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + d); //> first | d | ORDER BY
+});
+
+=== a flag or an error text that a check sets
+--- check.js
+exports.problem = (s) => {
+  if (!['name', 'id'].includes(s)) return 'unknown column ' + s;
+  return null;
+};
+--- a.js
+%app
+const { problem } = require('./check');
+app.get('/', async (req, res) => {
+  const { a, b, c } = req.query;
+  let ok = true;
+  if (!['name', 'id'].includes(a)) ok = false;
+  if (!/^\w+$/.test(b)) ok = false;
+  await pool.query('SELECT * FROM t ORDER BY ' + a); //> first | a | ORDER BY
+  if (!ok) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + a + ', ' + b); //> low | a | ORDER BY ;; low | b | ORDER BY
+  const error = problem(c);
+  await pool.query('SELECT * FROM t ORDER BY ' + c); //> first | c | ORDER BY
+  if (error) throw new Error(error);
+  await pool.query('SELECT * FROM t ORDER BY ' + c); //> low | c | ORDER BY
+});
+
+=== two variables that are set in the same branches
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  let column = req.query.a;
+  let error;
+  if (['name', 'id'].includes(req.query.b)) column = req.query.b; else error = 'bad';
+  await pool.query('SELECT * FROM t ORDER BY ' + column); //> first | column | ORDER BY
+  if (error) return res.end(error);
+  await pool.query('SELECT * FROM t ORDER BY ' + column); //> low | column | ORDER BY
+});

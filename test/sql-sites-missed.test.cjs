@@ -2260,10 +2260,19 @@ s = !t ? s : 'id';
 s = (console.log(s), s);
 s = await s;
 if (!s.split(',').every(async (c) => ['id'].includes(c))) return;
+if (s.match(/^\w+$/) === undefined) return;
+if (typeof s === 'string' && !['i'].includes(s)) return;
+if (t && !['i'].includes(s)) return;
+if (!s) return;
+if (s === undefined) return;
+if (s === 'i') {} else if (t === 'j') {} else return;
+let bad; if (!['i'].includes(s)) bad = null; if (bad) return;
+let bad = false; if (t) { if (!['i'].includes(s)) bad = true; } if (bad) return;
+const ok = (v) => { if (!['i'].includes(v)) return undefined; return true; }; if (ok(s) === false) return;
+const u = typeof s === 'string' ? s : 'i'; if (!['i'].includes(u)) return;
 `.trim().split('\n');
 
 const OPEN_LINES = String.raw`
-if (s.match(/^\w+$/) === undefined) return;
 s = Object.entries(req.query).reduce((o, [k, v]) => { o[k] = v; return o; }, { s: 'id' }).s;
 s = new Set([s]).values().next().value;
 s = [s].toString();
