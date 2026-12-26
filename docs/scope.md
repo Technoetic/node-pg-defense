@@ -19,6 +19,7 @@
 - `package.json`의 실행, 선택, 피어 의존성에 다음 가운데 하나가 있어야 합니다: `pg`, `postgres`, `pg-promise`, `slonik`, `@neondatabase/serverless`, `@prisma/adapter-pg`, `pg-native`, `@mikro-orm/postgresql`, `@sequelize/postgres`. 또는 Prisma 설정의 데이터소스가 PostgreSQL이어야 합니다.
 - 둘 다 아니면 `MISSING_PG_EVIDENCE` 오류로 멈춥니다. 여러 패키지로 나뉜 저장소에서는 SQL이 든 공용 패키지가 여기에 걸릴 수 있습니다. 그런 패키지는 아직 검사하지 못합니다.
 - 자체 `package.json`이 있는 하위 폴더는 다른 패키지로 보고 읽지 않습니다. 보고서에 이름이 나오니 따로 검사하세요.
+- Git이 무시하는 폴더를 고르면 읽을 파일이 하나도 없어서 `NOTHING_TO_READ` 오류로 멈춥니다. 그 폴더에서 `git check-ignore -v package.json`을 실행하면 어느 규칙 때문인지 나옵니다.
 - 자동 수정은 `pg`의 출처가 확실할 때만 합니다. 상위 워크스페이스, `overrides`, 잠금 파일이 다른 패키지를 가리키면 고치지 않고 경고만 남깁니다.
 
 ## 읽는 파일
@@ -37,10 +38,23 @@ Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다.
 - 점으로 시작하는 폴더. `.github/workflows`, `.github/codeql`, `.semgrep`의 YAML과 JSON만 읽습니다. `.devcontainer/`, `.config/` 같은 나머지 폴더는 보고서의 `Not read` 줄에 이름이 나옵니다.
 - `.env` 파일. 이름만 알려 주고 열지 않습니다.
 - `node_modules`와 빌드 결과(`dist`, `build`, `out`, `coverage`, `generated`, `target`, `vendor`, `bower_components`)
-- 심볼릭 링크, 압축된 JavaScript(`*.min.js`), TypeScript 선언 파일(`*.d.ts`)
+- Git 작업 폴더에서는 하위 모듈(submodule)과 자기 `.git`이 있는 하위 폴더. SQL이 들어 있어도 읽지 않고 `Not read` 줄에 이름만 나옵니다. 따로 검사하세요.
+- 심볼릭 링크(폴더를 가리키는 것도 포함), 압축된 JavaScript(`*.min.js`), TypeScript 선언 파일(`*.d.ts`)
 - 4 MiB를 넘는 파일, UTF-8이 아닌 파일, 바이너리 파일. `Skipped` 줄에 이유와 함께 나옵니다.
+- 권한이 없어 열지 못한 폴더, Git 목록에는 있지만 디스크에 없는 파일. 나머지는 그대로 검사하고 `Skipped` 줄에 나옵니다.
+
+`Skipped`에 나온 것이 있으면 `--fail-on-incomplete`가 종료 코드 3으로 끝납니다. `Not read`에만 나온 것은 종료 코드를 바꾸지 않습니다.
 
 파일이 15,000개를 넘거나 합이 64 MiB를 넘으면 검사를 멈춥니다. 더 작은 패키지를 고르세요.
+
+## 고친 파일에서 남지 않는 것
+
+`apply`와 `restore`는 새 내용을 임시 파일에 다 쓴 다음 원래 파일과 바꿔치기합니다. 쓰는 도중에 멈춰도 반만 쓴 파일이 남지 않습니다. `restore`는 내용을 바이트까지 되돌리지만, 파일에 붙은 다음 것은 `apply`에서 이미 없어지고 `restore`로도 돌아오지 않습니다.
+
+- **Windows**: 그 파일에만 따로 준 권한은 없어지고 폴더의 권한을 물려받습니다. 숨김과 시스템 속성도 없어집니다.
+- **macOS와 Linux**: 읽기, 쓰기, 실행 권한은 그대로 둡니다. 소유자, 그룹, ACL은 옮기지 않습니다.
+
+이런 파일이 있으면 `apply` 전에 적어 두었다가 다시 설정하세요. Windows에서는 `icacls <파일>`과 `attrib <파일>`로 볼 수 있습니다.
 
 ## 버전을 견주는 범위
 

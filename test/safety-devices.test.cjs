@@ -9,6 +9,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const lib = path.resolve(__dirname, '../lib/workspace.cjs');
 const { scanProject, atomicApply, editBlocker, restoreLatest, digest, sizeLimit } = require(lib);
+const { nextLegalStepsFor } = require('../scripts/pg-defense.cjs');
 
 const state = '.node-pg-defense';
 const read = (root, rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -61,7 +62,8 @@ function refusal(fn) {
 
 // Runs apply or restore in a process that dies at the nth source file: the new text is in its
 // temporary file, the source is not replaced yet and no finally block runs, as after a kill or a
-// power cut. The lock that stays is removed by hand, as the README tells the user to do.
+// power cut. With n = 0 it dies before there is a journal. The lock that stays is removed by hand, as
+// the next steps of LOCK_PRESENT say.
 function stopByForce(root, n, call, ...args) {
   const script = [
     "const fs = require('node:fs');",
@@ -69,7 +71,7 @@ function stopByForce(root, n, call, ...args) {
     'const rename = fs.renameSync;',
     'let seen = 0;',
     'fs.renameSync = (from, to) => {',
-    '  if (!to.includes(state) && ++seen === n) process.exit(77);',
+    '  if (n === 0 || (!to.includes(state) && ++seen === n)) process.exit(77);',
     '  rename(from, to);',
     '};',
     'require(lib)[call](...args);',
@@ -200,6 +202,22 @@ test('apply that cannot save a backup leaves the project as it was', (t) => {
   assert.ok(atomicApply(root, edits('src/a.js', 'src/b.js')));
 });
 
+test('apply without an edit reports an unfinished change set and otherwise creates nothing', (t) => {
+  const root = project(t, olds('src/a.js', 'src/b.js'));
+  assert.equal(atomicApply(root, []), null);
+  assert.ok(!fs.existsSync(path.join(root, state)));
+
+  // After a stop the next run can find nothing left to edit, but the change set is not finished.
+  stopByForce(root, 2, 'atomicApply', edits('src/a.js', 'src/b.js'));
+  const [id] = sets(root);
+  const err = refusal(() => atomicApply(root, []));
+  assert.equal(err.code, 'UNFINISHED_CHANGESET');
+  assert.ok(err.message.includes(id), err.message);
+  assert.equal(restoreLatest(root).transaction, id);
+  assert.equal(atomicApply(root, []), null);
+  assert.deepEqual(texts(root, 'src/a.js', 'src/b.js'), ['old src/a.js', 'old src/b.js']);
+});
+
 test('files changed since the analysis stop apply, and all of them are named', (t) => {
   const all = ['src/a.js', 'src/b.js', 'src/c.js'];
   const root = project(t, olds(...all));
@@ -225,11 +243,46 @@ test('a second file that cannot be replaced takes the first one back', (t) => {
     if (path.basename(to) === 'b.js') throw Object.assign(new Error('in use'), { code: 'EBUSY' });
     return rename(from, to);
   });
-  assert.equal(refusal(() => atomicApply(root, edits('src/a.js', 'src/b.js'))).code, 'EBUSY');
+  const err = refusal(() => atomicApply(root, edits('src/a.js', 'src/b.js')));
+  assert.equal(err.code, 'EBUSY');
+  assert.match(err.message, /^Apply stopped at src\/b\.js \(in use\)\. .*taken back, so no file is changed\.$/);
   mock.mock.restore();
   assert.deepEqual(texts(root, 'src/a.js', 'src/b.js'), ['old src/a.js', 'old src/b.js']);
   assert.deepEqual(leftovers(root, 'src'), []);
   assert.equal(restoreLatest(root).count, 0);
+});
+
+// A rename that fails as on Windows when another program holds the target open.
+function holdOpen(t, ...names) {
+  const rename = fs.renameSync;
+  const mock = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (!names.includes(path.basename(to))) return rename(from, to);
+    const text = `EBUSY: resource busy or locked, rename '${from}' -> '${to}'`;
+    throw Object.assign(new Error(text), { code: 'EBUSY', syscall: 'rename' });
+  });
+  return () => mock.mock.restore();
+}
+
+test('a stopped apply names the file and the cause, also when its edits cannot be taken back', (t) => {
+  const all = ['src/a.js', 'src/b.js'];
+  const root = project(t, olds(...all));
+  const release = holdOpen(t, 'b.js');
+  const { message } = refusal(() => atomicApply(root, edits(...all)));
+  release();
+  assert.match(message, /^Apply stopped at src\/b\.js \(EBUSY: resource busy or locked[^)]*\)\. /);
+  // The full paths and the name of the temporary file tell the user nothing.
+  assert.doesNotMatch(message, /\.tmp|->/);
+
+  // The first file is edited, and then the user saves it: it cannot be taken back.
+  const done = whileWriting(t, 2, () => write(root, { 'src/a.js': 'text of the user' }));
+  const hold = holdOpen(t, 'b.js');
+  const err = refusal(() => atomicApply(root, edits(...all)));
+  hold();
+  done();
+  assert.equal(err.code, 'UNFINISHED_CHANGESET');
+  assert.deepEqual(err.files, ['src/a.js']);
+  assert.match(err.message, /^Apply stopped at src\/b\.js \(EBUSY: .*taken back: src\/a\.js \(edited after apply\)$/);
+  assert.deepEqual(texts(root, ...all), ['text of the user', 'old src/b.js']);
 });
 
 // --- Files that must not be replaced -----------------------------------------------------------
@@ -418,6 +471,65 @@ test('apply and restore change nothing while another run holds the lock', (t) =>
   assert.ok(!stateFiles(root).includes('writer.lock'), 'a refused run gives the lock back');
 });
 
+test('a run that is refused names the lock file and what stands in it', (t) => {
+  const root = project(t, olds('src/a.js', 'src/b.js'));
+  const lock = path.join(root, state, 'writer.lock');
+  let during;
+  const done = whileWriting(t, 1, () => {
+    during = refusal(() => restoreLatest(root));
+  });
+  const id = atomicApply(root, edits('src/a.js'));
+  done();
+  assert.equal(during.code, 'LOCK_PRESENT');
+  const owner = `names apply, change set ${id}, process ${process.pid}, host ${os.hostname()}. Nothing was changed.`;
+  assert.ok(during.message.endsWith('.node-pg-defense/writer.lock ' + owner), during.message);
+  assert.ok(during.message.length <= 300);
+  assert.doesNotMatch(during.message, /README/);
+
+  const locks = {
+    '{"pid":1,"host":"other"}': 'names process 1, host other.', // written by v0.31.0
+    '{"pid":12,"host":"other","command":"restore"}': 'names restore, process 12, host other.',
+    // Cut short by a stop, or not written by this tool: nothing of it is repeated.
+    '': 'does not say which one.',
+    '{"pid":12,"ho': 'does not say which one.',
+    null: 'does not say which one.',
+    '{"pid":"12; rm","host":"a\\u001b[2J b","command":"rm","transaction":"../../x"}': 'does not say which one.',
+  };
+  for (const [text, expected] of Object.entries(locks)) {
+    fs.writeFileSync(lock, text);
+    const { message } = refusal(() => restoreLatest(root));
+    assert.ok(message.endsWith('writer.lock ' + expected + ' Nothing was changed.'), message);
+  }
+  fs.unlinkSync(lock);
+  fs.mkdirSync(lock);
+  assert.match(refusal(() => restoreLatest(root)).message, /does not say which one/);
+});
+
+test('the printed steps after a killed apply keep an older, finished change set', (t) => {
+  const steps = nextLegalStepsFor('LOCK_PRESENT').join(' ');
+  assert.match(steps, /Only after it has ended, delete .*writer\.lock and run .* apply .* again\. Run restore only if/);
+  const all = ['src/a.js', 'src/b.js', 'src/c.js'];
+  // Stopped before there is a journal, in the middle, and at the last file.
+  for (const stop of [0, 1, 2]) {
+    const root = project(t, olds(...all));
+    const finished = atomicApply(root, edits('src/a.js'));
+    const change = edits('src/b.js', 'src/c.js');
+    stopByForce(root, stop, 'atomicApply', change); // This also deletes the lock.
+    let id;
+    try {
+      id = atomicApply(root, change);
+    } catch (err) {
+      assert.equal(err.code, 'UNFINISHED_CHANGESET');
+      assert.notEqual(restoreLatest(root).transaction, finished);
+      id = atomicApply(root, change);
+    }
+    assert.deepEqual(texts(root, ...all), all.map((p) => 'new ' + p), 'stop ' + stop);
+    assert.equal(restoreLatest(root).transaction, id);
+    assert.equal(restoreLatest(root).transaction, finished);
+    assert.deepEqual(texts(root, ...all), Object.values(olds(...all)));
+  }
+});
+
 test('a folder that only has the name of the change history is not used', (t) => {
   const marker = '# node-pg-defense local change history\n*\n';
   const refused = (prepare) => {
@@ -431,6 +543,14 @@ test('a folder that only has the name of the change history is not used', (t) =>
   refused((dir) => write(dir, { 'notes.txt': 'not ours' }));
   refused((dir) => write(dir, { '.gitignore': marker.replace('*', '#') }));
   refused((dir) => write(dir, { '.gitignore': marker + '!keep\n' }));
+  // A short marker is completed only where it is the beginning of ours and stands alone.
+  refused((dir) => write(dir, { '.gitignore': '*\n' }));
+  refused((dir) => write(dir, { '.gitignore': '', 'notes.txt': 'not ours' }));
+  refused((dir, root) => {
+    write(root, { 'empty.txt': '' });
+    fs.mkdirSync(dir);
+    fs.linkSync(path.join(root, 'empty.txt'), path.join(dir, '.gitignore'));
+  });
   refused((dir) => fs.writeFileSync(dir, 'a file'));
   refused((dir, root) => {
     const other = path.join(path.dirname(root), 'other');
@@ -444,6 +564,22 @@ test('a run that stopped right after it created the state folder does not block 
   fs.mkdirSync(path.join(root, state));
   assert.ok(atomicApply(root, edits('src/a.js')));
   assert.equal(restoreLatest(root).count, 1);
+});
+
+test('a marker that was cut short by a stop is completed', (t) => {
+  const root = project(t, olds('src/a.js'));
+  const marker = path.join(root, state, '.gitignore');
+  atomicApply(root, edits('src/a.js'));
+  restoreLatest(root);
+  const full = fs.readFileSync(marker, 'utf8');
+  for (const length of [0, 1, full.length - 1]) {
+    for (const run of [() => atomicApply(root, edits('src/a.js')), () => restoreLatest(root)]) {
+      fs.rmSync(path.join(root, state), { recursive: true });
+      write(root, { [state + '/.gitignore']: full.slice(0, length), 'src/a.js': 'old src/a.js' });
+      run();
+      assert.equal(fs.readFileSync(marker, 'utf8'), full);
+    }
+  }
 });
 
 test('Git does not offer the backup copies for a commit', (t) => {
@@ -521,6 +657,72 @@ test('a file that the user saves while restore is running keeps the text of the 
   done();
   assert.deepEqual(texts(root, ...all), ['old src/a.js', 'text of the user']);
   write(root, { 'src/b.js': 'new src/b.js' });
+  assert.equal(restoreLatest(root).count, 1);
+  assert.deepEqual(texts(root, ...all), Object.values(olds(...all)));
+});
+
+test('a restore that stops in the middle says where, why and how far it got', (t) => {
+  const all = ['src/a.js', 'src/b.js', 'src/c.js'];
+  const root = project(t, olds(...all));
+  atomicApply(root, edits(...all));
+  let release = holdOpen(t, 'b.js');
+  const err = refusal(() => restoreLatest(root));
+  release();
+  assert.equal(err.code, 'UNFINISHED_CHANGESET');
+  assert.deepEqual(err.files, ['src/b.js']);
+  assert.match(
+    err.message,
+    /^Restore stopped at src\/b\.js \(EBUSY: resource busy or locked[^)]*\); 1 of 3 file\(s\) have their original text\. Run restore again\.$/,
+  );
+  assert.deepEqual(texts(root, ...all), ['old src/a.js', 'new src/b.js', 'new src/c.js']);
+
+  // The journal can be held open as well. Its first writing comes before the first source.
+  release = holdOpen(t, 'journal.json');
+  const { message } = refusal(() => restoreLatest(root));
+  release();
+  assert.match(message, /^Restore stopped at its journal \(EBUSY: .*; 1 of 3 file\(s\) have/);
+  assert.equal(restoreLatest(root).count, 2);
+  assert.deepEqual(texts(root, ...all), Object.values(olds(...all)));
+});
+
+test('a file that cannot be read stops restore before anything is written, with the cause', (t) => {
+  const all = ['src/a.js', 'src/b.js'];
+  const root = project(t, olds(...all));
+  atomicApply(root, edits(...all));
+  const before = snapshot(root);
+  const readFile = fs.readFileSync;
+  const mock = t.mock.method(fs, 'readFileSync', (p, ...rest) => {
+    if (path.basename(String(p)) !== 'b.js') return readFile(p, ...rest);
+    throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY', syscall: 'open' });
+  });
+  const err = refusal(() => restoreLatest(root));
+  mock.mock.restore();
+  assert.equal(err.code, 'UNFINISHED_CHANGESET');
+  assert.match(err.message, /^Restore conflict, nothing was changed: src\/b\.js \(EBUSY: resource busy or locked[^)']*\)$/);
+  assert.deepEqual(snapshot(root), before);
+  assert.equal(restoreLatest(root).count, 2);
+});
+
+test('a file that was deleted after apply can be put back from the backup named in the error', (t) => {
+  const all = ['src/a.js', 'src/b.js', 'lib/c.js'];
+  const root = project(t, olds(...all));
+  atomicApply(root, edits(...all));
+  fs.unlinkSync(path.join(root, 'src/b.js'));
+  fs.rmSync(path.join(root, 'lib'), { recursive: true });
+  const before = snapshot(root);
+  const err = refusal(() => restoreLatest(root));
+  assert.equal(err.code, 'FILE_MISSING');
+  assert.deepEqual(err.files, ['src/b.js', 'lib/c.js']);
+  assert.deepEqual(snapshot(root), before);
+
+  // Do what the next steps say, with the paths from the message only.
+  assert.match(nextLegalStepsFor(err.code).join(' '), /copy the \.bak file named in the error .* run restore again/);
+  const named = [...err.message.matchAll(/([\w/.]+) \(missing or renamed; its text before apply is in ([^)]+)\)/g)];
+  assert.deepEqual(named.map((m) => m[1]), err.files);
+  for (const [, file, backup] of named) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.copyFileSync(path.join(root, backup), path.join(root, file));
+  }
   assert.equal(restoreLatest(root).count, 1);
   assert.deepEqual(texts(root, ...all), Object.values(olds(...all)));
 });
