@@ -135,60 +135,6 @@ app.get('/', async (req, res) => {
   await pool.query('SELECT * FROM t ORDER BY ' + parts.join(', ')); //> first | parts | ORDER BY
 });
 
-=== 04 a variable of the module that a request writes
---- a.js
-%app
-let current = 'id';
-app.post('/s', (req, res) => { current = req.body.sort; res.end(); });
-app.get('/', async (req, res) => {
-  await pool.query('SELECT * FROM t ORDER BY ' + current); //> first | current | ORDER BY
-});
-
-=== 04 an object of the module that a request writes
---- a.js
-%app
-const cache = {};
-app.post('/s', (req, res) => { cache.sort = req.body.sort; res.end(); });
-app.get('/', async (req, res) => {
-  await pool.query('SELECT * FROM t ORDER BY ' + cache.sort); //> first | cache.sort | ORDER BY
-});
-
-=== 04 a Map of the module that a request fills
---- a.js
-%app
-const names = new Map();
-app.post('/', (req, res) => { names.set(req.body.id, req.body.name); res.end(); });
-app.get('/', async (req, res) => {
-  await pool.query("SELECT * FROM t WHERE a = '" + names.get(req.query.id) + "'"); //> first | names.get(req.query.id) | a value between quotes
-});
-
-=== 04 a list of the module that a request fills
---- a.js
-%app
-const names = [];
-app.post('/', (req, res) => { names.push(req.body.name); res.end(); });
-app.get('/', async (req, res) => {
-  for (const n of names) await pool.query("SELECT * FROM t WHERE a = '" + n + "'"); //> first | n | a value between quotes
-});
-
-=== 04 a field of an object that a request writes
---- a.js
-%app
-class R { setSort(s) { this.sort = s; } list() { return pool.query('SELECT * FROM t ORDER BY ' + this.sort); } } //> first | this.sort | ORDER BY
-const r = new R();
-app.post('/', (req, res) => { r.setSort(req.body.s); res.end(); });
-app.get('/', async (req, res) => { res.json(await r.list()); });
-
-=== 04 a queue that a request fills and a timer empties
---- a.js
-%app
-let queue = [];
-app.post('/', (req, res) => { queue.push({ name: req.body.name }); res.end(); });
-setInterval(async () => {
-  const batch = queue; queue = [];
-  for (const b of batch) await pool.query(`INSERT INTO log VALUES ('${b.name}')`); //> first | b.name | a value between quotes
-}, 1000);
-
 === 05 an async check without await
 --- a.js
 %app
@@ -363,16 +309,6 @@ const { promisify } = require('util');
 const q = promisify(pool.query).bind(pool);
 app.get('/', async (req, res) => {
   await q('SELECT * FROM t WHERE e = ' + req.query.e); //> first | req.query.e | a condition
-});
-
-=== 04 a list of allowed names that a request makes longer
---- a.js
-%app
-const COLUMNS = ['id', 'name'];
-app.post('/add', (req, res) => { COLUMNS.push(req.body.column); res.end(); });
-app.get('/', async (req, res) => {
-  if (!COLUMNS.includes(req.query.a)) return res.end();
-  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.a)); //> first | req.query.a | ORDER BY
 });
 
 === 07 a switch that returns for everything unknown

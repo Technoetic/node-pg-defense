@@ -1574,6 +1574,25 @@ app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM ite
   const { currency } = await r.json();
   res.json((await pool.query(\`SELECT * FROM rates WHERE currency = '\${currency}'\`)).rows);
 });`, 'check'],
+  ['closure variable set by a middleware', 'GET /?sort={B}', `const state = { sort: 'id' };
+app.use((req, res, next) => { if (req.query.sort) state.sort = req.query.sort; next(); });
+app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + state.sort)).rows); });`],
+  ['global variable per request', 'GET /?sort={B}', `let current;
+app.use((req, res, next) => { current = req; next(); });
+const order = () => current.query.sort;
+app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + order())).rows); });`],
+  ['module state set by the route', { m: 'GET', u: '/', h: { 'x-tenant': 'items where boom() is null --' } }, `const tenant = require('./tenant');
+app.use((req, res, next) => { tenant.set(req.headers['x-tenant']); next(); });
+app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${tenant.get()}.items\`)).rows); });
+//// src/tenant.js
+let current = 'public';
+exports.set = (t) => { current = t; };
+exports.get = () => current;`],
+  ['state object of a module set by the route', { m: 'GET', u: '/', h: { 'x-tenant': 'items where boom() is null --' } }, `const ctx = require('./ctx');
+app.use((req, res, next) => { ctx.tenant = req.headers['x-tenant']; next(); });
+app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${ctx.tenant}.items\`)).rows); });
+//// src/ctx.js
+module.exports = { tenant: 'public' };`],
 ];
 
 const OPEN = [
@@ -1639,9 +1658,6 @@ app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \$
   await pool.query(\`INSERT INTO items (name) VALUES \${values.join(',')}\`);
   res.end();
 });`],
-  ['closure variable set by a middleware', 'GET /?sort={B}', `const state = { sort: 'id' };
-app.use((req, res, next) => { if (req.query.sort) state.sort = req.query.sort; next(); });
-app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + state.sort)).rows); });`],
   ['parsed number kept in another name', 'GET /?page=1&size=1 offset (select boom()::int)', `app.get('/', async (req, res) => {
   const size = parseInt(req.query.size, 10);
   if (!Number.isInteger(size)) return res.sendStatus(400);
@@ -1948,24 +1964,8 @@ app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM ite
   async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + req.order)).rows); },
 ];
 app.get('/', list);`],
-  ['global variable per request', 'GET /?sort={B}', `let current;
-app.use((req, res, next) => { current = req; next(); });
-const order = () => current.query.sort;
-app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + order())).rows); });`],
   ['app settings', 'GET /?schema=items where boom() is null --', `app.use((req, res, next) => { app.locals.schema = req.query.schema; next(); });
 app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${req.app.locals.schema}.items\`)).rows); });`],
-  ['module state set by the route', { m: 'GET', u: '/', h: { 'x-tenant': 'items where boom() is null --' } }, `const tenant = require('./tenant');
-app.use((req, res, next) => { tenant.set(req.headers['x-tenant']); next(); });
-app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${tenant.get()}.items\`)).rows); });
-//// src/tenant.js
-let current = 'public';
-exports.set = (t) => { current = t; };
-exports.get = () => current;`],
-  ['state object of a module set by the route', { m: 'GET', u: '/', h: { 'x-tenant': 'items where boom() is null --' } }, `const ctx = require('./ctx');
-app.use((req, res, next) => { ctx.tenant = req.headers['x-tenant']; next(); });
-app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${ctx.tenant}.items\`)).rows); });
-//// src/ctx.js
-module.exports = { tenant: 'public' };`],
   ['regular expression groups', 'GET /?f=name:{Q}', `app.get('/', async (req, res) => {
   const { groups } = req.query.f.match(/^(?<key>\\w+):(?<value>.*)$/) ?? {};
   if (!groups) return res.sendStatus(400);
