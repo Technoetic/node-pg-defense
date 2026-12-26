@@ -35,7 +35,7 @@ ZIP 말고도 ML-DSA 서명, 해시 목록, Git 태그까지 대조한다.
 | Git 서버 | `git ls-remote https://github.com/Technoetic/node-pg-defense.git "refs/tags/v<version>^{}"` | 위와 같다 |
 | 릴리스 정보 | `gh release view v<version> --repo Technoetic/node-pg-defense --json targetCommitish --jq .targetCommitish` | 위와 같다 |
 
-처음 확인할 때는 적어 둔 값이 없으니 아래 네 곳을 비교한다. 네 값이 같으면 태그, 릴리스, 빌드 기록이 서로 맞는다는 뜻이다. 공개한 뒤에 태그나 파일만 바꿔치기했다면 여기서 어긋난다.
+처음 확인할 때는 적어 둔 값이 없으니 표의 나머지 네 곳을 비교한다. 네 값이 같으면 태그, 릴리스, 빌드 기록이 서로 맞는다는 뜻이다. 공개한 뒤에 태그나 파일만 바꿔치기했다면 여기서 어긋난다.
 
 네 곳 모두 GitHub를 거친 값이라는 한계가 있다. 저장소 계정을 빼앗은 사람이 나쁜 커밋을 `main`에 넣고 정상 절차로 빌드했다면 네 값이 모두 같게 나온다. 이 경우를 가려내려면 커밋의 내용을 직접 검토해야 한다. 검토를 마친 커밋 번호는 GitHub 밖에 적어 두고 다음 확인의 기준으로 쓴다.
 
@@ -135,7 +135,7 @@ TZ=UTC로 만든 ZIP     b5f8b9f6145107e1adf16703b8bbb17a0f6a8f3546f9ab738b04ce3
 | `HTTP 404: Not Found`(`gh attestation verify`) | 이 파일에 발급된 증명이 없다. 파일이 바뀌었거나 이 저장소가 만든 파일이 아니다 |
 | `verifying with issuer "sigstore.dev"`(3번) | ZIP이 `provenance.json`에 적힌 파일과 다르다 |
 | `ENOENT … node-pg-defense-v….zip` | 확인할 판과 다른 판의 체크아웃에서 검증기를 실행했다. 검증기는 자기 폴더의 판 번호로 파일을 찾는다 |
-| `no attestations for tag v0.31.0`(`gh release verify`) | 이 명령은 GitHub의 변경 불가 릴리스에만 쓸 수 있다. v0.31.0은 그렇게 공개하지 않았으므로 파일이 바뀌었다는 뜻이 아니다 |
+| `no attestations for tag v0.31.0`(`gh release verify`) | 이 명령은 GitHub가 [변경 불가 릴리스](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)에 만들어 주는 증명을 찾는다. v0.31.0은 그렇게 공개하지 않아 그 증명이 없을 뿐이다. 파일이 바뀌었다는 뜻이 아니다 |
 
 v0.20.0, v0.21.0, v0.22.0은 3번의 태그 대조와 `verify-tag`를 통과하지 못한다. GitHub에 서명한 태그 대신 서명 없는 태그가 올라갔기 때문이다. 이 세 판도 2번, ZIP의 출처 확인, 4번은 통과한다.
 
