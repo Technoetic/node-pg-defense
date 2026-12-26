@@ -69,6 +69,67 @@ test('one encrypted key header is one ordinary warning', () => {
   assert.deepEqual(warnings(pem('RSA PRIVATE') + 'crypto.createPrivateKey(k);\n'), []);
 });
 
+test('two encrypted blocks on neighbouring lines are told apart', () => {
+  const one = (name, type) => `const ${name} = '-----BEGIN ${type} KEY-----\\nProc-Type: 4,ENCRYPTED\\nAA\\n-----END ${type} KEY-----';\n`;
+  const lines = (...blocks) => scan('src/a.js', blocks.join('')).filter((f) => f.control === '56').map((f) => f.line);
+  assert.deepEqual(lines(one('a', 'RSA PRIVATE'), one('b', 'PUBLIC')), [2]);
+  assert.deepEqual(lines(one('a', 'PUBLIC'), one('b', 'PUBLIC')), [1, 2]);
+  assert.deepEqual(lines(one('a', 'PUBLIC'), one('b', 'RSA PRIVATE')), [1]);
+  assert.deepEqual(lines(one('a', 'RSA PRIVATE'), one('b', 'EC PRIVATE')), []);
+});
+
+test('an own check of the host name is judged by itself, not by the rest of the file', () => {
+  const call = 'tls.checkServerIdentity(host, cert)';
+  const right = [
+    `checkServerIdentity: (host, cert) => ${call}`,
+    "checkServerIdentity: (_host, cert) => tls.checkServerIdentity('db.internal', cert)",
+    `checkServerIdentity: (host, cert) => {\n    return ${call};\n  }`,
+    `checkServerIdentity(host, cert) { return ${call} || pinned(cert); }`,
+    `checkServerIdentity: function (host, cert) { return ${call} }`,
+    `checkServerIdentity: function check(host, cert) {\n    const err = ${call};\n    if (err) return err;\n    if (cert.fingerprint256 !== pin) return new Error('pin');\n  }`,
+    `checkServerIdentity(host, cert) {\n    const err = ${call}\n    if (err) { throw err }\n  }`,
+    `checkServerIdentity(host, cert) { let e = ${call}; return e ?? pinned(cert); }`,
+  ];
+  const typed = `checkServerIdentity: (host: string, cert: tls.PeerCertificate): Error | undefined => ${call}`;
+  const wrong = [
+    'checkServerIdentity: () => undefined',
+    'checkServerIdentity: pinnedOnly',
+    'checkServerIdentity',
+    // The answer is dropped, or only a part of it is handed on.
+    `checkServerIdentity(host, cert) { ${call}; }`,
+    `checkServerIdentity(host, cert) { const err = ${call}; if (err) console.warn(err.message); }`,
+    `checkServerIdentity(host, cert) { const err = ${call}; if (err && err.code !== 'ERR_TLS_CERT_ALTNAME_INVALID') return err; }`,
+    `checkServerIdentity(host, cert) { const err = ${call}; if (err) return undefined; }`,
+    `checkServerIdentity(host, cert) { const err = ${call}; if (err) return err && null; }`,
+    `checkServerIdentity(host, cert) { return ${call}, undefined; }`,
+    `checkServerIdentity: (host, cert) => ${call} && undefined`,
+    `checkServerIdentity: (host, cert) => ${call} ? undefined : undefined`,
+    // Not always asked, or asked whether the certificate fits itself.
+    `checkServerIdentity(host, cert) { if (host === 'db') return undefined; return ${call}; }`,
+    'checkServerIdentity: (host, cert) => tls.checkServerIdentity(cert.subject.CN, cert)',
+    'checkServerIdentity: (host, cert) => tls.checkServerIdentity(host, other)',
+    // Another function of the same name.
+    'checkServerIdentity: (host, cert) => mine.checkServerIdentity(host, cert)',
+  ];
+  const pool = (option) => `new Pool({ ssl: { ca, ${option} } });\n`;
+  for (const file of ['src/a.js', 'src/a.ts', 'src/a.tsx']) {
+    const found = (text) => scan(file, text).filter((f) => f.control === '40').map((f) => f.line);
+    // The type keeps the JavaScript parser from reading a TypeScript file.
+    const top = file === 'src/a.js' ? 'let x;\n' : 'let x: unknown;\n';
+    for (const option of file === 'src/a.js' ? right : [...right, typed]) assert.deepEqual(found(top + pool(option)), [], file + ' ' + option);
+    for (const option of wrong) {
+      assert.deepEqual(found(top + pool(option)), [2], file + ' ' + option);
+      // A right check, a helper, a comment and a text in the same file do not excuse it.
+      assert.deepEqual(found(top + pool(right[0]) + pool(option)), [3], file + ' second ' + option);
+      assert.deepEqual(found(top + `const probe = (host, cert) => ${call}; // ${call}\nconst t = '${call}';\n` + pool(option)), [4], file + ' helper ' + option);
+    }
+    assert.deepEqual(found(top + 'tls.checkServerIdentity = () => undefined;\n'), [2], file);
+    assert.deepEqual(found(top + `const probe = (socket) => tls.checkServerIdentity('db', socket.getPeerCertificate());\n`), [], file);
+    // The bare name can be any function, so it is reported, at the replacement and not at the import.
+    assert.deepEqual(found("import { checkServerIdentity } from 'node:tls';\n" + top + pool('checkServerIdentity: (host, cert) => checkServerIdentity(host, cert)')), [3], file);
+  }
+});
+
 test('an own check of the host name points at its line, and is fine when it asks the built-in one', () => {
   for (const file of ['src/a.js', 'src/a.ts', 'src/a.tsx']) {
     // The type in the second text keeps the JavaScript parser from reading a TypeScript file.
@@ -83,10 +144,21 @@ test('an own check of the host name points at its line, and is fine when it asks
 });
 
 test('a script in package.json is judged by the value of its TLS setting', () => {
-  const found = (script) => scan('package.json', JSON.stringify({ name: 'x', scripts: { db: script } }, null, 2)).filter((f) => ['39', '40'].includes(f.control)).map((f) => [f.control, f.line]);
+  const found = (script) => {
+    const findings = scan('package.json', JSON.stringify({ name: 'x', scripts: { db: script } }, null, 2)).filter((f) => ['36', '39', '40'].includes(f.control));
+    for (const f of findings) assert.equal(kindOf(f), 'warning');
+    return findings.map((f) => [f.control, f.line]);
+  };
   assert.deepEqual(found('psql "postgres://h/db?sslmode=prefer"'), [['39', 4]]);
   assert.deepEqual(found("psql 'host=h sslmode=allow'"), [['39', 4]]);
-  assert.deepEqual(found('psql "postgres://h/db?sslmode=verify-full"'), []);
+  for (const mode of ['disable', 'no-verify', 'require', 'verify-ca']) {
+    assert.deepEqual(found(`psql "postgres://h/db?sslmode=${mode}" -f a.sql`), [['36', 4]], mode);
+    assert.deepEqual(found(`DATABASE_URL='postgres://h/db?a=1&sslmode=${mode}' node migrate.js`), [['36', 4]], mode);
+    assert.deepEqual(found(`psql "host=h sslmode = '${mode}'"`), [['36', 4]], mode);
+    assert.deepEqual(scan('package.json', `{\n"config": { "sslmode": "${mode}" }\n}`).filter((f) => f.control === '36').map((f) => f.line), [2], mode);
+  }
+  for (const quiet of ['$MODE', 'verify-full', 'requirements']) assert.deepEqual(found('psql "postgres://h/db?sslmode=' + quiet + '"'), [], quiet);
+  assert.deepEqual(scan('package.json', '{"config":{"sslmode":"verify-full"},"keywords":["sslmode"]}'), []);
   assert.deepEqual(found('psql "sslmode=verify-full sslrootcert=ca.pem"'), []);
   assert.deepEqual(scan('package.json', '{"config":{"ssl":{"caFile":"ca.pem"}}}').map((f) => [f.control, f.line]), [['40', 1]]);
 });
@@ -104,6 +176,9 @@ test('weak encryption of today is a warning, the move to post-quantum algorithms
     ['src/a.ts', "crypto.createCipheriv('aes-256-cbc', key, iv);\n", '42', /does not authenticate/, 'warning'],
     ['src/a.js', "crypto.createCipheriv('des-ede3-cbc', key, iv);\n", '42', /does not authenticate/, 'warning'],
     ['src/a.js', "crypto.createCipheriv('aes-128-gcm', key, iv);\n", '42', /128-bit key/, 'post_quantum'],
+    ['db/a.sql', "UPDATE t SET a = encrypt_iv(b, 'key', 'iv', 'aes-cbc');\n", '42', /pgcrypto database-side encryption/, 'warning'],
+    ['db/a.sql', "INSERT INTO t VALUES (pgp_sym_encrypt('x', 'secret'));\n", '42', /pgcrypto database-side encryption/, 'warning'],
+    ['db/a.sql', 'CREATE EXTENSION pgcrypto;\n', '42', /exclude pgcrypto for PQC/, 'post_quantum'],
     ['src/a.js', "execSync('pg_basebackup -D - | openssl enc -aes-256-cbc -out b.enc');\n", '57', /openssl enc/, 'warning'],
     ['postgresql.conf', "archive_command = 'openssl enc -aes-256-cbc -in %p -out /a/%f'\n", '57', /openssl enc/, 'warning'],
     ['postgresql.conf', "archive_command = 'cp %p /a/%f'\n", '57', /no ML-KEM hybrid wrapping marker/, 'post_quantum'],

@@ -372,11 +372,26 @@ test('flags on the next lines of COPY, RUN and FROM are read, and one image is r
   assert.deepEqual(lines('COPY --chown=1:1 \\', '# a comment may stand between', '  --from=node:18 /a /b'), [3]);
   assert.deepEqual(lines('FROM --platform=linux/amd64 \\', '  node:18 AS tools', 'COPY --from=tools /a /b'), [2]);
   assert.deepEqual(lines('RUN --mount=type=bind,from=node:18,target=/x --mount=type=bind,from=node:18,target=/y true'), [1]);
+  // The name of a stage can stand on the next line, too.
+  assert.deepEqual(lines('FROM node:24.24.0 \\', '  AS node', 'FROM node:24.24.0', 'COPY --from=node /a /b'), []);
+  assert.deepEqual(lines('FROM --platform=linux/amd64 \\', 'node:24.24.0 \\', '# a comment', 'AS node', 'COPY --from=node /a /b'), []);
+  assert.deepEqual(lines('FROM node:24.24.0', '  AS node', 'COPY --from=node /a /b'), [3]);
   // After the first word of the command nothing is a flag of the instruction.
   assert.deepEqual(lines('RUN tool \\', '  --from=postgres:12'), []);
   assert.deepEqual(lines('RUN --mount=type=cache,target=/c tool \\', '  --mount=type=bind,from=postgres:12'), []);
   assert.deepEqual(lines('COPY --chown=1:1 /a /b', '  --from=postgres:12'), []);
   assert.deepEqual(lines('ENV A=1 \\', '  --from=postgres:12'), []);
+});
+
+test('an image tag without a patch number is old only when its minor version is', () => {
+  const { minor } = NODE_MIN_VERSION_BY_MAJOR[24];
+  assert.deepEqual(from('node:24.' + minor), []);
+  assert.equal(from('node:24.' + (minor - 1)).length, 1);
+});
+
+test('the table of versions counts as stale from one day after its last allowed day on', () => {
+  const status = (days) => assessAdvisoryVintage({ asOf: '2026-01-01', nowMs: Date.parse('2026-01-01T00:00:00Z') + days * 86_400_000 + (days > 90 ? 1 : 0), maxAgeDays: 90 }).status;
+  assert.deepEqual([0, 90, 91].map(status), ['fresh', 'fresh', 'stale']);
 });
 
 test('a report can tell "version not known" from a known hole by the message alone', () => {
@@ -634,6 +649,8 @@ test('no warning text of the rule modules is longer than 300 characters', () => 
     const walk = (node) => {
       if (Array.isArray(node)) return node.forEach(walk);
       if (!node || typeof node.type !== 'string') return;
+      // String.raw holds the source of a regular expression here, never a text of the report.
+      if (node.type === 'TaggedTemplateExpression') return;
       const length = lengthOf(node);
       if (length !== null) {
         if (length > 60) texts++;
