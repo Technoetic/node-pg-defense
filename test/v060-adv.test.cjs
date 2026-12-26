@@ -8,6 +8,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { inspectAdvisories, PG_MIN_MINOR_BY_MAJOR } = require('../lib/advisories.cjs');
 const { assessControls } = require('../lib/controls.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 const cli = path.resolve(__dirname, '../scripts/pg-defense.cjs');
 const ADVISORY_DETAIL = '보안 공지 수정 하한 미만 또는 주의 버전 표식';
@@ -363,17 +364,8 @@ test('control 13 marks the Kysely ->$ JSON-path reference but not .key( / .at( o
   }
 });
 
-function assertFast(label, fn) {
-  // Generous limit on purpose: a regression to quadratic time on these inputs takes far longer.
-  const started = process.hrtime.bigint();
-  fn();
-  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.ok(elapsedMs < 2000, label + ' took ' + Math.round(elapsedMs) + ' ms');
-}
-
-test('control 13 and the container image regexes stay linear on 64 KiB+ adversarial lines', () => {
+testLinear('control 13 and the container image regexes stay linear on 64 KiB+ adversarial lines', 128 * 1024, (size, measure) => {
   // 128 KiB: a quadratic regression (for example an unbounded gap before the ->$ marker) needs several seconds here.
-  const size = 128 * 1024;
   const fill = (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
   const control13Inputs = [
     fill('->'),
@@ -386,9 +378,9 @@ test('control 13 and the container image regexes stay linear on 64 KiB+ adversar
     'jsonb_path_' + fill('a') + '-',
   ];
   for (const text of control13Inputs) {
-    assert.ok(text.length >= 64 * 1024);
+    assert.ok(text.length >= size);
     for (const file of ['src/long.ts', 'long.sql']) {
-      assertFast('control 13 ' + file + ' ' + JSON.stringify(text.slice(0, 12)), () =>
+      measure('control 13 ' + file + ' ' + JSON.stringify(text.slice(0, 12)), () =>
         assessControls([{ path: file, text }]),
       );
     }
@@ -409,9 +401,9 @@ test('control 13 and the container image regexes stay linear on 64 KiB+ adversar
     fill('- '),
   ];
   for (const text of imageInputs) {
-    assert.ok(text.length >= 64 * 1024);
+    assert.ok(text.length >= size);
     for (const file of ['Dockerfile', 'docker-compose.yml']) {
-      assertFast('image ' + file + ' ' + JSON.stringify(text.slice(0, 12)), () => inspectAdvisories(text, file));
+      measure('image ' + file + ' ' + JSON.stringify(text.slice(0, 12)), () => inspectAdvisories(text, file));
     }
   }
 });

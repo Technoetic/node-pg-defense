@@ -10,6 +10,7 @@ const { execFile, spawnSync } = require('node:child_process');
 const { requirePqSignatureApi } = require('../lib/pqc-kit.cjs');
 const { signAdmissionReceipt, signEvidenceReceipt } = require('../lib/evidence-receipt.cjs');
 const { verifyEvidence } = require('../scripts/verify-evidence.cjs');
+const { HANG_STOP_MS } = require('./linear-time.test.cjs');
 
 const supported = (() => {
   try { requirePqSignatureApi(); return true; }
@@ -35,7 +36,7 @@ function directory(t) {
 }
 
 function invoke(args, preload = []) {
-  const result = spawnSync(process.execPath, [...preload, script, ...args], { encoding: 'utf8', timeout: 20000 });
+  const result = spawnSync(process.execPath, [...preload, script, ...args], { encoding: 'utf8', timeout: HANG_STOP_MS });
   assert.ifError(result.error);
   if (result.status !== 0) assert.equal(result.stdout, '');
   return result;
@@ -279,7 +280,7 @@ native('two separate accept processes produce exactly one durable success', asyn
   await f.sign(req);
   const args = [script, ...f.args(...f.accept(req))];
   const contender = () => new Promise(resolve => {
-    execFile(process.execPath, args, { timeout: 20000 }, (error, stdout, stderr) =>
+    execFile(process.execPath, args, { timeout: HANG_STOP_MS }, (error, stdout, stderr) =>
       resolve({ status: error?.code ?? 0, stdout, stderr }));
   });
   const results = await Promise.all([contender(), contender()]);
@@ -330,7 +331,7 @@ native('revocation committed during file checks wins before admission', async t 
   await f.sign(req);
   const revoke = [script, ...f.args('revoke', '--spki-sha256', f.pin)];
   const r = afterVerify(f, req,
-    `require('node:child_process').execFileSync(process.execPath, ${JSON.stringify(revoke)}, { timeout: 10000 });`);
+    `require('node:child_process').execFileSync(process.execPath, ${JSON.stringify(revoke)}, { timeout: ${HANG_STOP_MS} });`);
   assert.equal(r.status, 2);
   assert.equal(f.status(req).status, 'revoked');
   assert.equal(f.status(req).consumedAt, null);
