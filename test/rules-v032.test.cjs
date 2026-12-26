@@ -6,6 +6,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  ADVISORY_NOT_ANSWERED,
+  assessAdvisoryVintage,
   inspectAdvisories,
   listAdvisoryMeasurements,
   NODE_MIN_VERSION_BY_MAJOR,
@@ -231,6 +233,12 @@ test('images with a readable version keep their own answer, and other images sta
   assert.match(from('postgis/postgis:15-3.4')[0].message, /does not establish the deployed minor version/);
   // Prose and comments are not image lines.
   assert.deepEqual(inspectAdvisories('RUN echo "from postgres"\n# FROM postgres\nENV X=image: node\n', 'Dockerfile'), []);
+});
+
+test('an image named only by a variable cannot be recognised, and the report lists that limit', () => {
+  for (const image of ['${POSTGRES_IMAGE}', '${IMAGE:-postgres:16}', '$IMAGE']) assert.deepEqual(from(image), [], image);
+  assert.ok(ADVISORY_NOT_ANSWERED.some((limit) => limit.includes('images named only by a variable')));
+  assert.deepEqual(assessAdvisoryVintage().notAnswered, [...ADVISORY_NOT_ANSWERED]);
 });
 
 test('a later FROM that names an earlier build stage is not an image without a version', () => {
