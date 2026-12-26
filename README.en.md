@@ -1,0 +1,171 @@
+# Node PG Defense
+
+<div align="center">
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.32.0"><img src="docs/art/badge-release.svg" alt="Release v0.32.0"></a>
+  <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 or newer"></a>
+  <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT license"></a>
+</div>
+
+Reads the code of an application that uses Node.js and PostgreSQL and points to places worth a review for SQL injection and database security. It works as a plugin for Claude Code, Codex and Antigravity, or as one command. It needs no packages and opens no network or database connection while it checks.
+
+[한국어](README.md) · [Quick start](#start) · [How much does it find?](#measured) · [Install the plugin](#install) · [Commands](#commands) · [Documents](#docs)
+
+The Korean README and the documents in `docs/` are the reference; most of them are in Korean. The report itself is in English.
+
+## What it does
+
+- **It points to places to review.** It warns about lines that match one of 73 controls in 12 groups: SQL text put together from parts, passwords in code, TLS checks that are switched off, dangerous role attributes and so on.
+- **It names versions with known holes.** It compares drivers, ORMs, PostgreSQL, PgBouncer and Node.js with the published fixed versions.
+- **It edits one kind of query.** It turns simple `pg` lookups into parameterized queries and keeps the originals, so that you can undo it.
+
+## What it does not do
+
+- **It does not call an application safe.** A warning asks for a review. No warning does not mean that the application is safe.
+- **It does not follow a value to the end.** It does not analyse SQL that goes through your own helper functions, values that come from another file, or SQL text in TypeScript. A person or an agent has to read those parts, and the skill in this plugin tells the agent to do so. [What is read and what is not](docs/scope.md)
+
+<a name="start"></a>
+
+## Quick start
+
+You need Node.js 22.16.0 or newer and Git. Replace `../my-service` with the folder that holds the `package.json` of your application. `check` changes no file.
+
+```sh
+git clone --branch v0.32.0 https://github.com/Technoetic/node-pg-defense.git
+cd node-pg-defense
+node scripts/pg-defense.cjs check --project "../my-service"
+```
+
+This is the report for a small example application.
+
+```text
+node-pg-defense 0.32.0 check | pg
+Read 4 files: 3 JavaScript, 1 settings, manifests and lock files.
+Not followed: calls through your own helper functions; values that come from another file. Read the callers of your query helpers yourself.
+
+Warnings: 4 (1 can be edited automatically). A warning asks for a review; it is not proof of a hole. A short or empty list does not show that the app is safe: the rules know only some patterns and saw only the files that were read.
+
+SQL text and input (3)
+  [01] SQL text and values kept apart
+    The value is written into the SQL text. The apply command can bind it. Check first that the value was not already quote-doubled before this line; if it was, a search for O'Brien would find nothing after the edit.
+      src/people.js:4
+    The SQL text of this query is not fixed, and the tool cannot tell which database client runs it. Check where every part of the text comes from.
+      src/db.js:3, src/orders.js:2
+
+Credentials and connection (1)
+  [36] TLS in transit and certificate checks
+    TLS certificate verification is disabled via rejectUnauthorized: false; verify server certificates instead.
+      src/db.js:2
+```
+
+The default report of `check` stays below 10 KB for an application of any size. When something does not fit, it says how much of each kind is left and which command shows all of it. The number in brackets is the number of the [control](docs/controls.md).
+
+<a name="measured"></a>
+
+## How much does it find?
+
+We wrote 60 vulnerable and 60 safe pieces of code, ran them against PostgreSQL to confirm which attacks work, and then checked them with four tools.
+
+| Tool | Found, of 60 vulnerable | Warned about, of 60 safe |
+| --- | ---: | ---: |
+| node-pg-defense v0.31.0 | 36 | 22 |
+| CodeQL 2.27.7 | 39 | 1 |
+| eslint-plugin-sonarjs 4.2.3 | 14 | 7 |
+| semgrep 1.176.1 (four public rule sets) | 6 | 1 |
+
+- **Weak.** In an application with 16 planted injections the warnings pointed to 1 of them, because most queries there go through helper functions. Of the 25 vulnerable TypeScript pieces it found 7. By library it is weak on TypeORM (0 of 3), Prisma and pg-promise (1 of 4 each).
+- **Strong.** It found all 8 vulnerable pieces that use postgres.js, Drizzle or Kysely and warned about 1 of 8 safe ones. CodeQL found none of these.
+- **Automatic edit.** For 6,912 pairs of ordinary input the query gave the same result before and after the edit. In 4,080 of them, however, the value did not fit the column and both sides gave the same error. The edit is narrow: 15 reports on public applications offered none.
+
+CodeQL is better at finding injections in JavaScript that uses `pg`. Use both. The method and the other numbers are in [Measurements](docs/measurements.md) (Korean).
+
+<a name="install"></a>
+
+## Install the plugin
+
+> [!IMPORTANT]
+> These commands register the plugin and then **edit the application** given with `--project`. Commit your work first.
+
+```sh
+node scripts/install.cjs --host claude --project "../my-service"
+node scripts/install.cjs --host codex --project "../my-service"
+node scripts/install.cjs --host agy --project "../my-service"
+```
+
+Run the line for your program only. To register the plugin without editing an application, put `--no-apply` in place of `--project`. With `--start-agent` the agent starts in the application folder when the registration is done. Claude Code and Codex keep reading the registered plugin folder, so do not delete or move it. Upgrading, checking the installed version and removing are described in [Upgrade and remove](docs/upgrade.md) (Korean, with commands).
+
+After that, ask in the application folder.
+
+| Program | Name of the skill |
+| --- | --- |
+| Claude Code | `/node-pg-defense:node-pg-defense` |
+| Codex | `$node-pg-defense:node-pg-defense` |
+| Antigravity | `/node-pg-defense` |
+
+Example: "Find the places with SQL injection in this project. Do not change anything; show me the evidence." Haiku 5.5 did not call the skill by itself in any of the four sessions that we measured. Name it when you want a small model to use it.
+
+<a name="commands"></a>
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `check` | Checks and reports. Changes nothing. |
+| `apply` | Makes the automatic edits. The originals are kept in `.node-pg-defense/` of the application. A read-only or hard-linked file is named and left alone. |
+| `restore` | Undoes the last `apply`. If a file was edited later, it names every such file and changes nothing. |
+| `diff` | Compares two `check --json` reports. |
+
+```sh
+node scripts/pg-defense.cjs check --project "../my-service" --all
+node scripts/pg-defense.cjs apply --project "../my-service"
+node scripts/pg-defense.cjs restore --project "../my-service"
+node scripts/pg-defense.cjs diff --before before.json --after after.json
+```
+
+`apply` and `restore` write a new file and put it in place of the old one. On Windows, permissions set on that one file and its hidden and system attributes are lost; on macOS and Linux, its owner, group and ACLs are ([details](docs/scope.md#고친-파일에서-남지-않는-것), Korean).
+
+`check` also takes `--all` (every warning and the checklist), `--pqc` (post-quantum controls), `--json` (all data) and `--sarif` (SARIF 2.1.0 for code-scanning pages).
+
+### In CI
+
+| Option | Exit code | When |
+| --- | ---: | --- |
+| `--fail-on-incomplete` | 3 | A selected file was skipped or not analysed. A project with TypeScript files always ends here. |
+| `--fail-on-warning` | 4 | There is a warning. A place that can be edited automatically is a warning too. |
+| `--fail-on-candidate` | 2 | An automatic edit is possible. |
+| `diff --fail-on-new-warning` | 4 | There is a warning that the earlier report does not have. |
+
+With several options the upper row wins. An error ends with 1, everything else with 0. Exit code 0 means that none of the chosen conditions was met, not that the application is safe. For an application that already has many warnings, start with `diff --fail-on-new-warning`. [CI example and comparison](docs/report-comparison.md) (Korean, with commands)
+
+## The automatic edit
+
+```js
+// before
+pool.query(`SELECT id FROM people WHERE email = '${email}'`);
+
+// after
+pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
+```
+
+It edits only a simple `SELECT` that a JavaScript file passes as the single argument to a `Pool` or `Client` of `pg` created in the same file. The value has to be compared with an equals sign; several conditions may be joined with `AND`. `new Pool()` has no options, or their values are only strings, numbers, `true` or `false`, and single variables (`process.env.DATABASE_URL` included). A query on a pool with an object in its options, such as `ssl: { … }`, with an option that this tool does not know, such as `maxUses`, or with the options in a variable is not edited. Everything else stays a warning.
+
+> [!WARNING]
+> If another place has already doubled the quotes of the value (`'` to `''`), a value such as `O'Brien` is not found any more after the edit. The report of `apply` lists the edited lines first; check for each where its value comes from.
+
+<a name="docs"></a>
+
+## Documents
+
+| Question | Document |
+| --- | --- |
+| What is read and what is not? | [Scope](docs/scope.md) |
+| What does each control ask for? | [73 controls](docs/controls.md) |
+| How do I use it in CI and compare two reports? | [Report comparison](docs/report-comparison.md) |
+| How do I upgrade or remove it? | [Upgrade and remove](docs/upgrade.md) |
+| Is the file that I downloaded genuine? | [Release signing](docs/release-signing.md) |
+| How do I report a vulnerability in this tool? | [Security policy](SECURITY.md) (English) |
+| How do I report a missed or a wrong warning, or run the tests? | [Contributing](CONTRIBUTING.md) |
+| What changed in each version? | [Change log](CHANGELOG.md) |
+
+**Post-quantum cryptography.** 33 of the controls are about the move to post-quantum cryptography. They do not concern most applications yet, so the default report folds them into one line; `--pqc` shows them. What these controls find that is wrong today without any quantum computer, such as a fixed nonce, TLS 1.0 or `sslmode: 'prefer'`, is not folded and appears as an ordinary warning. The [cryptography kit](docs/pqc-kit.md) in `lib/pqc-kit.cjs` **has not been audited by an outside cryptographer.** Read its limits before you use it.
+
+[MIT license](LICENSE) · [Source and license of the bundled Acorn parser](vendor/README.md)

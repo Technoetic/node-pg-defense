@@ -77,8 +77,14 @@ test('v0.24.0: crossLayerConvergence scores independent layers and reports diver
   assert.equal(converged.boundaries[0].agreement, 1);
   assert.equal(converged.summary.converged, 1);
 
-  // Configuration claims PQ TLS while the PostgreSQL image cannot carry it.
-  const divergent = contracts.assessCrossLayerConvergence({ findings, cbom });
+  // Configuration claims PQ TLS while the PostgreSQL image cannot carry it. The claim is a setting of
+  // the server: a group name that is only observed somewhere, or set at the edge, is none (v0.32.0).
+  for (const tlsHybridGroupSettings of [undefined, [], [{ file: 'nginx.conf', line: 1, scope: 'other' }]]) {
+    assert.deepEqual(contracts.assessCrossLayerConvergence({ findings, cbom: { ...cbom, tlsHybridGroupSettings } }).divergences, []);
+  }
+  const divergent = contracts.assessCrossLayerConvergence({
+    findings, cbom: { ...cbom, tlsHybridGroupSettings: [{ file: 'postgresql.conf', line: 1, scope: 'postgresql' }] },
+  });
   assert.ok(divergent.divergences.some((d) => d.reason === 'config_claims_pqc_but_postgresql_image_below_18'));
   assert.equal(divergent.summary.divergent, 1);
   const nativeMissing = contracts.assessCrossLayerConvergence({
@@ -130,7 +136,9 @@ test('v0.24.0: neighbourDensityAnomaly is deterministic and states k, threshold 
     scored.score,
     Number((scored.neighbours.reduce((acc, n) => acc + n.distance, 0) / scored.neighbours.length).toFixed(4)),
   );
-  assert.equal(scored.verdict, scored.score > scored.threshold ? 'anomaly' : 'registered_variant');
+  // The profiles were never measured on real projects, so the distance gives no verdict.
+  assert.equal(scored.verdict, 'baseline_not_validated');
+  assert.equal(scored.aboveThreshold, scored.score > scored.threshold);
   assert.deepEqual(contracts.scoreNeighbourDensity({ findings, cbom }), scored);
 
   // A clear pooled-tenant profile lands on its registered baseline.

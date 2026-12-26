@@ -2,35 +2,51 @@
 'use strict';
 const path = require('node:path');
 const { installHost, launchReview } = require('./install-host.cjs');
-const { runDefense, parseOptions, format } = require('./pg-defense.cjs');
-const usage =
-  'node scripts/install.cjs --host agy|claude|codex --project <package-directory> [--start-agent]';
+const { runDefense, parseOptions, format, nextLegalStepsFor } = require('./pg-defense.cjs');
+const usage = [
+  'node scripts/install.cjs --host agy|claude|codex --project <package-directory> [--start-agent]',
+  'node scripts/install.cjs --host agy|claude|codex --no-apply [--project <package-directory>]',
+].join('\n');
 
+// Runs check or apply and puts the next steps under an error, as the pg-defense command does.
+function defend(command, project, before = '') {
+  try {
+    return runDefense(command, project);
+  } catch (e) {
+    const err = Error(before + e.message + '\nNext legal steps: ' + nextLegalStepsFor(e.code).join(' '));
+    err.code = e.code;
+    throw err;
+  }
+}
+
+// apply: false registers the plugin only. A project given with it is checked, never edited.
 async function installAndApply(
-  { host, project, startAgent = false },
+  { host, project, startAgent = false, apply = true },
   register = installHost,
   launch = launchReview,
 ) {
-  if (!['agy', 'claude', 'codex'].includes(host) || !project) throw Error(usage);
+  if (!['agy', 'claude', 'codex'].includes(host) || (apply && !project)) throw Error(usage);
+  // The review prompt tells the agent that the deterministic edits are already in place.
+  if (startAgent && !apply) throw Error('--start-agent needs the edits that --no-apply leaves out.\n' + usage);
   const root = path.resolve(__dirname, '..');
-  const app = path.resolve(project);
-  const selected = require('node:fs').realpathSync.native(app);
-  const distribution = require('node:fs').realpathSync.native(root);
-  function contains(parent, child) {
-    const rel = path.relative(parent, child);
-    return !rel || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel));
+  let selected;
+  let preview = null;
+  if (project) {
+    const app = path.resolve(project);
+    selected = require('node:fs').realpathSync.native(app);
+    const distribution = require('node:fs').realpathSync.native(root);
+    function contains(parent, child) {
+      const rel = path.relative(parent, child);
+      return !rel || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel));
+    }
+    if (contains(distribution, selected) || contains(selected, distribution))
+      throw Error('Keep the plugin checkout separate from the application package');
+    preview = defend('check', selected);
   }
-  if (contains(distribution, selected) || contains(selected, distribution))
-    throw Error('Keep the plugin checkout separate from the application package');
-  runDefense('check', selected);
   await register(host, { root });
+  if (!apply) return preview;
   // Scan again after registration: the source may have changed while the host installed.
-  let report;
-  try {
-    report = runDefense('apply', selected);
-  } catch (e) {
-    throw Error('Plugin registered. Application update did not complete: ' + e.message);
-  }
+  const report = defend('apply', selected, 'Plugin registered. Application update did not complete: ');
   if (startAgent) {
     try {
       await launch(host, { project: selected });
@@ -50,13 +66,17 @@ async function main(argv) {
     console.log(usage);
     return;
   }
-  const opts = parseOptions(argv, ['--host', '--project'], ['--start-agent']);
+  const opts = parseOptions(argv, ['--host', '--project'], ['--start-agent', '--no-apply']);
+  const apply = !opts['--no-apply'];
   const report = await installAndApply({
     host: opts['--host'],
     project: opts['--project'],
     startAgent: !!opts['--start-agent'],
+    apply,
   });
-  console.log(format(report));
+  if (report) console.log(format(report, { project: opts['--project'] }));
+  if (!apply)
+    console.log('Plugin registered. No application file was changed' + (report ? '; the list above is a preview.' : '.'));
   if (!opts['--start-agent'])
     console.log(
       'Open the application in your agent and invoke node-pg-defense for project-specific refactoring.',

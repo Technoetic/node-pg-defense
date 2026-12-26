@@ -19,6 +19,7 @@ const {
   inspectSqlSecurity,
   scanSqlCodeSegments,
 } = require('../lib/sql-scan.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 const cli = path.resolve(__dirname, '../scripts/pg-defense.cjs');
 
@@ -670,8 +671,8 @@ test('S4-DO: DO blocks are control 16 procedural code, ON CONFLICT DO, rules and
 // Adversarial strings of at least 64 KiB aimed at every new regex: long runs of the characters and
 // keywords each pattern consumes, unterminated quotes, separators and near-miss prefixes.
 const ADVERSARIAL_SIZE = 70000;
-function adversarialStrings() {
-  const fill = (unit) => unit.repeat(Math.ceil(ADVERSARIAL_SIZE / unit.length)).slice(0, ADVERSARIAL_SIZE);
+function adversarialStrings(size) {
+  const fill = (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
   const units = [
     'a', ' ', '\t', '_', '$', "'", '"', '(', ')', ',', ':', '=', '1', 'x', 'A',
     'AS ', 'DO ', 'DO LANGUAGE ', 'EXECUTE ', "'_'", '"_"', 'OR ', 'true ', '1 = ', "'_' :: text = ",
@@ -685,46 +686,38 @@ function adversarialStrings() {
     '{', '}', '{{', '}}', '{{{ ', '{%', '%}', '%(', ')s', '{{ x }}', '{% x %}', '%(x)s',
   ];
   const out = units.map(fill);
-  out.push('SCRAM-SHA-256$1:' + 'A'.repeat(ADVERSARIAL_SIZE) + '$');
-  out.push('md5' + 'a'.repeat(ADVERSARIAL_SIZE));
-  out.push(':' + 'a'.repeat(ADVERSARIAL_SIZE) + "'");
-  out.push('DO LANGUAGE "' + '_'.repeat(ADVERSARIAL_SIZE));
-  out.push('{{' + ' '.repeat(ADVERSARIAL_SIZE) + '}}');
-  out.push('{{{' + 'x'.repeat(ADVERSARIAL_SIZE) + '}}');
-  out.push('{%' + '%'.repeat(ADVERSARIAL_SIZE) + '}');
-  out.push('%(' + 'a'.repeat(ADVERSARIAL_SIZE) + ')s');
+  out.push('SCRAM-SHA-256$1:' + 'A'.repeat(size) + '$');
+  out.push('md5' + 'a'.repeat(size));
+  out.push(':' + 'a'.repeat(size) + "'");
+  out.push('DO LANGUAGE "' + '_'.repeat(size));
+  out.push('{{' + ' '.repeat(size) + '}}');
+  out.push('{{{' + 'x'.repeat(size) + '}}');
+  out.push('{%' + '%'.repeat(size) + '}');
+  out.push('%(' + 'a'.repeat(size) + ')s');
   return out;
 }
 
-test('every new segment regex stays linear on 64 KiB adversarial inputs', () => {
-  const inputs = adversarialStrings();
-  assert.ok(inputs.every((s) => s.length >= 65536));
+testLinear('every new segment regex stays linear on 64 KiB adversarial inputs', ADVERSARIAL_SIZE, (size, measure) => {
+  const inputs = adversarialStrings(size);
+  assert.ok(inputs.every((s) => s.length >= size));
   const entries = Object.entries(SEGMENT_PATTERNS);
   assert.ok(entries.length >= 24);
   for (const [name, re] of entries) {
-    const started = process.hrtime.bigint();
-    for (const input of inputs) {
-      if (re.global) {
-        let count = 0;
-        for (const _ of input.matchAll(re)) count++;
-        assert.ok(count >= 0);
-      } else {
-        re.test(input);
+    measure(name, () => {
+      for (const input of inputs) {
+        if (re.global) {
+          let count = 0;
+          for (const _ of input.matchAll(re)) count++;
+          assert.ok(count >= 0);
+        } else {
+          re.test(input);
+        }
       }
-    }
-    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-    assert.ok(elapsedMs < 2000, name + ' took ' + Math.round(elapsedMs) + ' ms');
+    });
   }
 });
 
-test('the control 16 DO alternative and the code-segment scan stay linear on 64 KiB adversarial SQL', () => {
-  const n = ADVERSARIAL_SIZE;
-  const timed = (label, fn) => {
-    const started = process.hrtime.bigint();
-    fn();
-    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-    assert.ok(elapsedMs < 3000, label + ' took ' + Math.round(elapsedMs) + ' ms');
-  };
+testLinear('the control 16 DO alternative and the code-segment scan stay linear on 64 KiB adversarial SQL', ADVERSARIAL_SIZE, (n, measure) => {
   for (const text of [
     'DO' + ' '.repeat(n) + 'x',
     'DO LANGUAGE' + ' '.repeat(n) + 'x',
@@ -735,7 +728,7 @@ test('the control 16 DO alternative and the code-segment scan stay linear on 64 
     'DO $' + 'a'.repeat(n),
   ]) {
     for (const file of ['long.sql', 'src/long.js']) {
-      timed(file + ' ' + text.slice(0, 16), () => assessControls([{ path: file, text }]));
+      measure(file + ' ' + text.slice(0, 16), () => assessControls([{ path: file, text }]));
     }
   }
 
@@ -807,8 +800,8 @@ test('the control 16 DO alternative and the code-segment scan stay linear on 64 
     '\\copy t from ' + "'".repeat(n),
   ];
   for (const sql of sqlInputs) {
-    assert.ok(sql.length >= 65536, sql.slice(0, 30));
-    timed(sql.slice(0, 30), () => {
+    assert.ok(sql.length >= 0.93 * n, sql.slice(0, 30));
+    measure(sql.slice(0, 30), () => {
       inspectSqlSecurity(extractSqlStatements(sql), sql.split('\n'), 'big.sql');
       scanSqlCodeSegments(sql);
     });
@@ -819,12 +812,10 @@ test('the control 16 DO alternative and the code-segment scan stay linear on 64 
 // of the segment string it was still appending to. V8 copies the whole string for such a slice, so
 // one statement with a dollar quote every few characters took O(n^2) time. Where this was
 // measured, the quadratic scan took 9 s to 41 s for each input below and the bounded look-behind
-// 0.08 s to 0.41 s, so the budget leaves a wide margin for a slow CI machine and is still a
-// third or less of what the quadratic scan needs.
-const LINEAR_SCAN_BUDGET_MS = 3000;
+// 0.08 s to 0.41 s.
 const LINEAR_SCAN_BYTES = 2 * 1024 * 1024;
 
-function repeatToSize(head, unit, tail, size = LINEAR_SCAN_BYTES) {
+function repeatToSize(head, unit, tail, size) {
   const parts = [];
   let length = head.length + tail.length;
   for (let i = 0; length < size; i++) {
@@ -835,7 +826,7 @@ function repeatToSize(head, unit, tail, size = LINEAR_SCAN_BYTES) {
   return head + parts.join('') + tail;
 }
 
-test('the code-segment scan stays linear on 2 MB statements with a dollar quote every few characters', () => {
+testLinear('the code-segment scan stays linear on 2 MB statements with a dollar quote every few characters', LINEAR_SCAN_BYTES, (size, measure) => {
   const inputs = [
     [
       'seed rows',
@@ -843,30 +834,22 @@ test('the code-segment scan stays linear on 2 MB statements with a dollar quote 
         'INSERT INTO notes (id, body) VALUES\n',
         (i) => (i ? ',\n' : '') + '(' + i + ', $$note ' + i + '$$)',
         ';\n',
+        size,
       ),
     ],
-    ['comma list', repeatToSize('SELECT ', () => '$$a$$, ', '1;\n')],
+    ['comma list', repeatToSize('SELECT ', () => '$$a$$, ', '1;\n', size)],
     // The masked literal in front of each tag passes the O(1) pre-check, so the body-context
     // pattern runs for every tag.
-    ['space list', repeatToSize('SELECT ', () => '$$a$$ ', '1;\n')],
+    ['space list', repeatToSize('SELECT ', () => '$$a$$ ', '1;\n', size)],
     // Each body follows AS and is in a non-SQL language, so it stays in the open segment and the
     // LANGUAGE look-behind runs for every tag.
-    ['non-SQL bodies', repeatToSize('SELECT 1 ', () => 'AS $$a$$ LANGUAGE plv8 ', ';\n')],
+    ['non-SQL bodies', repeatToSize('SELECT 1 ', () => 'AS $$a$$ LANGUAGE plv8 ', ';\n', size)],
   ];
   for (const [label, body] of inputs) {
     const sql = body + 'GRANT SELECT ON t TO PUBLIC;\n';
-    assert.ok(sql.length >= LINEAR_SCAN_BYTES, label);
+    assert.ok(sql.length >= size, label);
     const lines = sql.split('\n');
-    let findings = [];
-    const run = () => {
-      const started = process.hrtime.bigint();
-      findings = inspectSqlSecurity(extractSqlStatements(sql), lines, 'db/seed.sql');
-      return Number(process.hrtime.bigint() - started) / 1e6;
-    };
-    // One retry absorbs a scheduling pause on a busy machine; a quadratic scan misses both runs.
-    let elapsedMs = run();
-    if (elapsedMs >= LINEAR_SCAN_BUDGET_MS) elapsedMs = Math.min(elapsedMs, run());
-    assert.ok(elapsedMs < LINEAR_SCAN_BUDGET_MS, label + ' took ' + Math.round(elapsedMs) + ' ms');
+    const findings = measure(label, () => inspectSqlSecurity(extractSqlStatements(sql), lines, 'db/seed.sql'));
     // The scan reaches the statement after the long one with its exact line.
     assert.deepEqual(
       findings.map((f) => [f.control, f.line]),
@@ -1278,20 +1261,17 @@ test('CLAIMS-1: a \\copy ... from stdin line reads its rows from the script the 
 // runs past the end of a block, or a re-scan of a long statement or meta-command line. Each input
 // is 1 MiB. Where this was measured the whole check took 0.02 s to 0.25 s for each input, a
 // variant without the cached line-feed search took 61 s on the first input and one that searched
-// the block list from its start at every line break took 6 s on the blank-line input, so the
-// budget leaves a wide margin for a slow CI machine and still fails those variants.
-const COPY_SCAN_BYTES = 1024 * 1024;
-
-test('CLAIMS-1: the COPY data-block handling stays linear on 1 MiB inputs', () => {
-  const fill = (head, unit, tail, size = COPY_SCAN_BYTES) => repeatToSize(head, unit, tail, size);
-  const half = COPY_SCAN_BYTES / 2;
+// the block list from its start at every line break took 6 s on the blank-line input.
+testLinear('CLAIMS-1: the COPY data-block handling stays linear on 1 MiB inputs', 1024 * 1024, (bytes, measure) => {
+  const fill = (head, unit, tail, size = bytes) => repeatToSize(head, unit, tail, size);
+  const half = bytes / 2;
   const grant = 'GRANT SELECT ON t TO PUBLIC;\n';
   const dollarTag = (n) => '$t' + n + '$';
   // COPY statements on one line, then their blocks: a dollar quote opened on that line spans the
   // whole chain, and more rows of it follow the blocks.
-  const chain = 20000;
+  const chain = Math.floor(bytes / 52);
   const chainHead = 'COPY t FROM stdin;'.repeat(chain) + ' SELECT $q$\n' + "x'\n\\.\n".repeat(chain);
-  const spanned = chainHead + fill('', () => "y' $$ /*\n", '$q$; ' + grant, COPY_SCAN_BYTES - chainHead.length);
+  const spanned = chainHead + fill('', () => "y' $$ /*\n", '$q$; ' + grant, bytes - chainHead.length);
   const inputs = [
     ['COPY statements on one line, no line feed', fill('', () => 'COPY t FROM stdin;', ''), 0],
     [
@@ -1323,18 +1303,13 @@ test('CLAIMS-1: the COPY data-block handling stays linear on 1 MiB inputs', () =
     ['a \\copy line with a long quoted name', fill('\\copy "', () => 'xxxxxxxx', "\" from stdin\nit's\n\\.\n" + grant), 1],
   ];
   for (const [label, sql, grants] of inputs) {
-    assert.ok(sql.length >= COPY_SCAN_BYTES && sql.length < 2 * COPY_SCAN_BYTES, label);
+    assert.ok(sql.length >= bytes && sql.length < 2 * bytes, label);
     const lines = sql.split('\n');
-    let findings = [];
-    const run = () => {
-      const started = process.hrtime.bigint();
-      findings = inspectSqlSecurity(extractSqlStatements(sql), lines, 'db/seed.sql');
+    const findings = measure(label, () => {
+      const found = inspectSqlSecurity(extractSqlStatements(sql), lines, 'db/seed.sql');
       scanSqlCodeSegments(sql);
-      return Number(process.hrtime.bigint() - started) / 1e6;
-    };
-    let elapsedMs = run();
-    if (elapsedMs >= LINEAR_SCAN_BUDGET_MS) elapsedMs = Math.min(elapsedMs, run());
-    assert.ok(elapsedMs < LINEAR_SCAN_BUDGET_MS, label + ' took ' + Math.round(elapsedMs) + ' ms');
+      return found;
+    });
     const last = lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
     assert.deepEqual(
       controlLines(findings, ['18']),

@@ -63,4 +63,4 @@ node scripts/dependency-evidence.cjs --libpq deploy-libpq.json \
 
 기본 오프라인 검사에서는 `postgres:18`처럼 주 버전만 있는 숫자 태그, `pgbouncer:1` 또는 `pgbouncer:1.26`처럼 정확한 패치가 빠진 숫자 태그를 통제 30의 **정확한 실행 패치 미확인**으로 기록합니다. 패키징 접미사나 digest가 붙어도 태그의 숫자 자체가 구체화되지는 않습니다. 확인된 하한 미달 숫자 태그(예: `postgres:18.6`, `pgbouncer:1.26.1`) 및 EOL 계열은 기존 경고로 남깁니다. `postgres:18.7` 및 `pgbouncer:1.26.2`는 해당 태그의 숫자가 설정된 하한을 충족하나 실제 배포본에 대한 합격 증거는 아닙니다.
 
-배포 파이프라인에서 이미지 digest와 실행 중인 서버·풀러의 정확한 버전(예: PostgreSQL `SHOW server_version`, PgBouncer 관리 콘솔 `SHOW VERSION`)을 같은 배포본에 대해 대조한 뒤 공급자 공지와 비교하십시오. 이미지의 OS 패키지 백포트는 별도 증거입니다. 기본 스캔은 레지스트리나 DB에 접속하지 않고, 임의 태그(`latest` 등) 및 변수 참조를 해석하지 않습니다. 이 범위 밖의 배포 증거는 수동 확인합니다.
+배포 파이프라인에서 이미지 digest와 실행 중인 서버·풀러의 정확한 버전(예: PostgreSQL `SHOW server_version`, PgBouncer 관리 콘솔 `SHOW VERSION`)을 같은 배포본에 대해 대조한 뒤 공급자 공지와 비교하십시오. 이미지의 OS 패키지 백포트는 별도 증거입니다. 기본 스캔은 레지스트리나 DB에 접속하지 않습니다. 그래서 태그가 없거나 `latest`·`alpine`처럼 판 번호가 아닌 태그, 변수, digest만 있는 PostgreSQL·PgBouncer·Node.js 이미지는 판을 알 수 없어 버전 대조를 하지 못했다고 통제 30에 같은 방식으로 기록합니다(v0.32.0). `node:22`·`node:24`처럼 지원 중인 Node.js 주 버전만 적은 태그는 기록하지 않습니다. `${IMAGE:-postgres:16}`처럼 이미지 이름 전체가 변수인 참조는 읽지 않으므로 수동 확인합니다.

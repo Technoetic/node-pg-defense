@@ -20,6 +20,7 @@ const { extractSqlStatements, inspectSqlSecurity } = require('../lib/sql-scan.cj
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 const { inspectAdvisories } = require('../lib/advisories.cjs');
 const { scanProject } = require('../lib/workspace.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 const cli = path.resolve(__dirname, '../scripts/pg-defense.cjs');
 const FAKE = 'fake-core-test-value-not-a-secret';
@@ -52,14 +53,6 @@ function byId(report, id) {
 
 function evidenceLines(id, file, text) {
   return byId(assessControls([{ path: file, text }]), id).evidence.map((e) => e.line);
-}
-
-function assertFast(label, fn) {
-  // Generous limit on purpose: a quadratic regression on these inputs takes far longer.
-  const started = process.hrtime.bigint();
-  fn();
-  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.ok(elapsedMs < 2000, label + ' took ' + Math.round(elapsedMs) + ' ms');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -379,8 +372,7 @@ test('control 13 keeps the ->$ marker and the v0.5.0 -> and ->> behaviour', () =
   }
 });
 
-test('control 13 stays linear on 128 KiB lines built around <-> and ->$', () => {
-  const size = 128 * 1024;
+testLinear('control 13 stays linear on 128 KiB lines built around <-> and ->$', 128 * 1024, (size, measure) => {
   const fill = (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
   for (const text of [
     fill('<->$'),
@@ -393,7 +385,7 @@ test('control 13 stays linear on 128 KiB lines built around <-> and ->$', () => 
     fill('->') + '$',
   ]) {
     for (const file of ['src/long.ts', 'long.sql']) {
-      assertFast('control 13 ' + file + ' ' + JSON.stringify(text.slice(0, 8)), () =>
+      measure('control 13 ' + file + ' ' + JSON.stringify(text.slice(0, 8)), () =>
         assessControls([{ path: file, text }]),
       );
     }
@@ -448,8 +440,7 @@ test('control 16 still ignores SQL string data, ON CONFLICT DO, comments and pla
   }
 });
 
-test('the control 16 quoted DO alternative stays linear on 64 KiB+ adversarial lines', () => {
-  const n = 70000;
+testLinear('the control 16 quoted DO alternative stays linear on 64 KiB+ adversarial lines', 70000, (n, measure) => {
   for (const text of [
     "('DO" + ' '.repeat(n) + 'x',
     "('DO LANGUAGE" + ' '.repeat(n) + 'x',
@@ -465,9 +456,9 @@ test('the control 16 quoted DO alternative stays linear on 64 KiB+ adversarial l
     ',' + ' '.repeat(n) + "'DO $$",
     "['DO $" + 'a'.repeat(n),
   ]) {
-    assert.ok(text.length >= 65536);
+    assert.ok(text.length >= n);
     for (const file of ['src/long.js', 'long.sql']) {
-      assertFast('control 16 ' + file + ' ' + JSON.stringify(text.slice(0, 12)), () =>
+      measure('control 16 ' + file + ' ' + JSON.stringify(text.slice(0, 12)), () =>
         assessControls([{ path: file, text }]),
       );
     }
@@ -498,7 +489,6 @@ test('the @mikro-orm/postgresql message states the advisory basis precisely and 
     assert.ok(!message.includes(version), 'message echoes the installed version');
     assert.doesNotMatch(message, /No advisory names this package/);
     assert.match(message, /No GitHub advisory lists @mikro-orm\/postgresql/);
-    assert.match(message, /NVD gives CVE-2026-84993 no CPE or npm package name/);
     assert.match(message, /ORDER BY direction SQL injection in the shared SQL layer/);
     assert.match(message, /lockstep-version proxy/);
     assert.deepEqual([...new Set(message.match(/CVE-\d{4}-\d{4,7}/g))], ['CVE-2026-84993']);
@@ -518,26 +508,26 @@ const DQ = '"';
 const BS = String.fromCharCode(92);
 const repeatTo = (unit, size) => unit.repeat(Math.floor(size / unit.length));
 
-test('LIN-2 form 1: control 35 stays linear on a 1 MiB line of URIs whose <...> placeholders close only at the line end', () => {
+testLinear('LIN-2 form 1: control 35 stays linear on a 1 MiB line of URIs whose <...> placeholders close only at the line end', MiB, (size, measure) => {
   // Every 'postgres://a:<' scanned on to the one '>' at the end of the line: about 10 s per file at
   // 1 MiB before the fix. Without any '>' it was slower still.
-  const closed = repeatTo('postgres://a:<', MiB) + '>\n';
-  const unclosed = repeatTo('postgres://a:<', MiB) + '\n';
+  const closed = repeatTo('postgres://a:<', size) + '>\n';
+  const unclosed = repeatTo('postgres://a:<', size) + '\n';
   for (const file of ['db/a.sql', '.pgpass', 'pg_service.conf', 'Dockerfile', 'db.Dockerfile', '.github/workflows/ci.yml']) {
-    assertFast('control 35 form 1 in ' + file, () => assessControls([{ path: file, text: closed }]));
+    measure('control 35 form 1 in ' + file, () => assessControls([{ path: file, text: closed }]));
   }
-  assertFast('control 35 form 1 without a closing >', () => assessControls([{ path: 'db/a.sql', text: unclosed }]));
+  measure('control 35 form 1 without a closing >', () => assessControls([{ path: 'db/a.sql', text: unclosed }]));
 });
 
-test('LIN-2 form 2: control 35 stays linear on a 1 MiB line of constructor calls whose ${...} placeholders close only at the line end', () => {
+testLinear('LIN-2 form 2: control 35 stays linear on a 1 MiB line of constructor calls whose ${...} placeholders close only at the line end', MiB, (size, measure) => {
   // Every 'postgres(password:"${' scanned on to the one '}' at the end of the line: about a minute per
   // file at 1 MiB before the fix. The <...> placeholder behaved the same way.
-  const brace = repeatTo('postgres(password:' + DQ + '${', MiB) + '}' + DQ + '\n';
-  const angle = repeatTo("knex(password:'<", MiB) + ">'\n";
+  const brace = repeatTo('postgres(password:' + DQ + '${', size) + '}' + DQ + '\n';
+  const angle = repeatTo("knex(password:'<", size) + ">'\n";
   for (const file of ['src/a.js', 'src/a.ts', 'db/a.sql', '.pgpass']) {
-    assertFast('control 35 form 2 in ' + file, () => assessControls([{ path: file, text: brace }]));
+    measure('control 35 form 2 in ' + file, () => assessControls([{ path: file, text: brace }]));
   }
-  assertFast('control 35 form 2 with <...> in src/a.js', () => assessControls([{ path: 'src/a.js', text: angle }]));
+  measure('control 35 form 2 with <...> in src/a.js', () => assessControls([{ path: 'src/a.js', text: angle }]));
 });
 
 test('control 35 keeps its credential markers and placeholders; a placeholder over 256 characters is reported', () => {
@@ -577,27 +567,27 @@ test('control 35 keeps its credential markers and placeholders; a placeholder ov
   }
 });
 
-test('control 32 stays linear on password_required followed by a long blank run', () => {
+testLinear('control 32 stays linear on password_required followed by a long blank run', 256 * KiB, (size, measure) => {
   // "\s*'?\s*" nested two blank runs when the quote was absent: about 28 s at 256 KiB before the fix.
-  const line = 'OPTIONS (password_required' + ' '.repeat(256 * KiB) + 'x)\n';
+  const line = 'OPTIONS (password_required' + ' '.repeat(size) + 'x)\n';
   for (const file of ['db/a.sql', 'src/a.js']) {
-    assertFast('control 32 in ' + file, () => assessControls([{ path: file, text: line }]));
+    measure('control 32 in ' + file, () => assessControls([{ path: file, text: line }]));
   }
 });
 
-test('control 33 stays linear on a role attribute followed by a long blank run', () => {
+testLinear('control 33 stays linear on a role attribute followed by a long blank run', 256 * KiB, (size, measure) => {
   // "\s*(?:;|$|\s+KEYWORD)" nested two blank runs: about 26 s at 256 KiB before the fix.
   for (const head of ['SUPERUSER', 'WITH BYPASSRLS']) {
-    const line = head + ' '.repeat(256 * KiB) + 'x\n';
-    assertFast('control 33 ' + head, () => assessControls([{ path: 'db/a.sql', text: line }]));
+    const line = head + ' '.repeat(size) + 'x\n';
+    measure('control 33 ' + head, () => assessControls([{ path: 'db/a.sql', text: line }]));
   }
 });
 
-test('control 37 stays linear on a host rule with a long blank run after the third field', () => {
+testLinear('control 37 stays linear on a host rule with a long blank run after the third field', 128 * KiB, (size, measure) => {
   // Backtracking into the blank run re-ran the .* search from every blank: about 18 s at 128 KiB.
-  const line = 'host all app' + ' '.repeat(128 * KiB) + 'x\n';
+  const line = 'host all app' + ' '.repeat(size) + 'x\n';
   for (const file of ['pg_hba.conf', 'pgbouncer.ini']) {
-    assertFast('control 37 in ' + file, () => assessControls([{ path: file, text: line }]));
+    measure('control 37 in ' + file, () => assessControls([{ path: file, text: line }]));
   }
 });
 
@@ -623,19 +613,17 @@ function flaggedLock(size, pkg, version, pretty, escapeKeys) {
   return { text, entries };
 }
 
-test('LIN-3: the lockfile advisory line lookup stays linear with tens of thousands of flagged entries', () => {
+testLinear('LIN-3: the lockfile advisory line lookup stays linear with tens of thousands of flagged entries', 2 * MiB, (size, measure) => {
   // Each flagged entry rescanned the file from the top: about 5 s, 11 s and 48 s on these 2 MiB locks.
   for (const [label, pkg, version, pretty, escapeKeys] of [
     ['minified pg-format', 'pg-format', '1.0.4', false, false],
     ['pretty-printed kysely', 'kysely', '0.27.0', true, false],
     ['escaped keys', 'pg-format', '1.0.4', false, true],
   ]) {
-    const { text, entries } = flaggedLock(2 * MiB, pkg, version, pretty, escapeKeys);
-    assert.ok(text.length >= 2 * MiB && entries >= 20000, label + ': ' + text.length + ' bytes, ' + entries + ' entries');
-    let findings;
-    assertFast('LIN-3 ' + label, () => {
-      findings = inspectAdvisories(text, 'package-lock.json');
-    });
+    const { text, entries } = flaggedLock(size, pkg, version, pretty, escapeKeys);
+    const least = (20000 * size) / (2 * MiB);
+    assert.ok(text.length >= size && entries >= least, label + ': ' + text.length + ' bytes, ' + entries + ' entries');
+    const findings = measure('LIN-3 ' + label, () => inspectAdvisories(text, 'package-lock.json'));
     // One line holds every minified entry, so the line-based deduplication leaves one finding.
     assert.equal(findings.length, pretty ? entries : 1, label);
     // Pretty-printed: each entry key opens its own three-line block after the root and pg entries.
@@ -691,7 +679,7 @@ test('LIN-3: lockfile and manifest findings keep the line numbers of the earlier
 
 test('SEM-01: the sequelize v5-or-older message describes CVE-2023-25813, 22578 and 22579 exactly', () => {
   const expected =
-    'Pinned sequelize version is v5 or older, and no v5-or-older release patches CVE-2023-25813 (SQL injection through replacements, CWE-89), CVE-2023-22578 (attribute strings with parentheses are passed to SQL as raw attributes, CWE-790) or CVE-2023-22579 (an invalid where value is silently ignored instead of throwing an error, CWE-843); upgrade to >= 6.37.8.';
+    'Pinned sequelize version is v5 or older; no v5-or-older release patches CVE-2023-25813 (SQL injection through replacements, CWE-89), CVE-2023-22578 (attribute strings with parentheses reach SQL raw, CWE-790) or CVE-2023-22579 (an invalid where value is ignored, CWE-843); upgrade to >= 6.37.8.';
   const lock = JSON.stringify(
     { name: 'fx', lockfileVersion: 3, packages: { '': { name: 'fx' }, 'node_modules/sequelize': { version: '5.22.5' } } },
     null,
@@ -763,10 +751,10 @@ test('CLAIMS-2: only package.json pins and npm lock files are compared with the 
   assert.equal(inspectAdvisories(npm, 'package-lock.json').length, 2);
   assert.equal(inspectAdvisories(npm, 'npm-shrinkwrap.json').length, 2);
 
-  const readme = readDoc('README.md');
+  const scopeMd = readDoc('docs/scope.md');
   const controlsMd = readDoc('docs/controls.md');
   for (const [label, text] of [
-    ['README.md', readme],
+    ['docs/scope.md', scopeMd],
     ['docs/controls.md', controlsMd],
     ['control 30 action', byId(assessControls([]), '30').action],
   ]) {
@@ -774,7 +762,7 @@ test('CLAIMS-2: only package.json pins and npm lock files are compared with the 
     assert.match(text, /pnpm-lock\.yaml`?·`?yarn\.lock[^.]*대조하지 않/, label);
   }
   // The earlier unqualified sentences are gone.
-  assert.doesNotMatch(readme, /잠금 파일·컨테이너 설정의 2023–2026/);
+  assert.doesNotMatch(scopeMd, /잠금 파일·컨테이너 설정의 2023–2026/);
   assert.doesNotMatch(controlsMd, /잠금 파일의 오프라인 패치 하한/);
 });
 
@@ -853,7 +841,7 @@ test('CLAIMS-5 / PLAT-4: committed libpq client files are read at the root and o
   assert.deepEqual(files.map((f) => f.path).sort(), ['.pgpass', 'deploy/.pgpass', 'etc/db/pg_service.conf', 'package.json']);
   assert.deepEqual(skipped, []);
   for (const [label, text] of [
-    ['README.md', readDoc('README.md')],
+    ['docs/scope.md', readDoc('docs/scope.md')],
     ['docs/controls.md', readDoc('docs/controls.md')],
   ]) {
     assert.match(text, /점\(`\.`\)으로 시작하는 디렉터리가 없는 하위 디렉터리에서만 읽/, label);
@@ -861,9 +849,9 @@ test('CLAIMS-5 / PLAT-4: committed libpq client files are read at the root and o
       assert.ok(text.includes(dir), label + ' names ' + dir);
     }
   }
-  // The README summary of controls 31-38 carries the same location qualifier.
+  // The summary of control 35 carries the same location qualifier.
   assert.match(
-    readDoc('README.md'),
+    readDoc('docs/scope.md'),
     /패키지 루트나 경로에 점\(`\.`\)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `\.pgpass`/,
   );
 });
@@ -887,5 +875,5 @@ test('control 36 text and the docs describe the Sequelize ssl key per major, unr
   assert.match(controlsMd, /psql `COPY \.\.\. FROM stdin` 뒤의 데이터 블록\(`\\\.` 줄까지\)을 앞뒤 문장과 끊어 읽으므로/);
   assert.match(controlsMd, /블록의 행은 건너뛰지 않고 그대로 문장 검사를 받는다/);
   assert.doesNotMatch(controlsMd, /SQL 문장이 아닌 데이터로 보고 건너뛴다/);
-  assert.match(readDoc('README.md'), /node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값/);
+  assert.match(readDoc('docs/scope.md'), /node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값/);
 });

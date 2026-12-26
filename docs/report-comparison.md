@@ -6,8 +6,22 @@
 node scripts/pg-defense.cjs check --project "../my-service" --json > before.json
 # 변경 후 같은 패키지에서 다시 검사한다.
 node scripts/pg-defense.cjs check --project "../my-service" --json > after.json
-node scripts/pg-defense.cjs diff --before before.json --after after.json --json
+node scripts/pg-defense.cjs diff --before before.json --after after.json
 ```
+
+`--json`을 붙이지 않으면 새로 나온 것부터 차례로 보여 주고 10KB에서 멈춘다. `--all`을 붙이면 모든 줄이 나온다.
+
+Windows PowerShell 5.1에서 `>`로 저장하면 파일이 UTF-16이 된다. v0.32.0부터 `diff`는 그런 파일도 읽는다. 다른 프로그램이 읽을 파일은 `>` 대신 `| Out-File -Encoding ascii before.json`으로 저장한다. 출력은 ASCII로만 되어 있어 잃는 글자가 없다.
+
+## 앞 보고서에 없던 경고
+
+`warnings that the earlier report does not have` 줄(JSON에서는 `diff.newWarnings`)은 뒤 보고서에만 있는 경고의 수다. 파일, 항목, 문구가 같으면 같은 경고로 보므로 줄이 밀린 것은 새 경고가 아니다. 같은 경고가 한 파일에 두 번 있던 것이 세 번이 되면 1건으로 센다.
+
+- 자동으로 고칠 수 있는 곳도 01번 경고로 센다. v0.32.0부터는 아래 표의 모든 수에도 들어간다.
+- 양자내성암호로 접은 경고는 `postQuantum`에 따로 센다. 종료 코드에도 넣으려면 `--pqc`를 붙인다.
+- "TypeScript는 분석하지 않았다"처럼 도구의 한계를 알리는 문장은 세지 않는다.
+- 앞에서는 읽지 못했다가 뒤에서 읽게 된 파일의 경고도 새 경고다.
+- 두 보고서를 만든 이 도구의 버전이 다르면 그 사실을 알린다. 이때는 같은 파일의 같은 줄, 같은 항목에 남은 경고끼리는 문구가 달라도 같은 경고로 본다. 규칙이 바뀌었거나 문구와 줄이 함께 바뀐 경고는 새 경고로 나올 수 있으니, 코드 때문에 달라진 것만 보려면 앞 보고서를 새 버전으로 다시 만든다.
 
 ## 같은 경고가 사라진 두 경우
 
@@ -36,19 +50,72 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json --json
 ## CI 종료 코드
 
 ```sh
-node scripts/pg-defense.cjs check --project "../my-service" --fail-on-incomplete --fail-on-candidate --json
+node scripts/pg-defense.cjs check --project "../my-service" --fail-on-warning
+node scripts/pg-defense.cjs diff --before before.json --after after.json --fail-on-new-warning
 ```
 
 | 종료 코드 | 조건 |
 | --- | --- |
-| `1` | 실행 또는 입력 오류. `--fail-on-incomplete`를 `check` 이외의 명령에 지정해도 변경 전에 거부한다. |
-| `3` | `--fail-on-incomplete`가 켜져 있고 `coverageFingerprint.complete`가 거짓이다. `2`보다 우선한다. |
-| `2` | `--fail-on-candidate`가 켜져 있고 자동 수정 후보가 있다. |
-| `0` | 위 조건에 해당하지 않는다. 경고가 남았을 수 있다. |
+| `1` | 실행 또는 입력 오류. 명령이 쓰지 않는 옵션을 붙여도 변경 전에 거부한다. |
+| `3` | `check --fail-on-incomplete`가 켜져 있고 `coverageFingerprint.complete`가 거짓이다. `4`와 `2`보다 우선한다. |
+| `4` | `check --fail-on-warning`이 켜져 있고 경고가 있다. 또는 `diff --fail-on-new-warning`이 켜져 있고 앞 보고서에 없던 경고가 있다. 양자내성암호로 접은 경고는 `--pqc`를 함께 붙였을 때만 센다. |
+| `2` | `check --fail-on-candidate`가 켜져 있고 자동으로 고칠 수 있는 곳이 있다. |
+| `0` | 위 조건에 해당하지 않는다. 경고가 남았을 수 있고, 안전하다는 뜻이 아니다. |
 
-종료 코드 `2`와 `3`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`와 `skipped`를 확인한다. TypeScript를 포함한 패키지에서는 토큰 기반 검사 한계로 `3`이 발생할 수 있다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
+종료 코드 `2`, `3`, `4`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`와 `skipped`를 확인한다. TypeScript를 포함한 패키지에서는 토큰 기반 검사 한계로 `3`이 발생할 수 있다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
 
-회귀 사례는 `test/v026-coverage-diff.test.cjs`에서 실행할 수 있다. [참고 출처](references.md)에는 입력 일부를 건너뛸 때의 동작과 실행 조건에 따른 결과 일치를 시험한 공개 사례를 기록했다.
+`absenceProof.absentEverywhereIsProven`은 v0.32.0부터 늘 `false`다. 소스를 훑어 인젝션이 없다는 것을 증명할 수는 없다. 고른 파일을 모두 분석했는지는 `absenceProof.noKnownGapInSelectedFiles`가 알려 주며, 도우미 함수를 거친 호출은 여기에 들어 있지 않다.
+
+### 새 경고만 막는 GitHub Actions 예
+
+이미 경고가 많은 앱이라면 풀 리퀘스트가 더한 경고만 막는 편이 쓸 만하다. 합치기 전 커밋과 합친 뒤를 각각 검사해 견준다.
+
+```yaml
+name: pg-defense
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  new-warnings:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          path: app
+      - uses: actions/checkout@v7
+        with:
+          repository: Technoetic/node-pg-defense
+          ref: v0.32.0
+          path: npd
+      - run: |
+          git -C app worktree add ../base "$BASE_SHA"
+          node npd/scripts/pg-defense.cjs check --project base --json > before.json
+          node npd/scripts/pg-defense.cjs check --project app --json > after.json
+          node npd/scripts/pg-defense.cjs diff --before before.json --after after.json --fail-on-new-warning
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+```
+
+앱이 저장소의 하위 폴더에 있으면 `base/<폴더>`와 `app/<폴더>`를 고른다. 태그 대신 커밋 번호로 고정하면 받는 코드가 바뀌지 않는다.
+
+### SARIF로 내보내기
+
+`--sarif`는 경고를 SARIF 2.1.0으로 쓴다. 규칙 번호는 `NPD01`처럼 항목 번호에서 온다. 양자내성암호 항목이 찾은 보통 암호화와 TLS의 실수에는 `NPD42/encryption`처럼 따로 된 규칙을 쓰고, 이미지 태그에서 버전을 알 수 없다는 경고에는 `NPD30/version-not-seen`을 쓴다. 파일 경로는 Git 저장소의 루트를 기준으로 적고, 이 PC의 절대 경로는 넣지 않는다.
+
+```sh
+node scripts/pg-defense.cjs check --project "../my-service" --sarif > pg-defense.sarif
+```
+
+SARIF를 읽는 프로그램은 대개 UTF-8을 기대한다. Windows PowerShell 5.1에서는 이렇게 저장한다.
+
+```powershell
+node scripts/pg-defense.cjs check --project "../my-service" --sarif | Out-File -Encoding ascii pg-defense.sarif
+```
+
+GitHub의 코드 검사 화면에 올리려면 `security-events: write` 권한과 `github/codeql-action/upload-sarif`를 쓴다. 공식 스키마로 형식을 확인했고, GitHub 화면에 올려 보지는 않았다.
+
+회귀 사례는 `test/v026-coverage-diff.test.cjs`와 `test/v032-report.test.cjs`에서 실행할 수 있다. [참고 출처](references.md)에는 입력 일부를 건너뛸 때의 동작과 실행 조건에 따른 결과 일치를 시험한 공개 사례를 기록했다.
 
 
 ## 증거 결합 v2

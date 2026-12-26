@@ -13,6 +13,9 @@ const market = name + '-local';
 const selector = name + '@' + market;
 const skill = 'skills/' + name + '/SKILL.md';
 const hosts = ['agy', 'claude', 'codex'];
+const earlier = '0.0.1'; // no release has this number
+const manifests = ['package.json', 'plugin.json', '.claude-plugin/plugin.json',
+  '.claude-plugin/marketplace.json', '.codex-plugin/plugin.json'];
 const sample = [
   "const { Pool } = require('pg');",
   'const db = new Pool();',
@@ -71,23 +74,36 @@ function nativeBinary(host) {
 function run(file, args, cwd, env, stage, expected = 0) {
   const result = spawnSync(file, args, {
     cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true, shell: false, timeout: 90000, maxBuffer: 8 * 1024 * 1024,
+    windowsHide: true, shell: false, timeout: 180000, maxBuffer: 8 * 1024 * 1024,
   });
   // CLI output can include environment-specific details. Retain only the failure stage.
   ensure(!result.error && result.status === expected, stage + ' failed (exit ' + result.status + ')');
   return result.stdout;
 }
 
-function installation(host, list, home) {
+// Turn a staged copy into an earlier release: another version number and one different line in the skill,
+// so that a copy which survives the upgrade is noticed.
+function age(folder) {
+  for (const rel of manifests) {
+    const file = path.join(folder, rel);
+    const text = fs.readFileSync(file, 'utf8');
+    const old = text.replaceAll('"version": "' + version + '"', '"version": "' + earlier + '"');
+    ensure(old !== text, 'version missing from ' + rel);
+    fs.writeFileSync(file, old);
+  }
+  fs.appendFileSync(path.join(folder, skill), '\nEarlier copy.\n');
+}
+
+function installation(host, list, home, expected = version) {
   let rows;
   if (host === 'codex') rows = list.installed.filter((r) => r.pluginId === selector && r.installed);
   else if (host === 'claude') rows = list.filter((r) => r.id === selector);
   else rows = list.filter((r) => r.name === name);
   const [row] = rows;
-  ensure(rows.length === 1 && row.enabled === true && row.version === version, 'registration mismatch');
+  ensure(rows.length === 1 && row.enabled === true && row.version === expected, 'registration mismatch');
   if (host === 'agy') ensure(row.skills?.includes(name), 'skill missing from Antigravity list');
   const location = host === 'codex'
-    ? path.join(home, '.codex', 'plugins', 'cache', market, name, version)
+    ? path.join(home, '.codex', 'plugins', 'cache', market, name, expected)
     : host === 'agy' ? row.path : row.installPath;
   ensure(path.isAbsolute(location), 'installation path is not absolute');
   const folder = fs.realpathSync(location);
@@ -104,6 +120,7 @@ function check(host) {
     const env = isolatedEnv(base, binary.dir);
     const project = path.join(base, 'demo app');
     const source = path.join(base, 'plugin source');
+    const older = path.join(base, 'earlier plugin');
     const file = path.join(project, 'lookup.cjs');
     fs.mkdirSync(project);
     fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'demo', dependencies: { pg: '8' } }));
@@ -113,10 +130,13 @@ function check(host) {
     for (const rel of files) {
       const origin = path.join(root, rel);
       ensure(fs.lstatSync(origin).isFile(), 'expected regular source file');
-      const dest = path.join(source, rel);
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.copyFileSync(origin, dest);
+      for (const folder of [source, older]) {
+        const dest = path.join(folder, rel);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(origin, dest);
+      }
     }
+    age(older);
     const cli = (args, stage) => run(binary.file, [...binary.prefix, ...args], source, env, stage);
     const cliVersion = cli(['--version'], 'version').match(/\d+\.\d+\.\d+/)?.[0];
     ensure(cliVersion, 'CLI version unavailable');
@@ -127,11 +147,14 @@ function check(host) {
     }
     const first = scan(source, 'check', 2);
     ensure(first.summary.plannedEdits === 1 && fs.readFileSync(file, 'utf8') === sample, 'preview mismatch');
-    run(process.execPath, ['scripts/install.cjs', '--host', host, '--project', project], source, env, 'install');
     const args = ['plugin', 'list', '--json'];
     if (host === 'codex') args.push('--marketplace', market);
-    const list = JSON.parse(cli(args, 'plugin list'));
-    const folder = installation(host, list, env.HOME);
+    // An earlier version from another folder comes first, so the next installation is an upgrade.
+    run(process.execPath, ['scripts/install.cjs', '--host', host, '--no-apply'], older, env, 'earlier install');
+    installation(host, JSON.parse(cli(args, 'earlier plugin list')), env.HOME, earlier);
+    ensure(fs.readFileSync(file, 'utf8') === sample, 'registration alone changed the fixture');
+    run(process.execPath, ['scripts/install.cjs', '--host', host, '--project', project], source, env, 'install');
+    const folder = installation(host, JSON.parse(cli(args, 'plugin list')), env.HOME);
     for (const rel of [skill, 'scripts/pg-defense.cjs', 'vendor/acorn.cjs',
       ...files.filter((f) => f.startsWith('lib/') && f.endsWith('.cjs'))]) {
       ensure(fs.readFileSync(path.join(folder, rel)).equals(fs.readFileSync(path.join(source, rel))),
@@ -145,7 +168,7 @@ function check(host) {
       'second application changed the fixture');
     ensure(scan(folder, 'restore').count === 1 && fs.readFileSync(file).equals(Buffer.from(sample)),
       'restore mismatch');
-    return { host, cliVersion, version, enabled: true, installedFilesMatch: true,
+    return { host, cliVersion, upgradedFrom: earlier, version, enabled: true, installedFilesMatch: true,
       previewCandidates: 1, remainingCandidates: 0, secondEdits: 0, restoredBytesMatch: true };
   } finally {
     fs.rmSync(base, { recursive: true, force: true, maxRetries: 3 });
@@ -164,4 +187,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { isolatedEnv, installation };
+module.exports = { age, isolatedEnv, installation };

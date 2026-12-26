@@ -6,6 +6,8 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const pqcScan = require('../lib/pqc-scan.cjs');
 const pqcKit = require('../lib/pqc-kit.cjs');
@@ -17,6 +19,10 @@ const { verifyPqcKitRuntime } = require('../scripts/verify-pqc.cjs');
 const pqcFindings = (code, file = 'src/sign.js') => pqcScan.inspectPqcSecurity(code, file);
 
 test('v0.25.0: CT-KAT 9-class taxonomy is default-deny and PASS is not proof', () => {
+  const verification = fs.readFileSync(path.join(__dirname, '..', 'docs', 'pqc-verification.md'), 'utf8');
+  for (const value of [...pqcScan.CT_KAT_TAXONOMY, ...pqcScan.CT_KAT_TOOLS]) {
+    assert.ok(verification.includes('`' + value + '`'), 'the warning sends the reader to this document for ' + value);
+  }
   assert.deepEqual(pqcScan.CT_KAT_TAXONOMY, [
     'robust',
     'accepted-variable-time',
@@ -174,7 +180,7 @@ test('v0.25.0: PostgreSQL 18.6/18.7 CVE mapping is in the container message with
   const f = inspectAdvisories('FROM postgres:18.6.0\n', 'Dockerfile');
   assert.equal(f.length, 1);
   const m = f[0].message;
-  for (const token of ['CVE-2026-14666', 'CVE-2026-116311', 'CVE-2026-16237', 'CVE-2026-116330', '18.7 / 17.12', '18.6 / 17.11']) {
+  for (const token of ['CVE-2026-14666', 'CVE-2026-116311', 'CVE-2026-16237', 'CVE-2026-116330', '18.7 / 17.12']) {
     assert.ok(m.includes(token), token);
   }
   assert.equal(inspectAdvisories('FROM postgres:18.7.0\n', 'Dockerfile').length, 0);

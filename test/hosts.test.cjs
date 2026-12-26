@@ -41,8 +41,10 @@ test('native installation uses separate argv and registers only the requested ho
     claude: [
       ['claude', ['plugin', 'marketplace', 'add', root]],
       ['claude', ['plugin', 'install', name + '@' + catalog]],
+      ['claude', ['plugin', 'update', name + '@' + catalog]],
     ],
     codex: [
+      ['codex', ['plugin', 'list', '--json', '--available', '--marketplace', catalog]],
       ['codex', ['plugin', 'marketplace', 'add', root]],
       ['codex', ['plugin', 'add', name + '@' + catalog]],
     ],
@@ -71,19 +73,20 @@ test('unsupported host and registration errors stop installation', async () => {
       }),
     /host/i,
   );
-  let calls = 0;
+  const calls = [];
   await assert.rejects(
     async () =>
       installHost('codex', {
         root,
-        run() {
-          calls++;
+        run(command, args) {
+          calls.push(args.slice(0, 3).join(' '));
           throw new Error('native host denied');
         },
       }),
     /native host denied/,
   );
-  assert.equal(calls, 1);
+  // The listing only reads. A refused registration stops before the plugin is installed.
+  assert.deepEqual(calls, ['plugin list --json', 'plugin marketplace add', 'plugin list --json']);
 });
 
 test('agent handoff sends one interactive prompt in the selected application directory', async () => {
@@ -108,7 +111,8 @@ test('agent handoff sends one interactive prompt in the selected application dir
     assert.equal(command, host);
     assert.deepEqual(options, { cwd });
     const prompt = args.at(-1);
-    assert.ok(prompt.startsWith(prefixes[host] + ' Review all ' + count + ' defense controls '), prompt);
+    assert.ok(prompt.startsWith(prefixes[host] + ' Review '), prompt);
+    assert.ok(prompt.includes(' with the ' + count + ' defense controls.'), prompt);
     assert.match(prompt, /existing policies/);
     assert.match(prompt, /tests/);
     assert.deepEqual(
@@ -128,13 +132,13 @@ test('the common review prompt follows the current catalogue without a hard-code
       project: root,
       run: (_command, args) => {
         const prompt = args.at(-1);
-        requests.push(prompt.slice(prompt.indexOf('Review all ')));
+        requests.push(prompt.slice(prompt.indexOf('Review the ')));
       },
     });
   }
   assert.equal(requests.length, 3);
   assert.equal(new Set(requests).size, 1);
-  assert.ok(requests[0].startsWith('Review all ' + expanded.length + ' defense controls '));
+  assert.ok(requests[0].includes(' with the ' + expanded.length + ' defense controls.'), requests[0]);
 });
 
 test('agent handoff rejects unknown hosts and non-directories without launching a session', async () => {
