@@ -44,7 +44,7 @@ Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다.
 
 ## 버전을 견주는 범위
 
-`package.json`에 정확한 버전으로 고정한 패키지, npm 잠금 파일(`package-lock.json`·`npm-shrinkwrap.json`), 컨테이너 설정의 이미지 태그를 기준표와 견줍니다. `pnpm-lock.yaml`·`yarn.lock`은 버전 단서로만 읽고 기준표와 대조하지 않습니다. pnpm과 Yarn을 쓰면 [OSV-Scanner 결과를 확인하는 방법](dependency-evidence.md)을 함께 쓰세요. 기준표는 이 도구를 공개한 날까지의 공지를 담고, 검사할 때 인터넷에서 새로 받지 않습니다. 기준 날짜는 JSON 보고서의 `advisoryVintage`에 있습니다.
+`package.json`에 정확한 버전으로 고정한 패키지, npm 잠금 파일(`package-lock.json`·`npm-shrinkwrap.json`), 컨테이너 설정의 이미지 태그를 기준표와 견줍니다. 버전 범위는 견주지 않습니다. 예외는 OpenTelemetry DB 계측 패키지로, `^0.44.0`처럼 고쳐진 버전에 닿을 수 없는 범위도 보고합니다. `pnpm-lock.yaml`·`yarn.lock`은 버전 단서로만 읽고 기준표와 대조하지 않습니다. pnpm과 Yarn을 쓰면 [OSV-Scanner 결과를 확인하는 방법](dependency-evidence.md)을 함께 쓰세요. 기준표는 검사할 때 인터넷에서 새로 받지 않습니다. 기준표 전체를 마지막으로 확인한 날짜는 JSON 보고서의 `advisoryVintage`에 있고, 몇몇 항목은 그 뒤에 확인한 것입니다.
 
 ## 12개 분류
 
