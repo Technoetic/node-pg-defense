@@ -21,7 +21,7 @@ Windows PowerShell 5.1에서 `>`로 저장하면 파일이 UTF-16이 된다. v0.
 - 양자내성암호로 접은 경고는 `postQuantum`에 따로 센다. 종료 코드에도 넣으려면 `--pqc`를 붙인다.
 - "TypeScript는 분석하지 않았다"처럼 도구의 한계를 알리는 문장은 세지 않는다.
 - 앞에서는 읽지 못했다가 뒤에서 읽게 된 파일의 경고도 새 경고다.
-- 두 보고서를 만든 이 도구의 버전이 다르면 그 사실을 알린다. 이때는 같은 파일의 같은 줄, 같은 항목에 남은 경고끼리는 문구가 달라도 같은 경고로 본다. 규칙이 바뀌었거나 문구와 줄이 함께 바뀐 경고는 새 경고로 나올 수 있으니, 코드 때문에 달라진 것만 보려면 앞 보고서를 새 버전으로 다시 만든다.
+- 두 보고서를 만든 이 도구의 버전이 다르면 그 사실을 알린다. 이때는 같은 파일의 같은 줄, 같은 항목에 남은 경고끼리는 문구가 달라도 같은 경고로 본다. 규칙이 바뀌었거나 문구와 줄이 함께 바뀐 경고는 새 경고로 나올 수 있으니, 코드 때문에 달라진 것만 보려면 앞 보고서를 새 버전으로 다시 만든다. v0.33.0은 SQL 글을 만드는 자리를 찾는 방법을 바꿨으므로, v0.32.0까지의 보고서와 견주면 전에 없던 자리가 새 경고로 나온다. 이때 01·06·10·11·16번은 같은 줄이면 번호가 달라도 같은 경고로 본다.
 
 ## 같은 경고가 사라진 두 경우
 
@@ -62,9 +62,9 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json --fail-
 | `2` | `check --fail-on-candidate`가 켜져 있고 자동으로 고칠 수 있는 곳이 있다. |
 | `0` | 위 조건에 해당하지 않는다. 경고가 남았을 수 있고, 안전하다는 뜻이 아니다. |
 
-종료 코드 `2`, `3`, `4`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`와 `skipped`를 확인한다. TypeScript를 포함한 패키지에서는 토큰 기반 검사 한계로 `3`이 발생할 수 있다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
+종료 코드 `2`, `3`, `4`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`와 `skipped`를 확인한다. TypeScript를 포함한 패키지에서는 SQL 목록 밖의 규칙이 이름만 견주므로 늘 `3`이 나온다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
 
-`absenceProof.absentEverywhereIsProven`은 v0.32.0부터 늘 `false`다. 소스를 훑어 인젝션이 없다는 것을 증명할 수는 없다. 고른 파일을 모두 분석했는지는 `absenceProof.noKnownGapInSelectedFiles`가 알려 주며, 도우미 함수를 거친 호출은 여기에 들어 있지 않다.
+`absenceProof.absentEverywhereIsProven`은 v0.32.0부터 늘 `false`다. 소스를 훑어 인젝션이 없다는 것을 증명할 수는 없다. 고른 파일을 모두 분석했는지는 `absenceProof.noKnownGapInSelectedFiles`가 알려 준다. SQL 글을 끝까지 따라갔는지는 `sqlSites.finished`와 `sqlSites.complete`에 있다.
 
 ### 새 경고만 막는 GitHub Actions 예
 
@@ -86,7 +86,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Technoetic/node-pg-defense
-          ref: v0.32.0
+          ref: v0.33.0
           path: npd
       - run: |
           git -C app worktree add ../base "$BASE_SHA"

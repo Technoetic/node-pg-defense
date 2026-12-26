@@ -53,9 +53,9 @@ node scripts/pg-defense.cjs restore --project "../my-service"
 설치가 끝나면 목록에 이렇게 나옵니다.
 
 ```text
-agy      - node-pg-defense (enabled, 0.32.0)
-claude   Version: 0.32.0   Read from: <폴더>   Status: √ enabled
-codex    node-pg-defense@node-pg-defense-local  installed, enabled  0.32.0  <폴더>
+agy      - node-pg-defense (enabled, 0.33.0)
+claude   Version: 0.33.0   Read from: <폴더>   Status: √ enabled
+codex    node-pg-defense@node-pg-defense-local  installed, enabled  0.33.0  <폴더>
 ```
 
 ## 이전 판으로 돌아가기
