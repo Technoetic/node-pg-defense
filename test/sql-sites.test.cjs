@@ -177,6 +177,21 @@ test('text that is composed and not seen in a call stays in the list', () => {
   assert.match(sites[0].note, /was not found/);
 });
 
+// The data model of a Cube server: there CUBE is an alias that the server fills in.
+test('the names of cubes are no values when the package runs a Cube server', () => {
+  const model = (...lines) => js('schema/orders.js', "cube('Orders', {", ...lines, '});');
+  const alias = model("  joins: { Users: { relationship: 'belongsTo', sql: `SELECT 1 FROM t WHERE ${CUBE}.user_id = ${Users}.id AND ${CUBE.a} = ${Users.b}` } },", '  dimensions: { a: { sql: (CUBE) => `(SELECT a FROM t WHERE ${CUBE}.a = t.a)` } },');
+  const users = js('schema/users.js', "cube(`Users`, { sql: 'SELECT * FROM users' });");
+  const context = model("  sql: `SELECT * FROM t WHERE org = '${COMPILE_CONTEXT.securityContext.org}'`,");
+  const server = { path: 'package.json', text: JSON.stringify({ name: 'x', dependencies: { '@cubejs-backend/server': '1.8.45', pg: '8.23.1' } }) };
+  assert.deepEqual(listSqlSites([server, alias, users]).sites, []);
+  assert.deepEqual(placesIn(listSqlSites([server, context])), [['schema/orders.js', 2, 'check', 'COMPILE_CONTEXT.securityContext.org', 'a value between quotes']]);
+  // Without the server these are unknown names like all others, and a variable of the app is never an alias.
+  assert.ok(run(alias, users).sites.some((s) => s.level === 'check'));
+  const route = js('a.js', APP, "app.get('/', (req) => { const CUBE = req.query.cube; return pool.query('SELECT * FROM ' + CUBE); });");
+  assert.deepEqual(placesIn(listSqlSites([server, route])), [['a.js', 2, 'first', 'CUBE', 'a table or schema name']]);
+});
+
 const RUNS = "CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE p; END $$;\n";
 // name, SQL, the text of the calls and their values, places: [level, line, value]
 const CALLS = [
