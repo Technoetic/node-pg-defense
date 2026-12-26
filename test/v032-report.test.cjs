@@ -14,7 +14,6 @@ const cli = path.resolve(__dirname, '../scripts/pg-defense.cjs');
 const { runDefense, runDiff, format, toJson, exitCodeFor } = require(cli);
 const { DEFAULT_REPORT_BYTES, SECTIONS, STATEMENT, quotedPath } = require('../lib/report-text.cjs');
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
-const { REWORDED } = require('../lib/warning-kind.cjs');
 const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
 const { assessControls, controlTitle, isPostQuantum } = require('../lib/controls.cjs');
 const { assessPqcFeasibility, diffDefenseReports: diff } = require('../lib/contracts.cjs');
@@ -487,15 +486,26 @@ test('reports of v0.31 stay comparable, and a report of this version cannot clai
   delete old.absenceProof.noKnownGapInSelectedFiles;
   delete old.overview;
   for (const f of old.findings) delete f.kind;
-  // The text of this warning was reworded. That does not make it a new one.
-  const earlier = new Map([...REWORDED].map(([before, after]) => [after, before]));
-  const reworded = old.findings.filter((f) => earlier.has(f.message));
-  assert.equal(reworded.length, 1);
-  for (const f of reworded) f.message = earlier.get(f.message);
+  assert.equal(diff(old, report).summary.unchanged, report.findings.length);
+  // The text of a warning was reworded. In the same line under the same control that is no new warning ...
+  const warning = old.findings.find((f) => f.file === 'src/a.js');
+  warning.message = 'Dynamic query text on an unverified receiver; inspect the driver and data flow.';
   const result = diff(old, report);
   assert.deepEqual(result.newWarnings, { total: 0, postQuantum: 0 });
-  assert.equal(result.summary.unchanged, report.findings.length);
   assert.match(format({ command: 'diff', diff: result }), /different versions of this tool \(0\.31\.0 and /);
+  // ... but it is one in another line or under another control, and between two reports of one version.
+  const changed = (edit) => {
+    const copy = JSON.parse(JSON.stringify(old));
+    edit(copy, copy.findings.find((f) => f.file === 'src/a.js'));
+    return diff(copy, report).newWarnings.total;
+  };
+  assert.equal(changed((_, f) => (f.line += 1)), 1);
+  assert.equal(changed((_, f) => (f.control = '10')), 1);
+  assert.equal(changed((copy) => (copy.scanFingerprint.rulesetVersion = report.scanFingerprint.rulesetVersion)), 1);
+  // One old warning covers one new one.
+  const twice = JSON.parse(JSON.stringify(report));
+  twice.findings.push({ ...twice.findings.find((f) => f.file === 'src/a.js'), message: 'Another rule for this line.' });
+  assert.equal(diff(old, twice).newWarnings.total, 1);
 
   const whole = runDefense('check', project(t, { 'src/a.js': DYNAMIC }));
   const claimed = { ...whole, absenceProof: { ...whole.absenceProof, absentEverywhereIsProven: true } };

@@ -7,10 +7,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { ORDINARY_CRYPTO, REWORDED, currentText, isOrdinaryCrypto, kindOf, titleOf } = require('../lib/warning-kind.cjs');
+const { ORDINARY_CRYPTO, isOrdinaryCrypto, kindOf, titleOf, versionNotKnown } = require('../lib/warning-kind.cjs');
 const { controlTitle, isPostQuantum } = require('../lib/controls.cjs');
 const { inspectPqcSecurity } = require('../lib/pqc-scan.cjs');
 const { inspectConfigSecurity } = require('../lib/config-scan.cjs');
+const { inspectAdvisories } = require('../lib/advisories.cjs');
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 
 const read = (name) => fs.readFileSync(path.join(__dirname, '../lib', name), 'utf8');
@@ -28,14 +29,15 @@ test('every entry of the list is the beginning of a warning text that the scanne
   }
 });
 
-test('a reworded text is in use and the old one is not', () => {
-  const sources = scanners + read('refactor.cjs');
-  for (const [before, after] of REWORDED) {
-    assert.ok(sources.includes(after), after);
-    assert.ok(!sources.includes(before), before);
-    assert.equal(currentText(before), after);
-  }
-  assert.equal(currentText('anything else'), 'anything else');
+test('a version that could not be read has a title of its own and is still a warning', () => {
+  const found = (text) => inspectAdvisories(text, 'Dockerfile').filter((f) => f.control === '30');
+  const [unknown] = found('FROM postgres:latest\n');
+  const [old] = found('FROM postgres:16.2\n');
+  assert.deepEqual([unknown, old].map(kindOf), ['warning', 'warning']);
+  assert.deepEqual([unknown, old].map(versionNotKnown), [true, false]);
+  assert.equal(titleOf(unknown), 'Versions that this check could not see');
+  assert.equal(titleOf(old), controlTitle('30'));
+  assert.equal(versionNotKnown({ control: '31', message: unknown.message }), false);
 });
 
 test('weak encryption of today is a warning, the move to post-quantum algorithms is folded', () => {
