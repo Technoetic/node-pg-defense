@@ -40,6 +40,7 @@ function compare(rows) {
   assert.equal(changed.length, 0, `the result of ${changed.length} cases changed:\n${changed.join('\n')}`);
 }
 
+// The floor also holds when somebody edits the results in the fixture.
 function totals(rows, { found, raised }) {
   const missed = rows.filter((r) => r.vulnerable && r.got !== 'first').map((r) => r.id);
   const alarms = rows.filter((r) => !r.vulnerable && r.got === 'first').map((r) => r.id);
@@ -63,8 +64,8 @@ test('the 120 labelled cases keep their results', () => {
   const rows = labelledRows();
   assert.equal(rows.filter((r) => r.vulnerable).length, 60);
   assert.equal(rows.filter((r) => !r.vulnerable).length, 60);
-  totals(rows, { found: 60, raised: 0 });
   compare(rows);
+  totals(rows, { found: 60, raised: 0 });
 });
 
 for (const [name, fixture] of [['JavaScript', 'parts-app-js.json'], ['TypeScript', 'parts-app-ts.json']]) {
@@ -73,8 +74,8 @@ for (const [name, fixture] of [['JavaScript', 'parts-app-js.json'], ['TypeScript
     const sites = sitesOf(files);
     const rows = cases.map((c) => ({ ...c, got: highest(sites.filter((s) => belongs(s, c.places))) }));
     assert.equal(rows.filter((r) => r.vulnerable).length, 16);
-    totals(rows, { found: 16, raised: 0 });
     compare(rows);
+    totals(rows, { found: 16, raised: 0 });
     const planted = cases.filter((c) => c.vulnerable).flatMap((c) => c.places);
     const others = sites.filter((s) => s.level === 'first' && !belongs(s, planted)).map((s) => `${s.file}:${s.line}`);
     assert.deepEqual(others, []);
@@ -92,8 +93,8 @@ test('packages with the shape of 12 public advisories keep their results, and th
       { id: `${c.id} repaired`, vulnerable: false, now: c.repairedNow, got: highest(repaired) },
     ];
   });
-  totals(rows, { found: 10, raised: 0 });
   compare(rows);
+  totals(rows, { found: 10, raised: 0 });
 });
 
 test('a case that the list gets wrong says in the fixture what is right', () => {
