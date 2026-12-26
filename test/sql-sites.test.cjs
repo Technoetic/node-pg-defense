@@ -208,6 +208,8 @@ const CALLS = [
   ['definitions, grants and text', RUNS, ["'DROP FUNCTION IF EXISTS f(text)'", "'GRANT EXECUTE ON FUNCTION f(text) TO app'", `"SELECT 'f(1)' AS a -- f(2)"`], [['check', 1, 'p']]],
   ['the version for another type', RUNS + 'CREATE FUNCTION f(p int, q int) RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM 1; END $$;', ["'SELECT f($1, $2)', [req.query.a, req.query.b]"], [['check', 1, 'p']]],
   ['another function that passes a stored value on', RUNS + 'CREATE FUNCTION g() RETURNS void LANGUAGE sql AS $$ SELECT f(name) FROM users $$;', ["'SELECT f($1)', ['a']"], [['check', 1, 'p']]],
+  ['a function around it, and a call with fixed text beside it', RUNS + 'CREATE FUNCTION g(q text) RETURNS void LANGUAGE sql AS $$ SELECT f(q) $$;', ["'SELECT f($1)', ['a']", "'SELECT g($1)', [req.query.a]"], [['first', 3, 'req.query.a'], ['check', 1, 'p']]],
+  ['a function that calls itself', "CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE p; PERFORM f(p); END $$;\n", ["'SELECT f($1)', ['a']"], [['low', 1, 'p']]],
   ['a function around it', RUNS + 'CREATE FUNCTION g(n int, q text) RETURNS void LANGUAGE sql AS $$ SELECT f(q) $$;', ["'SELECT g(1, $1)', [req.query.a]"], [['first', 2, 'req.query.a'], ['check', 1, 'p']]],
 ];
 test('the calls of a database function decide what its argument means', async (t) => {
