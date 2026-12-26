@@ -141,13 +141,14 @@ const NEXT_LEGAL_STEPS = Object.freeze(
     ],
     LOCK_PRESENT: [
       'Check whether the named process still runs on the named host, and wait while it does.',
-      'Only after it has ended, delete .node-pg-defense/writer.lock and run node scripts/pg-defense.cjs apply --project <package-directory> again.',
-      'Run restore only if apply then reports an unfinished change set; otherwise restore takes back the last finished apply.',
+      'Only after it has ended, delete .node-pg-defense/writer.lock and nothing else in that folder. Then run the command that was stopped again.',
+      'After apply: run node scripts/pg-defense.cjs apply --project <package-directory> again. Run restore only if apply then reports an unfinished change set; otherwise restore takes back the last finished apply.',
+      'After restore: run node scripts/pg-defense.cjs restore --project <package-directory> again, but not if the error above says that its change set is already restored.',
     ],
     UNFINISHED_CHANGESET: [
       'If a file is named, close the program that holds it open, or keep a copy of a later edit and take it out of the file.',
-      'Then run node scripts/pg-defense.cjs restore --project <package-directory>; it takes back only the unfinished change set and can be repeated.',
-      'Run apply again after that if you still want the edits.',
+      'Then run node scripts/pg-defense.cjs restore --project <package-directory>; it takes back only the unfinished change set. If it stops, run it again.',
+      'Once it prints Restored, do not run it again: the next restore takes back the finished apply before it. Run apply again if you still want the edits.',
     ],
     FILE_MISSING: [
       'The named file was deleted, moved or renamed after this tool read or wrote it.',
@@ -168,7 +169,8 @@ const NEXT_LEGAL_STEPS = Object.freeze(
       'Do not overwrite source files; inspect .node-pg-defense/ backups and recover originals from git.',
     ],
     INVALID_JOURNAL: [
-      'Inspect .node-pg-defense/ journal files for corruption or tampering and recover original sources from git.',
+      'The journal of the named change set is damaged. Move its folder out of .node-pg-defense/ and run the command again; the other change sets are not affected.',
+      'If that apply or restore was stopped, some sources can still hold its edits. The .bak files in the folder are the sources before that apply: compare them before you take anything from git.',
     ],
     UNSAFE_STATE_DIR: [
       'Inspect .node-pg-defense/ for unexpected files or symlinks before retrying apply or restore.',

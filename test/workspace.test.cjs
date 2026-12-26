@@ -391,6 +391,42 @@ test('a package that Git ignores is refused instead of reported as clean', (t) =
   assert.deepEqual(paths(scanProject(app.root)), ['package.json']);
 });
 
+test('a hook in a linked worktree reads the same files as a run outside of it', (t) => {
+  const app = applicationInGit(t, { 'lib/b.js': '' });
+  if (!app) return t.skip('git unavailable');
+  put(app.top, { '.gitignore': 'ignored.js\n', 'tools/z.js': '' });
+  // A commit without a hook, a signature or the name of a person.
+  const ok = (cwd, ...args) => {
+    const run = app.git(cwd, ...args);
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout.trim();
+  };
+  ok(app.top, 'add', '.');
+  const person = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid'];
+  const commit = ok(app.top, ...person, 'commit-tree', '-m', 'first', ok(app.top, 'write-tree'));
+  const tree = path.join(fs.realpathSync.native(project(t)), 'tree');
+  ok(app.top, 'worktree', 'add', '-q', '--detach', tree, commit);
+  const root = path.join(tree, 'apps', 'shop');
+  put(root, { 'src/ignored.js': '' });
+  const outside = scanProject(root);
+  assert.deepEqual(paths(outside), ['lib/b.js', 'package.json', 'src/a.js']);
+  assert.deepEqual([outside.skipped, outside.notRead], [[], []]);
+
+  // Git gives the hook the first one alone. Both together are set by hand.
+  const gitDir = ok(tree, 'rev-parse', '--absolute-git-dir');
+  for (const place of [{ GIT_DIR: gitDir }, { GIT_DIR: gitDir, GIT_WORK_TREE: tree }]) {
+    const saved = { GIT_DIR: process.env.GIT_DIR, GIT_WORK_TREE: process.env.GIT_WORK_TREE };
+    Object.assign(process.env, place);
+    try {
+      assert.deepEqual(scanProject(root), outside, Object.keys(place).join());
+    } finally {
+      for (const [name, value] of Object.entries(saved))
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+    }
+  }
+});
+
 test('a file that Git lists but that is gone from the disk is not called a link', (t) => {
   const app = applicationInGit(t);
   if (!app) return t.skip('git unavailable');
