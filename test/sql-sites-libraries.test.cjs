@@ -95,3 +95,85 @@ for (const item of recorded.cases) {
     else assert.ok(level === null || level === 'low', answer);
   });
 }
+
+// The same functions in other shapes: in a second file, in TypeScript, with a text that has several versions. The
+// answers follow from the recorded calls; the samples were not executed. 'first' and 'check' are exact, and 'safe'
+// says that nothing is left to look at.
+const HEAD = "const express = require('express');\nconst app = express();\napp.use(express.json());\n";
+const ROUTE = (head, body) => ({ 'src/app.js': `${HEAD}${head}\napp.post('/', async (req, res) => {\n${body}\n});\n` });
+const KNEX = "const knex = require('knex')({ client: 'pg' });";
+const PGP = "const path = require('path');\nconst pgp = require('pg-promise')();\nconst { QueryFile } = require('pg-promise');\nconst db = pgp(process.env.DATABASE_URL);";
+const PG = "const { Pool } = require('pg');\nconst format = require('pg-format');\nconst SQL = require('sql-template-strings');\nconst pool = new Pool();";
+const TYPEORM = "const { DataSource } = require('typeorm');\nconst repo = new DataSource({ type: 'postgres' }).getRepository('Item');";
+const TS = "import express from 'express';\nconst app = express();\n";
+const SHAPES = [
+  ['knex: this in a callback of a callback', 'first', ROUTE(KNEX, "await knex('items').where(function () { this.where('a', 1).orWhere(function () { this.whereRaw(req.query.w); }); });")],
+  ['knex: this with bindings', 'safe', ROUTE(KNEX, "await knex('items').where(function () { this.whereRaw('name = ?', [req.query.v]).orWhere('id', req.query.id); });")],
+  ['knex: a list of functions', 'first', ROUTE(KNEX, "await knex('a').union([function () { this.select('*').from('b').whereRaw(req.query.v); }]);")],
+  ['knex: a modifier of another file', 'first', {
+    'src/scopes.ts': "import type { Knex } from 'knex';\nexport function matching(this: unknown, builder: Knex.QueryBuilder, term: string) {\n  builder.where(function (this: Knex.QueryBuilder) {\n    this.whereRaw(`title ilike '%${term}%'`);\n  });\n}\n",
+    'src/app.ts': TS + "import { knex as connect } from 'knex';\nimport { matching } from './scopes';\nconst db = connect({ client: 'pg' });\napp.get('/books', async (req, res) => { res.json(await db('books').modify(matching, req.query.term as string)); });\n",
+  }],
+  ['knex: a modifier that binds', 'safe', ROUTE(KNEX + "\nconst byName = (qb, n) => { if (n) qb.where('name', n); };", "res.json(await knex('items').modify(byName, req.query.name));")],
+  ['pg-promise: a text that grows', 'first', ROUTE(PGP, "let text = 'SELECT * FROM t';\nif (req.query.s) text += ' ORDER BY $1:raw';\nawait db.any(text, [req.query.s]);")],
+  ['pg-promise: a statement out of a list', 'first', ROUTE(PGP, "const Q = { a: 'SELECT ${s:raw} FROM t', b: 'SELECT ${s:name} FROM t' };\nawait db.any(Q[req.query.k], { s: req.query.s });")],
+  ['pg-promise: versions that quote', 'safe', ROUTE(PGP, "const text = req.query.d ? 'SELECT * FROM t WHERE a = $1 ORDER BY $2:name DESC' : 'SELECT * FROM t WHERE a = $1 ORDER BY $2:name';\nawait db.any(text, [req.query.a, req.query.s]);")],
+  ['pg-promise: quotes or none, and one checked version', 'check', ROUTE(PGP + "\nconst checked = (x) => { if (!/^[a-z.]+$/.test(x)) throw new Error('name'); return x; };", "const f = String(req.query.f);\nconst nested = f.includes('.');\nawait db.any(nested ? 'SELECT $1:raw FROM t' : 'SELECT $1:name FROM t', [nested ? checked(f) : f]);")],
+  ['pg-promise: quotes or none, and no checked version', 'first', ROUTE(PGP, "const f = String(req.query.f);\nconst nested = f.includes('.');\nawait db.any(nested ? 'SELECT $1:raw FROM t' : 'SELECT $1:name FROM t', [nested ? '\"' + f + '\"' : f]);")],
+  ['pg-promise: a text that was not read', 'check', ROUTE(PGP + "\nconst { load } = require('@acme/texts');", "await db.any(load('find'), [req.query.s]);")],
+  ['pg-promise: a type with a class', 'first', ROUTE(PGP + "\nclass Raw { constructor(t) { this.t = t; this.rawType = true; } toPostgres() { return this.t; } }", "await db.any('SELECT * FROM t ORDER BY $1', [new Raw(req.query.s)]);")],
+  ['pg-promise: a type that gets its quotes', 'safe', ROUTE(PGP + "\nclass Day { constructor(t) { this.t = t; } toPostgres() { return this.t; } }", "await db.any('SELECT * FROM t WHERE d = $1', [new Day(req.query.s)]);")],
+  ['pg-promise: a raw column of another file', 'first', { ...ROUTE(PGP + "\nconst cs = require('./columns');", "await db.none(pgp.helpers.insert(req.body.rows, cs.items));"), 'src/columns.js': "const pgp = require('pg-promise')();\nexports.items = new pgp.helpers.ColumnSet(['name', { name: 'geo', mod: ':raw' }], { table: 'items' });\n" }],
+  ['pg-promise: a raw column with a number', 'safe', ROUTE(PGP, "const cs = new pgp.helpers.ColumnSet(['name', 'price^'], { table: 't' });\nawait db.none(pgp.helpers.insert({ name: req.body.name, price: Number(req.body.price) }, cs));")],
+  ['pg-promise: a column whose init builds the text', 'first', ROUTE(PGP, "const cs = new pgp.helpers.ColumnSet([{ name: 'geo', mod: '^', init: (c) => `ST_Point(${c.value})` }], { table: 't' });\nawait db.none(pgp.helpers.insert(req.body, cs));")],
+  ['pg-promise: a column whose init quotes', 'safe', ROUTE(PGP, "const cs = new pgp.helpers.ColumnSet([{ name: 'geo', mod: '^', init: (c) => pgp.as.format('ST_GeomFromText($1)', [c.value]) }], { table: 't' });\nawait db.none(pgp.helpers.insert(req.body, cs));")],
+  ['pg-promise: files behind a helper', 'safe', {
+    ...ROUTE("const db = require('pg-promise')()('x');\nconst sql = require('./sql');", "res.json(await db.one(sql.users.add, req.body.name));"),
+    'src/sql/index.js': "const { QueryFile } = require('pg-promise');\nconst { join } = require('path');\nmodule.exports = { users: { add: load('users/add.sql') } };\nfunction load(file) {\n  const qf = new QueryFile(join(__dirname, file), { minify: true, params: { schema: 'public' } });\n  if (qf.error) throw qf.error;\n  return qf;\n}\n",
+    'src/sql/users/add.sql': "-- called with $1:raw before\nINSERT INTO ${schema~}.users(name) VALUES($1) RETURNING id\n",
+  }],
+  ['pg-promise: a raw mark in a file behind a helper', 'first', {
+    'src/app.ts': TS + "import pgPromise from 'pg-promise';\nimport { products as sql } from './sql';\nconst db = pgPromise()('x');\napp.get('/', async (req, res) => { res.json(await db.manyOrNone(sql.sorted, { by: req.query.by })); });\n",
+    'src/sql/index.ts': "import { QueryFile } from 'pg-promise';\nimport path from 'node:path';\nconst load = (file: string): QueryFile => new QueryFile(path.join(__dirname, file), { minify: true });\nexport const products = { sorted: load('products/sorted.sql') };\n",
+    'src/sql/products/sorted.sql': 'SELECT * FROM products ORDER BY ${by^}\n',
+  }],
+  ['pg-promise: a file that is not in the package', 'check', ROUTE(PGP, "await db.any(new QueryFile(path.join(__dirname, 'sql/other.sql')), [req.query.s]);")],
+  ['pg-promise: a file that the request names', 'first', ROUTE(PGP, "await db.any(new QueryFile(path.join('/srv/uploads', req.query.file)));")],
+  ['pg-promise: two versions that share a mark up to its colon', 'first', ROUTE(PGP, "let text = 'SELECT * FROM t';\nif (req.query.x) text += ' ORDER BY $1:raw'; else text += ' ORDER BY $1:name';\nawait db.any(text, [req.query.s]);")],
+  ['pg-promise: two versions that share a mark, both with quotes', 'safe', ROUTE(PGP, "let text = 'SELECT * FROM t';\nif (req.query.x) text += ' ORDER BY $1:alias'; else text += ' ORDER BY $1:name';\nawait db.any(text, [req.query.s]);")],
+  ['pg-promise: two versions that share the beginning of a name', 'first', ROUTE(PGP, "let text = 'SELECT * FROM t';\nif (req.query.x) text += ' ORDER BY ${sort^}'; else text += ' ORDER BY ${sorted}';\nawait db.any(text, req.query);")],
+  ['pg-promise: a choice behind the number', 'first', ROUTE(PGP, "const n = req.query.x ? 1 : 2;\nawait db.any('SELECT * FROM t ORDER BY $' + n + (req.query.y ? ':raw' : ':name'), ['id', req.query.s]);")],
+  ['pg-promise: a choice behind the number, the open value is constant', 'safe', ROUTE(PGP, "let text = 'SELECT * FROM t ORDER BY ';\ntext += req.query.x ? '$1:' : '$2:';\ntext += req.query.y ? 'name' : 'alias';\nawait db.any(text, ['id', req.query.s]);")],
+  ['pg-promise: a mark out of a list that the request chooses from', 'first', ROUTE(PGP, "if (!['raw', 'name'].includes(req.query.m)) return res.status(400).end();\nawait db.any(`SELECT * FROM t ORDER BY $1:${req.query.m}`, [req.query.s]);")],
+  ['pg-promise: a mark out of the settings', 'check', ROUTE(PGP, "await db.any(`SELECT * FROM t ORDER BY $1:${process.env.MODE}`, [req.query.s]);")],
+  ['pg-format: two versions that share the percent sign', 'first', ROUTE(PG, "let f = 'SELECT * FROM t';\nif (req.query.x) f += ' WHERE a = %L'; else f += ' WHERE a = %s';\nawait pool.query(format(f, req.query.s));")],
+  ['pg-format: two versions that share the percent sign, both with quotes', 'safe', ROUTE(PG, "let f = 'SELECT * FROM t';\nif (req.query.x) f += ' WHERE a = %L'; else f += ' WHERE a = %I';\nawait pool.query(format(f, req.query.s));")],
+  ['pg-format: a computed position', 'first', ROUTE(PG, "const n = Number(req.query.n);\nawait pool.query(format('SELECT * FROM t ORDER BY %' + n + '$s', 'id', req.query.s));")],
+  ['pg-format: a text that grows', 'first', ROUTE(PG, "let f = 'SELECT * FROM %I';\nconst args = ['t'];\nif (req.query.n) { f += ' ORDER BY %s'; args.push(req.query.n); }\nawait pool.query(format.withArray(f, args));")],
+  ['pg-format: a text that grows, with quotes', 'safe', ROUTE(PG, "let f = 'SELECT * FROM %I';\nconst args = ['t'];\nif (req.query.n) { f += ' WHERE name = %L'; args.push(req.query.n); }\nawait pool.query(format(f, ...args));")],
+  ['sql-template-strings: append in a helper', 'first', ROUTE(PG + "\nconst sorted = (q, by) => q.append(' ORDER BY ').append(by);", "await pool.query(sorted(SQL`SELECT * FROM t`, req.query.s));")],
+  ['sql-template-strings: append of a fragment', 'safe', ROUTE(PG, "const q = SQL`SELECT * FROM t`;\nif (req.query.s) q.append(SQL` WHERE a = ${req.query.s}`);\nawait pool.query(q);")],
+  ['typeorm: an object of columns that is filled before', 'first', ROUTE(TYPEORM, "const order = {};\norder[`i.${req.query.s}`] = req.query.d === 'd' ? 'DESC' : 'ASC';\nawait repo.createQueryBuilder('i').orderBy(order).getMany();")],
+  ['typeorm: an object with a checked column', 'safe', ROUTE(TYPEORM + "\nconst COLUMNS = new Set(['name', 'id']);", "if (!COLUMNS.has(req.query.s)) return res.status(400).end();\nawait repo.createQueryBuilder('i').orderBy({ [`i.${req.query.s}`]: 'ASC' }).getMany();")],
+  ['typeorm: update of a repository with a function', 'first', ROUTE(TYPEORM, "await repo.update({ id: 1 }, { views: () => 'views + ' + req.body.n });")],
+  ['typeorm: a condition with a subquery', 'safe', ROUTE(TYPEORM, "await repo.createQueryBuilder('i').where((qb) => 'i.id IN ' + qb.subQuery().select('x.id').from('x', 'x').where('x.name = :n').getQuery()).setParameter('n', req.query.v).getMany();")],
+  ['pg: a pool that is not known', 'first', {
+    'src/repo.ts': "export class Repo {\n  constructor(private pool: any) {}\n  find(name: string) { return this.pool.query.call(this.pool, `SELECT * FROM t WHERE n = '${name}'`); }\n}\n",
+    'src/app.ts': TS + "import { Repo } from './repo';\nimport { getPool } from '@acme/db';\nconst repo = new Repo(getPool());\napp.get('/', async (req, res) => { res.json(await repo.find(req.query.n as string)); });\n",
+  }],
+  ['@databases/pg: a member that is not known', 'check', ROUTE("const createPool = require('@databases/pg');\nconst { sql } = createPool;\nconst db = createPool('x');", "await db.query(sql`SELECT * FROM t ORDER BY ${sql.snippet(req.query.s)}`);")],
+];
+test('each value that pg-promise writes without quotes has its own place', () => {
+  const { sites } = listSqlSites([{ path: 'package.json', text: JSON.stringify({ dependencies: { express: '5.3.0', 'pg-promise': '12.9.0' } }) }, ...Object.entries(ROUTE(PGP, "await db.any('SELECT $1:raw, $2, $3:raw', [req.query.a, req.query.b, req.query.c]);\nawait db.any('SELECT ${a:raw}, ${b^}, ${c}', { a: req.body.a, b: req.body.b, c: req.body.c });")).map(([path, text]) => ({ path, text }))]);
+  assert.deepEqual(sites.map((s) => s.value).sort(), ['req.body.a', 'req.body.b', 'req.query.a', 'req.query.c']);
+});
+for (const [name, right, files] of SHAPES) {
+  test(`other shapes, ${name}: ${right}`, () => {
+    const dependencies = Object.fromEntries(recorded.cases.map((c) => [c.library, c.version]).filter(([k]) => !k.endsWith('-old')));
+    const { sites, problems } = listSqlSites([{ path: 'package.json', text: JSON.stringify({ name: 'app', dependencies: { express: '5.3.0', ...dependencies } }) }, ...Object.entries(files).map(([path, text]) => ({ path, text }))]);
+    assert.deepEqual(problems, []);
+    const level = sites[0]?.level ?? null;
+    if (right === 'safe') assert.ok(level === null || level === 'low', JSON.stringify(sites[0]));
+    else assert.equal(level, right, JSON.stringify(sites[0]));
+  });
+}

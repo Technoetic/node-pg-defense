@@ -1574,6 +1574,19 @@ app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM ite
   const { currency } = await r.json();
   res.json((await pool.query(\`SELECT * FROM rates WHERE currency = '\${currency}'\`)).rows);
 });`, 'check'],
+  ['call on the pool', 'GET /?sort={B}', `app.get('/', async (req, res) => {
+  const args = ['SELECT * FROM items ORDER BY ' + req.query.sort];
+  res.json((await pool.query.apply(pool, args)).rows);
+});`],
+  ['knex raw inside where of a modifier', 'GET /?name={Q}', KNEX + `const byName = (qb, name) => { if (name) qb.whereRaw(\`lower(name) = lower('\${name}')\`); };
+app.get('/', async (req, res) => { res.json(await knex('items').modify(byName, req.query.name)); });`],
+  ['knex where with this', 'GET /?name={Q}', KNEX + `app.get('/', async (req, res) => {
+  const { name } = req.query;
+  res.json(await knex('items').where(function () { this.whereRaw("name = '" + name + "'"); }));
+});`],
+  ['pg-promise raw type of the own code', 'GET /?sort={B}', PGP + `const raw = (text) => ({ rawType: true, toPostgres: () => text });
+app.get('/', async (req, res) => { res.json(await db.any('SELECT * FROM items ORDER BY $1', [raw(req.query.sort)])); });`],
+  ['pg-promise query function', 'GET /?sort={B}', PGP + `app.get('/', async (req, res) => { res.json(await db.any(({ sort }) => \`SELECT * FROM items ORDER BY \${sort}\`, req.query)); });`],
 ];
 
 const OPEN = [
@@ -1585,10 +1598,6 @@ app.get('/', async (req, res) => {
   ['Object.assign over defaults', 'GET /?sort={B}', `app.get('/', async (req, res) => {
   const o = Object.assign({ sort: 'id' }, req.query);
   res.json((await pool.query(\`SELECT * FROM items ORDER BY \${o.sort}\`)).rows);
-});`],
-  ['call on the pool', 'GET /?sort={B}', `app.get('/', async (req, res) => {
-  const args = ['SELECT * FROM items ORDER BY ' + req.query.sort];
-  res.json((await pool.query.apply(pool, args)).rows);
 });`],
   ['symbol as key on req', 'GET /?sort={B}', `const SORT = Symbol('sort');
 app.use((req, res, next) => { req[SORT] = req.query.sort || 'id'; next(); });
@@ -1659,8 +1668,6 @@ app.get('/', async (req, res) => {
   if (!ALLOWED.includes(list[0])) return res.sendStatus(400);
   res.json((await pool.query(\`SELECT * FROM items ORDER BY \${list.join(', ')}\`)).rows);
 });`],
-  ['knex raw inside where of a modifier', 'GET /?name={Q}', KNEX + `const byName = (qb, name) => { if (name) qb.whereRaw(\`lower(name) = lower('\${name}')\`); };
-app.get('/', async (req, res) => { res.json(await knex('items').modify(byName, req.query.name)); });`],
   ['config object from a factory with defaults', 'GET /?size=(select boom()::int)', `const paging = require('./paging');
 app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ' + paging(req).sql)).rows); });
 //// src/paging.js
@@ -1887,15 +1894,8 @@ app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM ite
   await pool.query('INSERT INTO items (name, price) VALUES ' + values.join(','));
   res.end();
 });`],
-  ['knex where with this', 'GET /?name={Q}', KNEX + `app.get('/', async (req, res) => {
-  const { name } = req.query;
-  res.json(await knex('items').where(function () { this.whereRaw("name = '" + name + "'"); }));
-});`],
   ['sequelize static method of the model', 'GET /?name={Q}', SEQ + `Item.search = function (term) { return this.sequelize.query(\`SELECT * FROM items WHERE name = '\${term}'\`); };
 app.get('/', async (req, res) => { res.json(await Item.search(req.query.name)); });`],
-  ['pg-promise raw type of the own code', 'GET /?sort={B}', PGP + `const raw = (text) => ({ rawType: true, toPostgres: () => text });
-app.get('/', async (req, res) => { res.json(await db.any('SELECT * FROM items ORDER BY $1', [raw(req.query.sort)])); });`],
-  ['pg-promise query function', 'GET /?sort={B}', PGP + `app.get('/', async (req, res) => { res.json(await db.any(({ sort }) => \`SELECT * FROM items ORDER BY \${sort}\`, req.query)); });`],
   ['page size without conversion', 'GET /?page=1&size=(select boom()::int)', `app.get('/', async (req, res) => {
   const { page = 0, size = 20 } = req.query;
   res.json((await pool.query(\`SELECT * FROM items ORDER BY id LIMIT \${size} OFFSET \${Number(page)}\`)).rows);
@@ -2260,6 +2260,7 @@ s = !t ? s : 'id';
 s = (console.log(s), s);
 s = await s;
 if (!s.split(',').every(async (c) => ['id'].includes(c))) return;
+const x = Reflect.apply((a) => a, null, [s]); s = x;
 `.trim().split('\n');
 
 const OPEN_LINES = String.raw`
@@ -2289,7 +2290,6 @@ const x = ['id']; x.unshift(s); s = x[0];
 const x = [s].entries().next().value[1]; s = x;
 const x = new Error(s); s = x.message;
 const x = Function.prototype.call.call((a) => a, null, s); s = x;
-const x = Reflect.apply((a) => a, null, [s]); s = x;
 const x = [s, 'id']; x.reverse(); s = x[1];
 (t ? t.split(',') : []).forEach(() => { if (!/^\w+$/.test(s)) throw new Error('bad'); });
 `.trim().split('\n');
