@@ -72,23 +72,6 @@ app.get('/', async (req, res) => {
   await pool.query(`SELECT * FROM t ORDER BY ${o.s}`); //> first | o.s | ORDER BY
 });
 
-=== 02 the separator of join() comes from the request
---- a.js
-%app
-app.get('/', async (req, res) => {
-  const w = ['a = 1', 'b = 2'];
-  await pool.query('SELECT * FROM t WHERE ' + w.join(` ${req.query.match} `)); //> first | req.query.match | a condition
-  await pool.query('SELECT * FROM t WHERE ' + w.join(' ' + req.query.op + ' ')); //> first | req.query.op | a condition
-  await pool.query('SELECT * FROM t WHERE ' + w.join(req.query.sep)); //> first | req.query.sep | a condition
-});
-
-=== 02 the separator of join() over a list of the request
---- a.js
-%app
-app.get('/', async (req, res) => {
-  await pool.query('SELECT * FROM t WHERE ' + req.body.map((x) => `a = ${Number(x)}`).join(` ${req.query.match} `)); //> low | Number(x) | a condition ;; first | req.query.match | a condition
-});
-
 === 03 two parts of one split value, one of them checked
 --- a.js
 %app

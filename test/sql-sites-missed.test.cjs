@@ -342,6 +342,16 @@ app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM ite
 app.get('/', async (req, res) => { res.json((await pool.query(fill('SELECT * FROM items WHERE name = :name', req.query))).rows); });`],
   ['replace of one placeholder', 'GET /?sort={B}', `const LIST = 'SELECT * FROM items ORDER BY __ORDER__';
 app.get('/', async (req, res) => { res.json((await pool.query(LIST.replace('__ORDER__', req.query.sort))).rows); });`],
+  ['sql files with placeholders', 'GET /?sort={B}', `const fs = require('node:fs');
+const path = require('node:path');
+const text = fs.readFileSync(path.join(__dirname, 'list.sql'), 'utf8');
+app.get('/', async (req, res) => { res.json((await pool.query(text.replace('{{order}}', req.query.sort))).rows); });
+//// src/list.sql
+SELECT * FROM items ORDER BY {{order}}`],
+  ['split and join as replace', 'GET /?sort={B}', `app.get('/', async (req, res) => {
+  const sql = 'SELECT * FROM items ORDER BY :order'.split(':order').join(req.query.sort);
+  res.json((await pool.query(sql)).rows);
+});`],
   ['util.format', 'GET /?name={Q}', `const util = require('node:util');
 app.get('/', async (req, res) => { res.json((await pool.query(util.format("SELECT * FROM items WHERE name = '%s'", req.query.name))).rows); });`],
   ['pg-format with %s', 'GET /?sort={B}', `const format = require('pg-format');
@@ -1692,16 +1702,6 @@ app.post('/', async (req, res) => {
   ['lodash template', 'GET /?sort={B}', `const _ = require('lodash');
 const list = _.template('SELECT * FROM items ORDER BY <%= sort %>');
 app.get('/', async (req, res) => { res.json((await pool.query(list({ sort: req.query.sort }))).rows); });`],
-  ['sql files with placeholders', 'GET /?sort={B}', `const fs = require('node:fs');
-const path = require('node:path');
-const text = fs.readFileSync(path.join(__dirname, 'list.sql'), 'utf8');
-app.get('/', async (req, res) => { res.json((await pool.query(text.replace('{{order}}', req.query.sort))).rows); });
-//// src/list.sql
-SELECT * FROM items ORDER BY {{order}}`],
-  ['split and join as replace', 'GET /?sort={B}', `app.get('/', async (req, res) => {
-  const sql = 'SELECT * FROM items ORDER BY :order'.split(':order').join(req.query.sort);
-  res.json((await pool.query(sql)).rows);
-});`],
   ['proxy as a table gateway', 'GET /items?where=boom() is null', `const db = new Proxy({}, { get: (_, table) => ({ where: async (w) => (await pool.query(\`SELECT * FROM \${String(table)} WHERE \${w}\`)).rows }) });
 app.get('/items', async (req, res) => { res.json(await db.items.where(req.query.where)); });`],
   ['delay with setTimeout and arguments', 'GET /?name={Q}', `const audit = (note, next) => { pool.query("INSERT INTO audit (note) VALUES ('" + note + "')").catch(next); };
@@ -2016,6 +2016,9 @@ if (s == 'id') console.log(1);
 if (s !== 'id' && s !== 'name') console.warn('odd column');
 if (s !== 'id' && s !== 'name') res.status(400).json({});
 if (s === 'x') return;
+s = 'a?b'.split('?').join(s);
+s = ['id', 'name'].join(s);
+s = 'id'.padEnd(20, s);
 if (isNaN(s) && !/\w/.test(s)) return;
 if (!isNaN(t)) return;
 if (parseInt(s) > 100) return;
@@ -2269,9 +2272,6 @@ s = new Set([s]).values().next().value;
 s = [s].toString();
 s = ['id'].with(0, s)[0];
 s = ['id', s].toReversed()[0];
-s = 'a?b'.split('?').join(s);
-s = ['id', 'name'].join(s);
-s = 'id'.padEnd(20, s);
 const [a, b] = s.split(' '); if (!/^\w+$/.test(a)) return; s = a + ' ' + b;
 const [a, b] = s.split('.'); if (!['i'].includes(a)) return; s = a + '.' + b;
 const a = s.split('.'); if (a.length !== 2 || a[0] !== 'i') return; s = a.join('.');

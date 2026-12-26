@@ -2167,8 +2167,6 @@ const OPEN = new Set([
   'shapes from public apps: a request helper returns the parsed query or an error',
   'shapes from public apps: a middleware keeps the parsed query',
   'shapes from public apps: the default import of crypto',
-  'shapes from public apps: the digits of an ISO time',
-  'shapes from public apps: lower case after the other characters are gone',
   'shapes from public apps: validator/lib/isUUID',
   'shapes from public apps: the first part of a path with a known start',
   'shapes from public apps: a channel name that the database computes',
