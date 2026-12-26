@@ -12,8 +12,9 @@ const { spawnSync } = require('node:child_process');
 
 const cli = path.resolve(__dirname, '../scripts/pg-defense.cjs');
 const { runDefense, runDiff, format, toJson, exitCodeFor } = require(cli);
-const { DEFAULT_REPORT_BYTES, SECTIONS, STATEMENT } = require('../lib/report-text.cjs');
+const { DEFAULT_REPORT_BYTES, SECTIONS, STATEMENT, quotedPath } = require('../lib/report-text.cjs');
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
+const { REWORDED } = require('../lib/warning-kind.cjs');
 const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
 const { assessControls, controlTitle, isPostQuantum } = require('../lib/controls.cjs');
 const { assessPqcFeasibility, diffDefenseReports: diff } = require('../lib/contracts.cjs');
@@ -49,17 +50,20 @@ test('the default report stays below 10 KB and says how much it leaves out', (t)
   const report = runDefense('check', dir);
   const text = format(report, { project: dir });
   assert.ok(size(text) <= DEFAULT_REPORT_BYTES, String(size(text)));
-  assert.equal(report.overview.warnings.total, 260);
-  assert.match(text, /^Warnings: 260\. A warning asks for a review; it is not proof of a hole\./m);
-  assert.match(text, /^Automatic edits: 40 possible \(apply\)\./m);
-  assert.match(text, /^Not parsed: 30 JavaScript files\. Review them by hand\.$/m);
+  // A place that apply can edit is a warning like the others, and the first one to look at.
+  assert.equal(report.overview.warnings.total, 300);
+  assert.equal(report.overview.warnings.withAutomaticEdit, 40);
+  assert.match(text, /^Warnings: 300 \(40 can be edited automatically\)\. A warning asks for a review; it is not proof of a hole\./m);
+  assert.match(text, /^Automatic edits: 40 possible\. Commit your work, then: node "[^"]+\/scripts\/pg-defense\.cjs" apply --project "[^"]+"$/m);
+  assert.match(text, /^Not parsed: 30 JavaScript files \(src\/broken-0\.js, src\/broken-1\.js, src\/broken-10\.js, \.\.\.\)\. Review them by hand\.$/m);
   assert.match(text, /^Not read: 20 dot folders \(\.hidden-0, \.hidden-1, \.hidden-10, \.\.\.\)\.$/m);
-  const hidden = Number(/^Not shown: (\d+) more warnings\. Show all: .* --all$/m.exec(text)[1]);
+  const hidden = Number(/^Not shown: (\d+) more warnings \(SQL text and input \1\)\. Show all: .* --all$/m.exec(text)[1]);
   const listed = text.slice(text.indexOf('SQL text and input'), text.indexOf('Not shown:'));
-  assert.equal(shownPlaces(listed) + hidden, 260);
+  assert.equal(shownPlaces(listed) + hidden, 300);
   // Everything is there on request.
   const all = format(report, { all: true, project: dir });
-  assert.equal((all.match(/^warning /gm) || []).length, 260);
+  assert.equal((all.match(/^warning /gm) || []).length, 300);
+  assert.equal((all.match(/^warning src\/edit-\d+\.js:3 \[01\] The value is written into the SQL text\. .* quote-doubled/gm) || []).length, 40);
   assert.equal((all.match(/^notice src\/broken-/gm) || []).length, 30);
   assert.doesNotMatch(all, /Not shown/);
 });
@@ -111,7 +115,7 @@ test('real code comes before test files and SQL comes before versions', (t) => {
   const text = format(report, { project: dir });
   assert.match(text, /src\/zoo\.js:3, src\/a\.test\.js:3, test\/helper\.js:3/);
   assert.ok(text.indexOf('SQL text and input (3)') > 0);
-  assert.ok(text.indexOf('SQL text and input (3)') < text.indexOf('Versions with known holes'));
+  assert.ok(text.indexOf('SQL text and input (3)') < text.indexOf('Versions (2)'));
   assert.match(text, /^Warnings: \d+ \(2 in test files\)\./m);
 });
 
@@ -169,7 +173,8 @@ test('limitations are notices: they are no warnings and take no evidence place',
   const typed = runDefense('check', project(t, { 'src/a.ts': 'db.query(`DELETE FROM t WHERE id = ${id}`);\n' }));
   assert.equal(typed.overview.warnings.total, 0);
   assert.ok(format(typed).includes('Warnings: 0. ' + STATEMENT));
-  assert.match(STATEMENT, /it does not show that the app is safe/);
+  assert.match(STATEMENT, /does not show that the app is safe/);
+  assert.doesNotMatch(STATEMENT, /no rule matched/);
 });
 
 test('the report names what it did not open and never prints a value from there', (t) => {
@@ -205,12 +210,103 @@ test('each automatic edit asks whether the value was already quote-doubled', (t)
   assert.deepEqual(report.candidates, [
     { file: 'src/a.js', control: '01', line: 3, check: 'value_not_already_quote_doubled' },
   ]);
-  assert.match(format(report), /^Automatic edits: 1 possible \(apply\)\. Check that the value was not already quote-doubled/m);
+  assert.match(format(report), /The apply command can bind it\. Check first that the value was not already quote-doubled .*\n +src\/a\.js:3$/m);
   const applied = runDefense('apply', dir);
-  const text = format(applied);
-  assert.match(text, /^Automatic edits: 1 applied\. Check that the value was not already quote-doubled/m);
-  assert.match(text, /^Change set \S+\. Undo all of it: /m);
+  assert.match(format(applied), /^Edited 1 place: .* Check at each place that the value was not already quote-doubled .*\n {2}src\/a\.js:3$/m);
   assert.deepEqual(applied.overview.automaticEdits, { proposed: 1, applied: 1 });
+  assert.equal(applied.overview.warnings.total, 0);
+  // Nothing to edit is said, with the reason.
+  assert.match(format(runDefense('apply', project(t, { 'src/a.js': DYNAMIC }))), /^Edited nothing\. apply edits one form only: /m);
+});
+
+test('apply names every place that it edited and how to undo it, before the warnings that are left', (t) => {
+  const dir = project(t, {
+    ...many(60, (i) => [`src/orders/list-${i}.js`, EDITABLE + EDITABLE.split('\n')[2].replace('exports.b', 'exports.c') + '\n']),
+    'src/z.js': DYNAMIC,
+  }, { under: "주문 앱" });
+  const text = format(runDefense('apply', dir), { project: dir });
+  assert.match(text, /^Edited 120 places: /m);
+  assert.equal((text.match(/^ {2}src\/orders\/list-\d+\.js:3, 4$/gm) || []).length, 60);
+  assert.ok(text.indexOf('Undo all of it') < text.indexOf('Warnings left: 1.'));
+  assert.ok(size(text) <= DEFAULT_REPORT_BYTES);
+  // The printed command works as it stands, from another folder.
+  const [, undo] = /^Change set \S+\. Undo all of it: (.+)$/m.exec(text);
+  const p = spawnSync(undo, { shell: true, encoding: 'utf8', windowsHide: true, cwd: os.tmpdir() });
+  assert.equal(p.status, 0, p.stderr);
+  assert.equal(fs.readFileSync(path.join(dir, 'src/orders/list-7.js'), 'utf8').includes('${id}'), true);
+
+  // Far more edits than fit on a page: the rest is counted, and the text says where it is.
+  const report = runDefense('check', project(t, { 'src/a.js': EDITABLE }));
+  const long = { ...report, command: 'apply', transaction: 'tx', candidates: Array.from({ length: 900 }, (_, i) => ({ file: `src/file-${i}.js`, control: '01', line: 3 })) };
+  const cut = format(long, { project: dir });
+  assert.ok(size(cut) <= DEFAULT_REPORT_BYTES);
+  const listed = (cut.match(/^ {2}src\/file-\d+\.js:3$/gm) || []).length;
+  assert.ok(listed > 200);
+  assert.ok(cut.includes(`  and ${900 - listed} more. git diff shows every edit.`));
+  assert.equal((format(long, { all: true }).match(/^ {2}src\/file-\d+\.js:3$/gm) || []).length, 900);
+});
+
+test('printed paths are safe to paste: quotes that keep $ and backticks inactive, or a placeholder', () => {
+  assert.equal(quotedPath('D:\\work\\주문 앱', 'win32'), '"D:/work/주문 앱"');
+  for (const name of ['a$b', 'a`b', 'a%PATH%', 'a!b']) assert.equal(quotedPath('D:\\' + name, 'win32'), null);
+  assert.equal(quotedPath('/srv/my app', 'linux'), '"/srv/my app"');
+  assert.equal(quotedPath("/srv/$(touch x)/it's", 'linux'), "'/srv/$(touch x)/it'\\''s'");
+  assert.equal(quotedPath('/srv/a\\b', 'linux'), "'/srv/a\\b'");
+  assert.equal(quotedPath('/srv/' + String.fromCharCode(27), 'linux'), null);
+  assert.equal(quotedPath('/srv/' + 'x'.repeat(400), 'linux'), null);
+});
+
+test('every kind of warning appears, also when the page is full', (t) => {
+  const functions = ['pg_ls_dir', 'pg_read_file', 'pg_read_binary_file', 'pg_stat_file', 'pg_ls_logdir', 'pg_ls_waldir', 'pg_ls_archive_statusdir', 'pg_ls_tmpdir', 'pg_reload_conf', 'pg_rotate_logfile', 'pg_terminate_backend', 'pg_cancel_backend', 'pg_switch_wal', 'pg_create_restore_point', 'pg_backup_start', 'pg_backup_stop', 'pg_promote', 'pg_wal_replay_pause', 'pg_wal_replay_resume', 'pg_create_physical_replication_slot', 'pg_drop_replication_slot', 'pg_logical_emit_message', 'pg_replication_origin_create', 'pg_replication_origin_drop', 'pg_import_system_collations', 'pg_advisory_lock', 'pg_advisory_unlock', 'pg_advisory_unlock_all', 'pg_try_advisory_lock', 'pg_advisory_xact_lock', 'pg_notify', 'lo_import', 'lo_export', 'lo_get', 'lo_put', 'lo_create', 'lo_unlink', 'lo_from_bytea'];
+  const dir = project(t, {
+    'db/ops.sql': functions.map((name) => `SELECT ${name}('x');\n`).join(''),
+    'docker-compose.yml': 'services:\n  db:\n    image: postgres:12.1\n',
+    'src/box.js': "const crypto = require('crypto');\nexports.seal = (key) => crypto.createCipheriv('aes-256-gcm', key, '000000000000');\n",
+    'postgresql.conf': "ssl = on\nssl_groups = 'X25519:prime256v1'\n",
+  });
+  const report = runDefense('check', dir);
+  for (const postQuantum of [false, true]) {
+    const text = format(report, { project: dir, postQuantum });
+    assert.ok(size(text) <= DEFAULT_REPORT_BYTES);
+    const [, n, kinds] = /^Not shown: (\d+) more warnings \((.+)\)\. Show all: /m.exec(text);
+    assert.equal(kinds.split(', ').reduce((sum, kind) => sum + Number(/ (\d+)$/.exec(kind)[1]), 0), Number(n));
+    for (const name of ['Encryption and transport', 'Roles and server functions', 'Versions', ...(postQuantum ? ['Post-quantum cryptography'] : [])])
+      assert.match(text, new RegExp(`^${name} \\(\\d+\\)\\n {2}\\[\\d\\d\\] `, 'm'), name);
+  }
+});
+
+test('mistakes in ordinary encryption are warnings, whatever number their control has', (t) => {
+  const files = {
+    'src/a.js': 'exports.a = 1;\n',
+    'src/box.js': "const crypto = require('crypto');\nexports.seal = (key) => crypto.createCipheriv('aes-256-gcm', key, '000000000000');\n",
+    'src/server.js': "require('https').createServer({ minVersion: 'TLSv1' });\n",
+    'postgresql.conf': "ssl = on\nssl_groups = 'X25519:prime256v1'\n",
+  };
+  const report = runDefense('check', project(t, files));
+  const { total, postQuantum, byControl } = report.overview.warnings;
+  assert.ok(byControl['42'] >= 1 && byControl['56'] === 1);
+  assert.equal(total, byControl['42'] + byControl['56']);
+  assert.equal(postQuantum, report.findings.filter((f) => f.kind === 'post_quantum').length);
+  assert.ok(postQuantum > 0);
+  assert.equal(exitCodeFor(report, { '--fail-on-warning': true }), 4);
+  const text = format(report);
+  assert.match(text, /^Encryption and transport \(\d\)\n {2}\[42\] Authenticated encryption of stored data$/m);
+  assert.match(text, /static or all-zero IV\/nonce literal/);
+  assert.match(format(report, { all: true }), /^warning src\/server\.js:1 \[56\] TLSv1/m);
+  const ids = (options) => toSarif(report, options).runs[0].tool.driver.rules.map((r) => [r.id, r.properties.tags.includes('post-quantum')]);
+  assert.deepEqual(ids(), [['NPD42/encryption', false], ['NPD56/encryption', false]]);
+  assert.deepEqual(ids({ postQuantum: true }), [['NPD39', true], ['NPD42/encryption', false], ['NPD56/encryption', false]]);
+  // The gate for pull requests sees them as well.
+  const before = runDefense('check', project(t, { 'src/a.js': files['src/a.js'], 'src/box.js': 'exports.b = 1;\n' }));
+  const after = runDefense('check', project(t, { 'src/a.js': files['src/a.js'], 'src/box.js': files['src/box.js'], 'postgresql.conf': files['postgresql.conf'] }));
+  const compared = { command: 'diff', diff: diff(before, after) };
+  assert.equal(compared.diff.newWarnings.total, byControl['42']);
+  assert.equal(exitCodeFor(compared, { '--fail-on-new-warning': true }), 4);
+  // Post-quantum warnings alone stop a build only on request.
+  const only = { command: 'diff', diff: diff(before, runDefense('check', project(t, { 'src/a.js': files['src/a.js'], 'src/box.js': 'exports.b = 1;\n', 'postgresql.conf': files['postgresql.conf'] }))) };
+  assert.equal(only.diff.newWarnings.total, 0);
+  assert.equal(exitCodeFor(only, { '--fail-on-new-warning': true }), 0);
+  assert.equal(exitCodeFor(only, { '--fail-on-new-warning': true, '--pqc': true }), 4);
 });
 
 test('exit codes: a warning or a possible edit fails the check, post-quantum only on request', (t) => {
@@ -269,7 +365,7 @@ test('SARIF carries the same warnings with paths from the repository root and no
   const [run] = sarif.runs;
   assert.equal(run.tool.driver.name, 'node-pg-defense');
   assert.equal(run.tool.driver.semanticVersion, report.scanFingerprint.rulesetVersion);
-  assert.equal(run.results.length, report.overview.warnings.total + report.candidates.length);
+  assert.equal(run.results.length, report.overview.warnings.total);
   for (const result of run.results) {
     assert.equal(run.tool.driver.rules[result.ruleIndex].id, result.ruleId);
     const { artifactLocation, region } = result.locations[0].physicalLocation;
@@ -365,6 +461,23 @@ test('the comparison counts warnings that the earlier report does not have', (t)
   assert.equal(exitCodeFor(report, { '--fail-on-new-warning': true }), 4);
   assert.equal(exitCodeFor(runDiff(files[1], files[1]), { '--fail-on-new-warning': true }), 0);
   assert.match(format(report), /^warnings that the earlier report does not have: 1$/m);
+
+  // Windows PowerShell 5.1 stores redirected output as UTF-16; other programs add a mark to UTF-8.
+  const text = toJson(edited);
+  const utf16 = path.join(folder, 'utf16.json');
+  fs.writeFileSync(utf16, Buffer.from('\ufeff' + text.replace(/\n/g, '\r\n'), 'utf16le'));
+  const marked = path.join(folder, 'marked.json');
+  fs.writeFileSync(marked, '\ufeff' + text);
+  assert.deepEqual(runDiff(files[0], utf16).diff, report.diff);
+  assert.deepEqual(runDiff(files[0], marked).diff, report.diff);
+});
+
+test('JSON output is ASCII and keeps every value', (t) => {
+  const report = runDefense('check', project(t, { 'src/주문 😀.js': DYNAMIC }));
+  const json = toJson(report);
+  assert.match(json, /^[\n\x20-\x7e]+$/);
+  assert.deepEqual(JSON.parse(json), JSON.parse(JSON.stringify(report)));
+  assert.match(toJson(toSarif(report)), /^[\n\x20-\x7e]+$/);
 });
 
 test('reports of v0.31 stay comparable, and a report of this version cannot claim a proof', (t) => {
@@ -374,6 +487,11 @@ test('reports of v0.31 stay comparable, and a report of this version cannot clai
   delete old.absenceProof.noKnownGapInSelectedFiles;
   delete old.overview;
   for (const f of old.findings) delete f.kind;
+  // The text of this warning was reworded. That does not make it a new one.
+  const earlier = new Map([...REWORDED].map(([before, after]) => [after, before]));
+  const reworded = old.findings.filter((f) => earlier.has(f.message));
+  assert.equal(reworded.length, 1);
+  for (const f of reworded) f.message = earlier.get(f.message);
   const result = diff(old, report);
   assert.deepEqual(result.newWarnings, { total: 0, postQuantum: 0 });
   assert.equal(result.summary.unchanged, report.findings.length);

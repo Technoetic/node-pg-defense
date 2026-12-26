@@ -35,21 +35,29 @@ cd node-pg-defense
 node scripts/pg-defense.cjs check --project "../my-service"
 ```
 
-This is the beginning of the report for a small trial application that orders parts.
+This is the report for a small example application.
 
 ```text
 node-pg-defense 0.32.0 check | pg
-Read 23 files: 17 JavaScript, 3 SQL or Prisma, 3 settings, manifests and lock files.
+Read 4 files: 3 JavaScript, 1 settings, manifests and lock files.
 Not followed: calls through your own helper functions; values that come from another file. Read the callers of your query helpers yourself.
 
-Warnings: 16. A warning asks for a review; it is not proof of a hole. No warning means that no rule matched in the files that were read; it does not show that the app is safe.
+Warnings: 4 (1 can be edited automatically). A warning asks for a review; it is not proof of a hole. A short or empty list does not show that the app is safe: the rules know only some patterns and saw only the files that were read.
 
-SQL text and input (9)
-  [01] Dynamic query text on an unverified receiver; inspect the driver and data flow.
-       db/reset.js:21, src/db/query.js:6, src/db/query.js:30, src/repositories/orders.js:97, src/repositories/parts.js:53
+SQL text and input (3)
+  [01] SQL text and values kept apart
+    The value is written into the SQL text. The apply command can bind it. Check first that the value was not already quote-doubled before this line; if it was, a search for O'Brien would find nothing after the edit.
+      src/people.js:4
+    The SQL text of this query is not fixed, and the tool cannot tell which database client runs it. Check where every part of the text comes from.
+      src/db.js:3, src/orders.js:2
+
+Credentials and connection (1)
+  [36] TLS in transit and certificate checks
+    TLS certificate verification is disabled via rejectUnauthorized: false; verify server certificates instead.
+      src/db.js:2
 ```
 
-The default report stays below 10 KB for an application of any size. When something does not fit, it says how much is left and which command shows all of it. The number in brackets is the number of the [control](docs/controls.md).
+The default report of `check` stays below 10 KB for an application of any size. When something does not fit, it says how much of each kind is left and which command shows all of it. The number in brackets is the number of the [control](docs/controls.md).
 
 <a name="measured"></a>
 
@@ -62,11 +70,11 @@ We wrote 60 vulnerable and 60 safe pieces of code, ran them against PostgreSQL t
 | node-pg-defense v0.31.0 | 36 | 22 |
 | CodeQL 2.27.7 | 39 | 1 |
 | eslint-plugin-sonarjs 4.2.3 | 14 | 7 |
-| semgrep 1.176.1 (four public rule sets) | 3 | 0 |
+| semgrep 1.176.1 (four public rule sets) | 6 | 1 |
 
-- **Weak.** In an application with 16 planted injections the warnings pointed to 1 of them, because most queries there go through helper functions. Of the 25 vulnerable TypeScript pieces it found 7.
+- **Weak.** In an application with 16 planted injections the warnings pointed to 1 of them, because most queries there go through helper functions. Of the 25 vulnerable TypeScript pieces it found 7. By library it is weak on TypeORM (0 of 3), Prisma and pg-promise (1 of 4 each).
 - **Strong.** It found all 8 vulnerable pieces that use postgres.js, Drizzle or Kysely and warned about 1 of 8 safe ones. CodeQL found none of these.
-- **Automatic edit.** For 6,912 pairs of ordinary input the results before and after the edit were the same. The edit is narrow, though: 15 reports on public applications offered none.
+- **Automatic edit.** For 6,912 pairs of ordinary input the edit changed nothing. In 4,080 of them, however, the value did not fit the column and both sides gave the same error. The edit is narrow: 15 reports on public applications offered none.
 
 CodeQL is better at finding injections in JavaScript that uses `pg`. Use both. The method and the other numbers are in [Measurements](docs/measurements.md) (Korean).
 
@@ -120,7 +128,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json
 | Option | Exit code | When |
 | --- | ---: | --- |
 | `--fail-on-incomplete` | 3 | A selected file was skipped or not analysed. A project with TypeScript files always ends here. |
-| `--fail-on-warning` | 4 | There is a warning or a possible automatic edit. |
+| `--fail-on-warning` | 4 | There is a warning. A place that can be edited automatically is a warning too. |
 | `--fail-on-candidate` | 2 | An automatic edit is possible. |
 | `diff --fail-on-new-warning` | 4 | There is a warning that the earlier report does not have. |
 
@@ -139,7 +147,7 @@ pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 It edits only a simple `SELECT` that a JavaScript file passes as the single argument to a `Pool` or `Client` of `pg` created in the same file. The value has to be compared with an equals sign; several conditions may be joined with `AND`. Everything else stays a warning.
 
 > [!WARNING]
-> If another place has already doubled the quotes of the value (`'` to `''`), a value such as `O'Brien` is not found any more after the edit. The report lists every edited line; check for each where its value comes from.
+> If another place has already doubled the quotes of the value (`'` to `''`), a value such as `O'Brien` is not found any more after the edit. The report of `apply` lists the edited lines first; check for each where its value comes from.
 
 <a name="docs"></a>
 
@@ -153,7 +161,9 @@ It edits only a simple `SELECT` that a JavaScript file passes as the single argu
 | How do I upgrade or remove it? | [Upgrade and remove](docs/upgrade.md) |
 | Is the file that I downloaded genuine? | [Release signing](docs/release-signing.md) |
 | How do I report a vulnerability in this tool? | [Security policy](SECURITY.md) (English) |
+| How do I report a missed or a wrong warning, or run the tests? | [Contributing](CONTRIBUTING.md) |
+| What changed in each version? | [Change log](CHANGELOG.md) |
 
-**Post-quantum cryptography.** 33 of the controls are about the move to post-quantum cryptography. They do not concern most applications yet, so the default report folds them into one line; `--pqc` shows them. The [cryptography kit](docs/pqc-kit.md) in `lib/pqc-kit.cjs` **has not been audited by an outside cryptographer.** Read its limits before you use it.
+**Post-quantum cryptography.** 33 of the controls are about the move to post-quantum cryptography. They do not concern most applications yet, so the default report folds them into one line; `--pqc` shows them. What these controls find that is wrong today without any quantum computer, such as a fixed nonce, TLS 1.0 or `sslmode: 'prefer'`, is not folded and appears as an ordinary warning. The [cryptography kit](docs/pqc-kit.md) in `lib/pqc-kit.cjs` **has not been audited by an outside cryptographer.** Read its limits before you use it.
 
 [MIT license](LICENSE) · [Source and license of the bundled Acorn parser](vendor/README.md)

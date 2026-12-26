@@ -35,21 +35,29 @@ cd node-pg-defense
 node scripts/pg-defense.cjs check --project "../my-service"
 ```
 
-결과는 이렇게 나옵니다. 시험용 부품 주문 앱의 결과에서 앞부분만 옮겼습니다.
+작은 예제 앱을 검사하면 이렇게 나옵니다. 보고서의 문장은 영어입니다.
 
 ```text
 node-pg-defense 0.32.0 check | pg
-Read 23 files: 17 JavaScript, 3 SQL or Prisma, 3 settings, manifests and lock files.
+Read 4 files: 3 JavaScript, 1 settings, manifests and lock files.
 Not followed: calls through your own helper functions; values that come from another file. Read the callers of your query helpers yourself.
 
-Warnings: 16. A warning asks for a review; it is not proof of a hole. No warning means that no rule matched in the files that were read; it does not show that the app is safe.
+Warnings: 4 (1 can be edited automatically). A warning asks for a review; it is not proof of a hole. A short or empty list does not show that the app is safe: the rules know only some patterns and saw only the files that were read.
 
-SQL text and input (9)
-  [01] Dynamic query text on an unverified receiver; inspect the driver and data flow.
-       db/reset.js:21, src/db/query.js:6, src/db/query.js:30, src/repositories/orders.js:97, src/repositories/parts.js:53
+SQL text and input (3)
+  [01] SQL text and values kept apart
+    The value is written into the SQL text. The apply command can bind it. Check first that the value was not already quote-doubled before this line; if it was, a search for O'Brien would find nothing after the edit.
+      src/people.js:4
+    The SQL text of this query is not fixed, and the tool cannot tell which database client runs it. Check where every part of the text comes from.
+      src/db.js:3, src/orders.js:2
+
+Credentials and connection (1)
+  [36] TLS in transit and certificate checks
+    TLS certificate verification is disabled via rejectUnauthorized: false; verify server certificates instead.
+      src/db.js:2
 ```
 
-기본 보고서는 앱이 아무리 커도 10KB를 넘지 않습니다. 다 싣지 못하면 남은 수와 모두 보는 명령을 적습니다. 대괄호 안의 숫자는 [73개 항목](docs/controls.md)의 번호입니다.
+`check`의 기본 보고서는 앱이 아무리 커도 10KB를 넘지 않습니다. 다 싣지 못하면 분류마다 남은 수와 모두 보는 명령을 적습니다. 대괄호 안의 숫자는 [73개 항목](docs/controls.md)의 번호입니다.
 
 <a name="measured"></a>
 
@@ -62,11 +70,11 @@ SQL text and input (9)
 | node-pg-defense v0.31.0 | 36 | 22 |
 | CodeQL 2.27.7 | 39 | 1 |
 | eslint-plugin-sonarjs 4.2.3 | 14 | 7 |
-| semgrep 1.176.1 (공개 규칙 네 묶음) | 3 | 0 |
+| semgrep 1.176.1 (공개 규칙 네 묶음) | 6 | 1 |
 
-- **약한 곳.** 인젝션 16곳을 심은 앱에서 경고가 가리킨 곳은 1곳이었습니다. 대부분의 쿼리가 도우미 함수를 거치기 때문입니다. TypeScript의 취약 25건 중에는 7건만 찾았습니다.
+- **약한 곳.** 인젝션 16곳을 심은 앱에서 경고가 가리킨 곳은 1곳이었습니다. 대부분의 쿼리가 도우미 함수를 거치기 때문입니다. TypeScript의 취약 25건 중에는 7건만 찾았습니다. 라이브러리로는 TypeORM(3건 중 0건), Prisma와 pg-promise(4건 중 1건씩)가 약합니다.
 - **강한 곳.** postgres.js, Drizzle, Kysely의 취약 8건을 모두 찾고 안전 8건 중 1건에만 경고했습니다. CodeQL은 여기서 하나도 찾지 못했습니다.
-- **자동 수정.** 정상 입력 6,912쌍에서 고치기 전과 후의 결과가 같았습니다. 대신 고칠 수 있는 꼴이 좁아서, 공개 앱을 검사한 보고서 15개에는 고칠 곳이 하나도 없었습니다.
+- **자동 수정.** 정상 입력 6,912쌍에서 고치기 전과 후가 같았습니다. 다만 그 가운데 4,080쌍은 값이 열의 형식에 맞지 않아 양쪽이 같은 오류를 낸 경우입니다. 고칠 수 있는 꼴이 좁아서, 공개 앱을 검사한 보고서 15개에는 고칠 곳이 하나도 없었습니다.
 
 JavaScript와 `pg`에서 인젝션을 찾는 일은 CodeQL이 낫습니다. 함께 쓰세요. 재는 방법과 나머지 값은 [측정 결과](docs/measurements.md)에 있습니다.
 
@@ -120,7 +128,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json
 | 옵션 | 종료 코드 | 언제 |
 | --- | ---: | --- |
 | `--fail-on-incomplete` | 3 | 고른 파일 가운데 건너뛰거나 분석하지 못한 것이 있을 때. TypeScript 파일이 있으면 늘 여기에 걸립니다. |
-| `--fail-on-warning` | 4 | 경고나 자동 수정 후보가 있을 때 |
+| `--fail-on-warning` | 4 | 경고가 있을 때. 자동으로 고칠 수 있는 곳도 경고입니다. |
 | `--fail-on-candidate` | 2 | 자동 수정 후보가 있을 때 |
 | `diff --fail-on-new-warning` | 4 | 앞 보고서에 없던 경고가 있을 때 |
 
@@ -139,7 +147,7 @@ pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 JavaScript 파일에서 그 파일이 직접 만든 `pg`의 `Pool`이나 `Client`에 인자 하나로 넘긴 단순한 `SELECT`만 고칩니다. 값이 등호로 비교되는 자리여야 하고, 조건은 `AND`로 여러 개 이을 수 있습니다. 나머지는 경고로 남깁니다.
 
 > [!WARNING]
-> 값의 따옴표를 다른 곳에서 이미 겹쳐 두었다면(`'` → `''`) 고친 뒤 `O'Brien` 같은 값을 찾지 못합니다. 보고서가 고친 줄을 모두 알려 주니 그 줄마다 값이 어디서 왔는지 확인하세요.
+> 값의 따옴표를 다른 곳에서 이미 겹쳐 두었다면(`'` → `''`) 고친 뒤 `O'Brien` 같은 값을 찾지 못합니다. `apply`의 보고서가 고친 줄을 맨 앞에 알려 주니, 그 줄마다 값이 어디서 왔는지 확인하세요.
 
 <a name="docs"></a>
 
@@ -161,7 +169,7 @@ JavaScript 파일에서 그 파일이 직접 만든 `pg`의 `Pool`이나 `Client
 
 ### 양자내성암호(PQC)
 
-73개 항목 가운데 33개는 양자내성암호로 옮겨 가는 일에 관한 것입니다. 대부분의 앱에는 아직 해당하지 않으므로 기본 보고서에서는 한 줄로 접고, `--pqc`를 붙이면 펼칩니다. PostgreSQL 18과 양자내성 TLS로 실제로 연결되는지는 [연결 시험](docs/postgres-pqc-tls.md)으로, Node.js 런타임과 암호 시험 벡터는 [PQC 검증](docs/pqc-verification.md)으로 확인합니다.
+73개 항목 가운데 33개는 양자내성암호로 옮겨 가는 일에 관한 것입니다. 대부분의 앱에는 아직 해당하지 않으므로 기본 보고서에서는 한 줄로 접고, `--pqc`를 붙이면 펼칩니다. 이 항목들이 찾는 것 가운데 고정된 논스, TLS 1.0, `sslmode: 'prefer'`처럼 양자컴퓨터와 상관없이 지금 문제인 것은 접지 않고 보통 경고로 냅니다. PostgreSQL 18과 양자내성 TLS로 실제로 연결되는지는 [연결 시험](docs/postgres-pqc-tls.md)으로, Node.js 런타임과 암호 시험 벡터는 [PQC 검증](docs/pqc-verification.md)으로 확인합니다.
 
 `lib/pqc-kit.cjs`의 [암호 키트](docs/pqc-kit.md)는 **외부 암호 전문가의 감사를 받지 않았습니다.** 쓰기 전에 문서의 한계를 읽으세요.
 
