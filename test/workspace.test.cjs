@@ -5,6 +5,17 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { scanProject, atomicApply, restoreLatest, digest } = require('../lib/workspace.cjs');
+const { runDefense } = require('../scripts/pg-defense.cjs');
+
+// The package is read without a sign of PostgreSQL, and nothing in it may be edited.
+function assertNoDriver(root, otherDatabase) {
+  const scan = scanProject(root);
+  assert.equal(scan.stack, null);
+  assert.equal(scan.otherDatabase, otherDatabase);
+  assert.equal(scan.canTransformPg, false);
+  for (const command of ['check', 'apply']) assert.throws(() => runDefense(command, root), { code: 'MISSING_PG_EVIDENCE', message: /PostgreSQL/ });
+  assert.equal(fs.existsSync(path.join(root, '.node-pg-defense')), false);
+}
 
 function project(t, dependencies = { pg: '8' }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-defense-workspace-'));
@@ -13,11 +24,27 @@ function project(t, dependencies = { pg: '8' }) {
   return root;
 }
 
-test('only a Node project with PostgreSQL evidence is accepted', (t) => {
+test('a package that names another database is refused, unless its Prisma schema names PostgreSQL', (t) => {
   const root = project(t, { mysql2: '3' });
-  assert.throws(() => scanProject(root), /PostgreSQL/);
+  assertNoDriver(root, 'mysql2');
+  fs.writeFileSync(path.join(root, 'app.js'), "require('mysql2').createPool({}).query(`SELECT ${process.argv[2]} FROM t`);\n");
+  assertNoDriver(root, 'mysql2');
   fs.writeFileSync(path.join(root, 'schema.prisma'), 'datasource db {\n provider = "postgresql"\n}\n');
-  assert.doesNotThrow(() => scanProject(root));
+  assert.equal(scanProject(root).stack, 'prisma:postgresql');
+  assert.doesNotThrow(() => runDefense('check', root));
+});
+
+test('a package without any driver is checked when it holds SQL, marked as unconfirmed, and never edited', (t) => {
+  const root = project(t, { express: '5' });
+  fs.writeFileSync(path.join(root, 'util.js'), 'exports.sum = (a, b) => a + b;\n');
+  assertNoDriver(root, null);
+  fs.writeFileSync(path.join(root, 'repo.js'), "exports.find = (db, req) => db.query(`SELECT * FROM t WHERE name = '${req.query.name}'`);\n");
+  const report = runDefense('check', root);
+  assert.equal(report.overview.postgresqlConfirmed, false);
+  assert.deepEqual(report.findings.map((f) => [f.file, f.line, f.control]), [['repo.js', 1, '01']]);
+  assert.deepEqual(report.candidates, []);
+  assert.throws(() => runDefense('apply', root), { code: 'MISSING_PG_EVIDENCE' });
+  assert.equal(fs.existsSync(path.join(root, '.node-pg-defense')), false);
 });
 
 test('ignores binaries, ignored git files and vendored source', (t) => {
@@ -56,7 +83,7 @@ test('a selected application does not inherit another package’s PostgreSQL sch
   fs.mkdirSync(sub, { recursive: true });
   fs.writeFileSync(path.join(sub, 'package.json'), '{"private":true}');
   fs.writeFileSync(path.join(sub, 'schema.prisma'), 'datasource db { provider = "postgresql" }');
-  assert.throws(() => scanProject(root), /PostgreSQL/);
+  assertNoDriver(root, 'mysql2');
 });
 
 test('selected CI and database configuration is inspectable, never an edit target', (t) => {
@@ -103,7 +130,7 @@ test('rejects attempts to write outside the project or into repository metadata'
 
 test('pg package aliases and local overrides are never accepted as the official driver', (t) => {
   const root = project(t, { pg: 'npm:other-driver@1' });
-  assert.throws(() => scanProject(root), /PostgreSQL/);
+  assertNoDriver(root, null);
   const manifest = path.join(root, 'package.json');
   fs.writeFileSync(
     manifest,

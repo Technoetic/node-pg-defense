@@ -95,7 +95,9 @@ test('unsupported extensions remain reviewable without applying edits to them', 
   const { dir } = fixture(t);
   fs.writeFileSync(path.join(dir, 'typed.ts'), 'const label: string = "fixture";\n');
   const report = run(dir, 'check').data;
-  assert.ok(report.findings.some((f) => f.file === 'typed.ts'));
+  assert.equal(report.overview.filesReadByKind.typescript, 1);
+  assert.ok(report.overview.doesNotFollow.includes('typescript_syntax_outside_the_sql_list'));
+  assert.ok(report.absenceProof.incompleteReasons.includes('typescript_token_fallback_only'));
   assert.ok(!JSON.stringify(report).includes('const label:'));
 });
 

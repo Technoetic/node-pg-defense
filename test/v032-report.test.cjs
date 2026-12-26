@@ -20,7 +20,7 @@ const { assessControls, controlTitle, isPostQuantum } = require('../lib/controls
 const { assessPqcFeasibility, diffDefenseReports: diff } = require('../lib/contracts.cjs');
 
 const POOL = "const { Pool } = require('pg');\nconst db = new Pool();\n";
-const DYNAMIC = POOL + 'exports.a = (order) => db.query(`SELECT id FROM t ORDER BY ${order}`);\n';
+const DYNAMIC = POOL + 'exports.a = (req) => db.query(`SELECT id FROM t ORDER BY ${req.query.order}`);\n';
 const EDITABLE = POOL + "exports.b = (id) => db.query(`SELECT id FROM t WHERE name = '${id}'`);\n";
 const size = (text) => Buffer.byteLength(text, 'utf8');
 
@@ -57,8 +57,8 @@ test('the default report stays below 10 KB and says how much it leaves out', (t)
   assert.match(text, /^Automatic edits: 40 possible\. Commit your work, then: node "[^"]+\/scripts\/pg-defense\.cjs" apply --project "[^"]+"$/m);
   assert.match(text, /^Not parsed: 30 JavaScript files \(src\/broken-0\.js, src\/broken-1\.js, src\/broken-10\.js, \.\.\.\)\. Review them by hand\.$/m);
   assert.match(text, /^Not read: 20 dot folders \(\.hidden-0, \.hidden-1, \.hidden-10, \.\.\.\)\.$/m);
-  const hidden = Number(/^Not shown: (\d+) more warnings \(SQL text and input \1\)\. Show all: .* --all$/m.exec(text)[1]);
-  const listed = text.slice(text.indexOf('SQL text and input'), text.indexOf('Not shown:'));
+  const hidden = Number(/^Not shown: (\d+) more warnings \(SQL text built from other values \1\)\. Show all: .* --all$/m.exec(text)[1]);
+  const listed = text.slice(text.indexOf('SQL text built from other values: 300 to look at first'), text.indexOf('Not shown:'));
   assert.equal(shownPlaces(listed) + hidden, 300);
   // Everything is there on request.
   const all = format(report, { all: true, project: dir });
@@ -71,7 +71,8 @@ test('the default report stays below 10 KB and says how much it leaves out', (t)
 test('long and hostile names cannot push the default report over its limit or rewrite the screen', (t) => {
   const report = runDefense('check', project(t, { 'src/a.js': DYNAMIC }));
   const long = '가'.repeat(400) + '/' + 'x'.repeat(400) + '.js';
-  const finding = { ...report.findings[0] };
+  const finding = { file: 'src/a.js', control: '36', line: 1, message: 'Text' };
+  const [site] = report.sqlSites.sites;
   const reasons = ['dot_folder', 'dot_file', 'build_folder', 'nested_package', 'linked', 'minified', 'type_declaration', 'unsafe_name'];
   const notRead = reasons.flatMap((reason) => Array.from({ length: 9 }, (_, i) => ({ path: i + long, reason })));
   const grown = {
@@ -83,6 +84,7 @@ test('long and hostile names cannot push the default report over its limit or re
     },
     candidates: Array.from({ length: 500 }, (_, i) => ({ file: i + long, control: '01', line: 1 })),
     findings: Array.from({ length: 500 }, (_, i) => ({ ...finding, file: i + long, message: 'Text ' + i + ' ' + 'y'.repeat(900) })),
+    sqlSites: { ...report.sqlSites, sites: Array.from({ length: 500 }, (_, i) => ({ ...site, file: i + long, value: 'v'.repeat(900), source: 's'.repeat(900), note: 'n'.repeat(900), level: i % 2 ? 'first' : 'check' })) },
     crossLayerConvergence: { ...report.crossLayerConvergence, divergences: [{ detail: 'z'.repeat(3000) }, { detail: long }] },
   };
   const text = format(grown, { project: 'D:/' + '나'.repeat(3000) });
@@ -91,32 +93,44 @@ test('long and hostile names cannot push the default report over its limit or re
 
   const bell = String.fromCharCode(7);
   const override = String.fromCharCode(0x202e);
-  const named = { ...report, findings: [{ ...finding, file: `src/${bell}a${override}sj.js` }] };
+  const hostile = `${bell}a${override}sj`;
+  const named = {
+    ...report,
+    findings: [{ ...finding, file: `src/${hostile}.js` }],
+    sqlSites: { ...report.sqlSites, sites: ['first', 'check'].map((level) => ({ ...site, level, file: `lib/${hostile}.js`, value: hostile, source: hostile, note: hostile, through: hostile, runs: { ...site.runs, file: `db/${hostile}.js` } })) },
+  };
   for (const all of [false, true]) {
     const shown = format(named, { all });
     assert.ok(!shown.includes(bell) && !shown.includes(override));
     assert.ok(shown.includes('src/\\u0007a\\u202esj.js'));
+    assert.ok(shown.includes('lib/\\u0007a\\u202esj.js:3  \\u0007a\\u202esj (\\u0007a\\u202esj) -> ORDER BY'));
+    assert.ok(shown.includes('runs in db/\\u0007a\\u202esj.js:3'));
   }
   const json = toJson(named);
   assert.ok(!json.includes(override));
   assert.equal(JSON.parse(json).findings[0].file, named.findings[0].file);
 });
 
-test('real code comes before test files and SQL comes before versions', (t) => {
+test('SQL places come from the code and not from its tests, and other warnings in tests come last', (t) => {
+  const insecure = 'exports.c = new Pool({ ssl: { rejectUnauthorized: false } });\n';
   const dir = project(t, {
     'package.json': JSON.stringify({ name: 'sample', private: true, dependencies: { pg: '8.10.0' } }),
     'test/helper.js': DYNAMIC,
-    'src/a.test.js': DYNAMIC,
-    'src/zoo.js': DYNAMIC,
+    'src/a.test.js': DYNAMIC + insecure,
+    'src/zoo.js': DYNAMIC + insecure,
     'Dockerfile': 'FROM postgres:12\n',
   });
   const report = runDefense('check', dir);
-  assert.equal(report.overview.warnings.inTestFiles, 2);
+  assert.equal(report.overview.warnings.inTestFiles, 1);
+  assert.deepEqual(report.sqlSites.files.leftOutAsTests, ['src/a.test.js', 'test/helper.js']);
+  assert.ok(report.overview.doesNotFollow.includes('sql_text_in_test_files'));
   const text = format(report, { project: dir });
-  assert.match(text, /src\/zoo\.js:3, src\/a\.test\.js:3, test\/helper\.js:3/);
-  assert.ok(text.indexOf('SQL text and input (3)') > 0);
-  assert.ok(text.indexOf('SQL text and input (3)') < text.indexOf('Versions (2)'));
-  assert.match(text, /^Warnings: \d+ \(2 in test files\)\./m);
+  assert.match(text, / 2 test files left out \(src\/a\.test\.js, test\/helper\.js\)\.$/m);
+  assert.deepEqual(text.match(/^ {4}\S+:3 {2}req\.query\.order -> ORDER BY$/gm), ['    src/zoo.js:3  req.query.order -> ORDER BY']);
+  assert.match(text, /^ {6}src\/zoo\.js:4, src\/a\.test\.js:4$/m);
+  const at = ['SQL text built from other values: 1 to look at first', 'Credentials and connection (2)', 'Versions (2)'].map((s) => text.indexOf(s));
+  assert.ok(at[0] > 0 && at[0] < at[1] && at[1] < at[2]);
+  assert.match(text, /^Warnings: \d+ \(1 in test files\)\./m);
 });
 
 test('every control has an English title and one place in the report', () => {
@@ -157,22 +171,29 @@ test('limitations are notices: they are no warnings and take no evidence place',
   });
   const report = runDefense('check', dir);
   const notices = report.findings.filter((f) => f.kind === 'notice');
-  assert.equal(notices.length, 9);
-  assert.equal(report.overview.notices, 9);
+  assert.deepEqual(notices.map((f) => f.file), ['src/broken.js']);
+  assert.equal(report.overview.notices, 1);
   assert.equal(report.overview.warnings.total, 1);
   assert.deepEqual(report.overview.filesReadByKind, { javascript: 2, typescript: 8, sql: 0, other: 1 });
-  const first = report.controls.find((c) => c.id === '01');
+  const first = report.controls.find((c) => c.id === '10');
   assert.equal(first.status, 'needs-review');
   assert.deepEqual([...new Set(first.evidence.map((e) => e.file))], ['src/z.js']);
+  for (const c of report.controls) assert.ok(c.evidence.every((e) => ['src/z.js', 'package.json'].includes(e.file)), c.id);
   assert.equal(report.evidenceTruncation.truncated, false);
   const text = format(report);
-  assert.match(text, /^Not followed: .*SQL text in TypeScript \(8 files\)\. Read the callers of your query helpers yourself\.$/m);
+  assert.match(text, /^SQL text was followed through the functions and files of this package, but not into installed packages or other packages of the repository\.$/m);
+  assert.match(text, /^In 8 TypeScript files the rules outside the SQL list compare words only\.$/m);
   assert.doesNotMatch(text, /project-aware/);
 
-  // A project with TypeScript only: no warning, and the report says what that is worth.
-  const typed = runDefense('check', project(t, { 'src/a.ts': 'db.query(`DELETE FROM t WHERE id = ${id}`);\n' }));
-  assert.equal(typed.overview.warnings.total, 0);
-  assert.ok(format(typed).includes('Warnings: 0. ' + STATEMENT));
+  // The SQL of a TypeScript file is read like that of a JavaScript file.
+  const typed = runDefense('check', project(t, { 'src/a.ts': "import { Pool } from 'pg';\nconst db = new Pool();\nexport const a = (req: Request) => db.query(`DELETE FROM t WHERE id = ${req.query.id}`);\n" }));
+  assert.deepEqual(typed.findings.map((f) => [f.file, f.control, f.line]), [['src/a.ts', '01', 3]]);
+  // A place that the analysis cannot judge is shown and is no warning, and the report says what that is worth.
+  const open = runDefense('check', project(t, { 'src/a.ts': 'db.query(`DELETE FROM t WHERE id = ${id}`);\n' }));
+  assert.equal(open.overview.warnings.total, 0);
+  assert.match(format(open), /^SQL text built from other values: nothing to look at first, 1 to check$/m);
+  assert.match(format(open), /^ {4}src\/a\.ts:1 {2}id -> a condition; comes from code that was not followed$/m);
+  assert.ok(format(open).includes('Warnings: 0. ' + STATEMENT));
   assert.match(STATEMENT, /does not show that the app is safe/);
   assert.doesNotMatch(STATEMENT, /no rule matched/);
 });
@@ -208,9 +229,9 @@ test('each automatic edit asks whether the value was already quote-doubled', (t)
   const dir = project(t, { 'src/a.js': EDITABLE });
   const report = runDefense('check', dir);
   assert.deepEqual(report.candidates, [
-    { file: 'src/a.js', control: '01', line: 3, check: 'value_not_already_quote_doubled' },
+    { file: 'src/a.js', control: '01', line: 3, values: 1, check: 'value_not_already_quote_doubled' },
   ]);
-  assert.match(format(report), /The apply command can bind it\. Check first that the value was not already quote-doubled .*\n +src\/a\.js:3$/m);
+  assert.match(format(report), /The apply command can bind it\. Check first that the value was not already quote-doubled .*\n +src\/a\.js:3 {2}id$/m);
   const applied = runDefense('apply', dir);
   assert.match(format(applied), /^Edited 1 place: .* Check at each place that the value was not already quote-doubled .*\n {2}src\/a\.js:3$/m);
   assert.deepEqual(applied.overview.automaticEdits, { proposed: 1, applied: 1 });
@@ -377,7 +398,8 @@ test('SARIF carries the same warnings with paths from the repository root and no
   assert.ok(uris.includes('packages/api/src/주문 목록.js'));
   assert.doesNotMatch(JSON.stringify(sarif), /npd-v032-/);
   const notes = run.invocations[0].toolExecutionNotifications.map((n) => n.message.text).join(' ');
-  assert.match(notes, /SQL text in 1 TypeScript file\(s\) was not analysed/);
+  assert.match(notes, /In 1 TypeScript file\(s\) the rules outside the SQL list compare words only/);
+  assert.match(notes, /not into installed packages/);
   assert.ok(!run.results.some((r) => r.ruleId === 'NPD39'));
   assert.ok(toSarif(report, { postQuantum: true }).runs[0].results.some((r) => r.ruleId === 'NPD39'));
 });
@@ -442,7 +464,8 @@ test('the comparison counts warnings that the earlier report does not have', (t)
   assert.deepEqual(diff(base, edited).unassessed.map((u) => [u.file, u.side, u.reason]), [['src/b.js', 'before', 'not_in_scan']]);
   // A limitation is no warning. A warning that shows up because more could be read is one.
   assert.deepEqual(compared(base, scan({ 'src/a.js': DYNAMIC, 'src/c.ts': 'export {};\n' })), { total: 0, postQuantum: 0 });
-  const unread = scan({ 'src/a.js': 'const a = \n' });
+  const unread = scan({ 'src/a.js': DYNAMIC + 'const a = \n' });
+  assert.equal(unread.overview.warnings.total, 0);
   assert.deepEqual(diff(unread, base).unassessed.map((u) => [u.side, u.reason]), [['before', 'js_parse_incomplete']]);
   assert.deepEqual(compared(unread, base), { total: 1, postQuantum: 0 });
   const pq = scan({ 'src/a.js': DYNAMIC, 'postgresql.conf': "ssl = on\nssl_groups = 'X25519:prime256v1'\n" });
@@ -487,15 +510,16 @@ test('reports of v0.31 stay comparable, and a report of this version cannot clai
   delete old.absenceProof.noKnownGapInSelectedFiles;
   delete old.overview;
   for (const f of old.findings) delete f.kind;
-  // The text of this warning was reworded. That does not make it a new one.
-  const earlier = new Map([...REWORDED].map(([before, after]) => [after, before]));
-  const reworded = old.findings.filter((f) => earlier.has(f.message));
-  assert.equal(reworded.length, 1);
-  for (const f of reworded) f.message = earlier.get(f.message);
   const result = diff(old, report);
   assert.deepEqual(result.newWarnings, { total: 0, postQuantum: 0 });
   assert.equal(result.summary.unchanged, report.findings.length);
   assert.match(format({ command: 'diff', diff: result }), /different versions of this tool \(0\.31\.0 and /);
+
+  // A text that was reworded does not become a new warning.
+  for (const [before, after] of REWORDED) {
+    const at = (message) => ({ controls: [{ id: '01' }], findings: [{ file: 'src/a.js', control: '01', line: 3, message }] });
+    assert.deepEqual(diff(at(before), at(after)).newWarnings, { total: 0, postQuantum: 0 });
+  }
 
   const whole = runDefense('check', project(t, { 'src/a.js': DYNAMIC }));
   const claimed = { ...whole, absenceProof: { ...whole.absenceProof, absentEverywhereIsProven: true } };

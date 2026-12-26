@@ -36,6 +36,8 @@ const ALLOWED_BUILTINS = new Set([
   'node:fs',
   'node:os',
   'node:path',
+  // lib/sql-sites.cjs runs a constant one-line script of its own with a time limit around the analysis.
+  'node:vm',
 ]);
 
 // Runs inside the child before the command. The tests write it to a temporary directory,
