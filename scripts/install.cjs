@@ -74,7 +74,7 @@ async function main(argv) {
     startAgent: !!opts['--start-agent'],
     apply,
   });
-  if (report) console.log(format(report));
+  if (report) console.log(format(report, { project: opts['--project'] }));
   if (!apply)
     console.log('Plugin registered. No application file was changed' + (report ? '; the list above is a preview.' : '.'));
   if (!opts['--start-agent'])

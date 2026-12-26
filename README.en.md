@@ -74,7 +74,7 @@ We wrote 60 vulnerable and 60 safe pieces of code, ran them against PostgreSQL t
 
 - **Weak.** In an application with 16 planted injections the warnings pointed to 1 of them, because most queries there go through helper functions. Of the 25 vulnerable TypeScript pieces it found 7. By library it is weak on TypeORM (0 of 3), Prisma and pg-promise (1 of 4 each).
 - **Strong.** It found all 8 vulnerable pieces that use postgres.js, Drizzle or Kysely and warned about 1 of 8 safe ones. CodeQL found none of these.
-- **Automatic edit.** For 6,912 pairs of ordinary input the edit changed nothing. In 4,080 of them, however, the value did not fit the column and both sides gave the same error. The edit is narrow: 15 reports on public applications offered none.
+- **Automatic edit.** For 6,912 pairs of ordinary input the query gave the same result before and after the edit. In 4,080 of them, however, the value did not fit the column and both sides gave the same error. The edit is narrow: 15 reports on public applications offered none.
 
 CodeQL is better at finding injections in JavaScript that uses `pg`. Use both. The method and the other numbers are in [Measurements](docs/measurements.md) (Korean).
 
@@ -101,7 +101,7 @@ After that, ask in the application folder.
 | Codex | `$node-pg-defense:node-pg-defense` |
 | Antigravity | `/node-pg-defense` |
 
-Example: "Find the places with SQL injection in this project. Do not change anything; show me the evidence." A small model such as Haiku may not call the skill by itself, so name it.
+Example: "Find the places with SQL injection in this project. Do not change anything; show me the evidence." Haiku 5.5 did not call the skill by itself in any of the four sessions that we measured. Name it when you want a small model to use it.
 
 <a name="commands"></a>
 
@@ -146,7 +146,7 @@ pool.query(`SELECT id FROM people WHERE email = '${email}'`);
 pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 ```
 
-It edits only a simple `SELECT` that a JavaScript file passes as the single argument to a `Pool` or `Client` of `pg` created in the same file. The value has to be compared with an equals sign; several conditions may be joined with `AND`. Everything else stays a warning.
+It edits only a simple `SELECT` that a JavaScript file passes as the single argument to a `Pool` or `Client` of `pg` created in the same file. The value has to be compared with an equals sign; several conditions may be joined with `AND`. `new Pool()` has no options, or their values are only strings, numbers and single variables (`process.env.DATABASE_URL` included). A query on a pool with an object in its options, such as `ssl: { … }`, or with the options in a variable is not edited. Everything else stays a warning.
 
 > [!WARNING]
 > If another place has already doubled the quotes of the value (`'` to `''`), a value such as `O'Brien` is not found any more after the edit. The report of `apply` lists the edited lines first; check for each where its value comes from.
