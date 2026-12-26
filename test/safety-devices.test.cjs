@@ -509,11 +509,15 @@ test('a run that is refused names the lock file and what stands in it', (t) => {
   assert.equal(during.code, 'LOCK_PRESENT');
   const owner = `names apply, change set ${id}, process ${process.pid}, host ${os.hostname()}. This run changed nothing.`;
   assert.ok(during.message.endsWith('.node-pg-defense/writer.lock ' + owner), during.message);
-  assert.ok(during.message.length <= 300);
   assert.doesNotMatch(during.message, /README/);
 
+  const long = 'sjc20-cb407-0b0f4c0e-6f0f-4a39-9d6d-3a1c2f4e5d6b-0123456789AB.local';
+  assert.ok(long.length > 64);
   const locks = {
     '{"pid":1,"host":"other"}': 'names process 1, host other.', // written by v0.31.0
+    [`{"pid":1,"host":"${long}"}`]: `names process 1, host ${long}.`,
+    [`{"pid":1,"host":"${'a'.repeat(253)}"}`]: `names process 1, host ${'a'.repeat(253)}.`,
+    [`{"pid":1,"host":"${'a'.repeat(254)}"}`]: 'names process 1.', // longer than a host name can be
     '{"pid":12,"host":"other","command":"restore"}': 'names restore, process 12, host other.',
     // Cut short by a stop, or not written by this tool: nothing of it is repeated.
     '': 'does not say which one.',
