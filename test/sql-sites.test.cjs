@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
+const T = require('../lib/sites/text-safety.cjs');
 const { APP, MANIFEST, readPackages, placesIn } = require('./fixtures/sql-sites/read.cjs');
 
 const js = (path, ...lines) => ({ path, text: lines.join('\n') + '\n' });
@@ -26,6 +27,126 @@ for (const group of ['modules', 'checks', 'places', 'flow', 'shapes']) {
 const OPEN = readPackages('open');
 test('packages whose places are not right yet', async (t) => {
   for (const one of OPEN) await t.test(one.name, { todo: true }, () => hasPlaces(one));
+});
+
+// § is the place, ¤ another value that the text was put together with.
+const PLACES = {
+  'a condition': [
+    'SELECT * FROM t WHERE a = §',
+    'SELECT * FROM t WHERE a = $§ AND b = 1',
+    'SELECT * FROM t WHERE a BETWEEN § AND 5',
+    'SELECT * FROM t WHERE a BETWEEN 1 AND §',
+    'SELECT * FROM t WHERE a LIKE §',
+    'SELECT * FROM t WHERE a IS NOT DISTINCT FROM §',
+    'SELECT * FROM t WHERE lower(name) = lower(§)',
+    'SELECT * FROM t WHERE similarity(name, §) > 0.3',
+    'SELECT * FROM t WHERE st_contains(§, geom)',
+    'SELECT * FROM t WHERE a = b + §',
+    'SELECT * FROM t WHERE a + § > 5',
+    'SELECT * FROM t WHERE a ->> § = $1',
+    'SELECT * FROM t WHERE a IN (SELECT id FROM u WHERE b = §)',
+    'SELECT * FROM t WHERE a = CASE WHEN b = 1 THEN § ELSE 2 END',
+    ' AND a = §',
+    'SELECT a FROM t GROUP BY a HAVING count(*) > §',
+    'DELETE FROM t WHERE id = §;',
+    'SELECT 1 WHERE a = ? AND b = §',
+    "SELECT 1 WHERE a > now() - interval '1 day' AND b = §",
+    "SELECT 1 WHERE a > now() - §",
+  ],
+  'a column name in a condition': [
+    'SELECT * FROM t WHERE § = $1',
+    'SELECT * FROM t WHERE § ¤ ¤',
+    'SELECT * FROM t WHERE § ¤ $1',
+    'SELECT * FROM t WHERE a BETWEEN 1 AND 2 AND § = 3',
+    'SELECT * FROM t WHERE § LIKE $1',
+    'SELECT * FROM t WHERE § IS NULL',
+    'SELECT * FROM t WHERE NOT § = 1',
+    'SELECT * FROM t WHERE lower(§) = $1',
+    'SELECT * FROM t WHERE t.§ = 1',
+    'SELECT * FROM t WHERE §.id = u.id',
+    'SELECT * FROM t JOIN u ON u.id = §.id',
+    'SELECT * FROM t WHERE a::§ = 1',
+    'SELECT * FROM t WHERE a = 1 OR § = 2',
+    'SELECT * FROM t WHERE prefix_§ = 1',
+    'SELECT * FROM t WHERE §_id = 1',
+    'SELECT * FROM t WHERE (a, §) = (1, 2)',
+    ' AND § = $1',
+    'SELECT a FROM t GROUP BY a HAVING § > 1',
+    'SELECT 1 WHERE a =? AND § = 1',
+  ],
+  'an operator in a condition': [
+    'SELECT * FROM t WHERE a § $1',
+    'SELECT * FROM t WHERE a§$1',
+    'SELECT * FROM t WHERE a = 1 § b = 2',
+    "SELECT * FROM t WHERE a = 'x' § b = 'y'",
+    "SELECT * FROM t WHERE a = 'x'§b = 'y'",
+    'SELECT * FROM t WHERE ¤ § ¤',
+    'SELECT * FROM t WHERE a IS §',
+    'SELECT 1 WHERE a = :a AND b §  :b',
+    'SELECT 1 WHERE a = @a AND b § @b',
+    'SELECT 1 WHERE a NOT § $1',
+  ],
+  'a whole condition': [
+    'SELECT * FROM t WHERE §',
+    'SELECT * FROM t WHERE § ORDER BY a',
+    'SELECT * FROM t WHERE (§) AND a = 1',
+    'SELECT * FROM t WHERE a = 1 §',
+    'SELECT * FROM t WHERE a = 1§ ORDER BY a',
+    'SELECT * FROM t WHERE a = $1§',
+    'SELECT * FROM t WHERE § ¤',
+    'SELECT * FROM t JOIN u ON §',
+    'SELECT * FROM t WHERE a = 1 AND §',
+    'SELECT * FROM t WHERE EXISTS (§)',
+    'SELECT * FROM t WHERE a = CASE WHEN § THEN 1 ELSE 2 END',
+  ],
+  'a select list': [
+    'SELECT * FROM t WHERE a = (SELECT § FROM u)',
+    'SELECT * FROM t WHERE a IN (SELECT § FROM u)',
+    'INSERT INTO t (a) VALUES (1) RETURNING §',
+  ],
+  'an IN list': [
+    'SELECT * FROM t WHERE a IN (§)',
+    'SELECT * FROM t WHERE a = ANY(§)',
+  ],
+  'a column name in a SET list': [
+    'UPDATE t SET § = $1 WHERE id = $2',
+    'UPDATE t SET a = 1, § = 2',
+    'INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET § = 1',
+  ],
+  'a SET list': [
+    'UPDATE t SET a = §',
+    'UPDATE t SET a = f(1, §)',
+    'UPDATE t SET § WHERE id = 1',
+    'UPDATE t SET n = n + § WHERE id = 1',
+  ],
+  'a column name': [
+    'INSERT INTO t SELECT 1 ON CONFLICT (§) DO NOTHING',
+    'CREATE INDEX i ON t (§)',
+    'INSERT INTO t (a) VALUES (1) ON CONFLICT (§) DO NOTHING',
+  ],
+  'a VALUES list': [
+    'INSERT INTO t (a, b) VALUES (1, §)',
+  ],
+};
+test('the text on both sides of a place says whether a value, a name, an operator or a condition stands there', () => {
+  for (const [name, texts] of Object.entries(PLACES)) {
+    for (const text of texts) {
+      const [before, behind] = text.split('§');
+      const next = T.following([behind.replaceAll('¤', '\0')], 0);
+      assert.equal(T.placeName({ ...T.advance(T.startState(), before.replaceAll('¤', 'x')), next }), name, text);
+    }
+  }
+});
+
+test('the name of a place is found fast in a crafted text', () => {
+  const tail = 'SELECT 1 WHERE a = (b ON INDEX ('.repeat(40).slice(-400);
+  const started = Date.now();
+  for (let i = 0; i < 20_000; i++) T.placeName({ quote: null, tail, next: '((('.repeat(26) });
+  // Versions of a text that hold nothing but versions of a text.
+  let parts = ['a'];
+  for (let i = 0; i < 40; i++) parts = [{ alt: [[], parts, parts] }, { alt: [[], []] }];
+  for (let i = 0; i < 2_000; i++) assert.ok(T.following(parts, 0).length <= 80);
+  assert.ok(Date.now() - started < 5_000);
 });
 
 test('a place says where the value comes from and which call runs the text', () => {

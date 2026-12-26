@@ -40,8 +40,14 @@ test('the control of each kind of place', () => {
     ['`SELECT ${v} FROM t`', '10', 'a select list'],
     ['`SELECT * FROM ${v}`', '10', 'a table or schema name'],
     ['`SELECT * FROM "${v}"`', '10', 'a quoted name'],
+    ['`SELECT * FROM t WHERE ${v} = 1`', '10', 'a column name in a condition'],
+    ['`UPDATE t SET ${v} = 1`', '10', 'a column name in a SET list'],
+    ['`INSERT INTO t (a) VALUES (1) ON CONFLICT (${v}) DO NOTHING`', '10', 'a column name'],
+    // An operator cannot be bound either.
+    ['`SELECT * FROM t WHERE a ${v} 1`', '10', 'an operator in a condition'],
     // Everything else is a part of the statement itself.
     ['v', '06', 'the whole statement'],
+    ['`SELECT * FROM t WHERE ${v}`', '06', 'a whole condition'],
     ['`${v} FROM t`', '06', 'the start of the statement'],
     ['`/* ${v} */ SELECT 1`', '06', 'a comment'],
   ];

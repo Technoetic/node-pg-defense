@@ -55,7 +55,7 @@ app.get('/', async (req, res) => {
 --- a.js
 %app
 app.get('/', async (req, res) => {
-  const text = Object.keys(req.query).reduce((s, k) => s + ' AND ' + k + ' IS NOT NULL', 'SELECT * FROM t WHERE true'); //> first | k | a condition
+  const text = Object.keys(req.query).reduce((s, k) => s + ' AND ' + k + ' IS NOT NULL', 'SELECT * FROM t WHERE true'); //> first | k | a column name in a condition
   await pool.query(text);
   const q = 'SELECT * FROM t WHERE a = '.concat(req.query.a); //> first | req.query.a | a condition
   await pool.query(q);
@@ -350,7 +350,7 @@ app.get('/', async (req, res) => {
   const w = [];
   for (const [k, v] of Object.entries(req.query)) {
     if (!['a', 'b'].includes(k)) continue;
-    w.push(`${k} = '${v}'`); //> low | k | a condition ;; first | v | a value between quotes
+    w.push(`${k} = '${v}'`); //> low | k | a column name in a condition ;; first | v | a value between quotes
   }
   await pool.query('SELECT * FROM t WHERE ' + w.join(' AND '));
 });
@@ -400,7 +400,7 @@ app.get('/', async (req, res) => {
   const o = {};
   o[req.query.k] = req.query.v;
   await pool.query('SELECT * FROM t ORDER BY ' + o.sort); //> first | o.sort | ORDER BY
-  await pool.query('SELECT * FROM t WHERE ' + Object.keys(o).join(' = 1 AND ') + ' = 1'); //> first | Object.keys(o) | a condition
+  await pool.query('SELECT * FROM t WHERE ' + Object.keys(o).join(' = 1 AND ') + ' = 1'); //> first | Object.keys(o) | a column name in a condition
 });
 
 === splice, unshift, an index, and reverse
@@ -441,9 +441,87 @@ app.get('/', async (req, res) => {
 === a tree of conditions
 --- a.js
 %app
-function tree(n) { return n.op ? '(' + n.items.map(tree).join(` AND `) + ')' : `${n.k} = '${n.v}'`; } //> check | n.items.map(tree) | a condition ;; first | n.k | a condition ;; first | n.v | a value between quotes
+function tree(n) { return n.op ? '(' + n.items.map(tree).join(` AND `) + ')' : `${n.k} = '${n.v}'`; } //> check | n.items.map(tree) | a whole condition ;; first | n.k | a column name in a condition ;; first | n.v | a value between quotes
 app.post('/', async (req, res) => {
   await pool.query('SELECT * FROM t WHERE ' + tree(req.body));
+});
+
+=== a minus sign in front of a number of the request
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const n = Number(req.query.n);
+  await pool.query(`SELECT * FROM t WHERE a = b-${n}`); //> check | n | a condition
+  res.end();
+});
+
+=== numbers behind a minus sign that is joined with them
+--- a.ts
+import express from 'express';
+import { Pool } from 'pg';
+const app = express();
+const pool = new Pool();
+const shift = (column: string, by: number) => column + '-' + by; //> check | by | a condition
+app.get('/', async (req, res) => {
+  const by = parseInt(String(req.query.by), 10);
+  await pool.query('SELECT * FROM t WHERE a = ' + shift('b', by) + ' AND owner = 5');
+  if (/^-?\d+$/.test(String(req.query.k))) await pool.query(`SELECT * FROM t WHERE a = 10-${req.query.k} AND b = 1`); //> check | req.query.k | a condition
+  if (/^\d+$/.test(req.query.m)) await pool.query(`SELECT * FROM t WHERE a = 10-${req.query.m} AND b = 1`); //> low | req.query.m | a condition
+  await pool.query(`SELECT * FROM t WHERE d = '2026-01-${by}'`); //> low | by | a value between quotes
+});
+
+=== a word without quotes in the place of a value
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  if (!/^\w+$/.test(req.query.id)) return res.end();
+  await pool.query(`DELETE FROM t WHERE id = ${req.query.id}`); //> first | req.query.id | a condition
+  res.end();
+});
+
+=== a checked word is a name in some places and a value in others
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const word = req.query.word;
+  if (!/^[a-z_]+$/i.test(word)) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${word}`); //> low | word | ORDER BY
+  await pool.query(`SELECT * FROM t WHERE ${word} = $1`, [1]); //> low | word | a column name in a condition
+  await pool.query(`SELECT * FROM t JOIN u ON u.id = ${word}.id`); //> low | word | a column name in a condition
+  await pool.query(`UPDATE t SET ${word} = 1`); //> low | word | a column name in a SET list
+  await pool.query(`UPDATE t SET a = ${word}`); //> first | word | a SET list
+  await pool.query(`SELECT * FROM t WHERE a IN (1, ${word})`); //> first | word | an IN list
+  await pool.query(`SELECT * FROM t WHERE a = '${word}'`); //> low | word | a value between quotes
+  const clean = req.query.b.replace(/\W/g, '');
+  await pool.query('SELECT * FROM t WHERE token = ' + clean); //> first | clean | a condition
+});
+
+=== values that a check leaves without a name of a column
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { id, day, n, state } = req.query;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !/^\d{4}-\d\d-\d\d$/.test(day)) return res.end();
+  if (!/^\d+$/.test(n) || !['active', 'closed'].includes(state)) return res.end();
+  await pool.query(`SELECT * FROM t WHERE id = '${id}'`); //> low | id | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE d = '${day}'`); //> low | day | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE n = ${n}`); //> low | n | a condition
+  await pool.query(`SELECT * FROM t WHERE ${state}`); //> low | state | a whole condition
+  await pool.query(`SELECT * FROM t WHERE a = ${state}`); //> low | state | a condition
+});
+
+=== names and operators in the conditions of a second file
+--- src/filters.js
+exports.where = (body) => Object.entries(body).map(([col, value], i) => col + ' = $' + (i + 1)).join(' AND '); //> first | col | a column name in a condition
+exports.compare = (col, op) => `${col} ${op} ?`; //> first | col | a column name in a condition ;; first | op | an operator in a condition
+--- src/a.js
+const app = require('express')();
+const pool = new (require('pg').Pool)();
+const knex = require('knex')({ client: 'pg' });
+const { where, compare } = require('./filters');
+app.post('/', async (req, res) => {
+  await pool.query('SELECT * FROM t WHERE ' + where(req.body), Object.values(req.body));
+  res.json(await knex('t').whereRaw(compare(req.body.col, req.body.op), [1]));
 });
 
 === a minus sign with a space behind it
