@@ -509,6 +509,52 @@ app.get('/', async (req, res) => {
   await pool.query(`SELECT * FROM t WHERE a LIKE '${e}'`); //> first | e | a LIKE pattern between quotes
 });
 
+=== a list whose elements change their places
+--- a.js
+%app
+const { turned } = require('./lists');
+app.get('/', async (req, res) => {
+  const { s, t } = req.query;
+  const order = ['id', 'name'];
+  await pool.query(`SELECT * FROM t ORDER BY ${order[0]}`);
+  order.unshift(s);
+  await pool.query(`SELECT * FROM u ORDER BY ${order[0]}`); //> first | order[0] | ORDER BY
+  await pool.query(`SELECT * FROM v ORDER BY ${order[1]}`);
+  const parts = s.split(':');
+  parts[1] = 'DESC';
+  await pool.query(`SELECT * FROM w ORDER BY ${parts[0]}`); //> first | parts[0] | ORDER BY
+  const names = [];
+  if (t) names.push('id');
+  names.push(s);
+  await pool.query(`SELECT * FROM x ORDER BY ${names[0]}`); //> first | names[0] | ORDER BY
+  const rest = ['id', s];
+  rest.shift();
+  await pool.query(`SELECT * FROM y ORDER BY ${rest[0]}`); //> first | rest[0] | ORDER BY
+  await pool.query(`SELECT * FROM z ORDER BY ${turned(['id', 'name'])[1]}, ${turned([t, 'id'])[1]}`); //> first | turned([...])[1] | ORDER BY
+});
+--- lists.js
+exports.turned = (list) => {
+  const out = list.slice();
+  out.reverse();
+  return out;
+};
+
+=== a list whose elements stay where they are
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { s, t } = req.query;
+  const order = ['id'];
+  order[1] = s;
+  if (t) order.push(t);
+  await pool.query(`SELECT * FROM t ORDER BY ${order[0]}`);
+  await pool.query(`SELECT * FROM t ORDER BY ${['id', s].slice(0, 1)[0]}, ${['id', s].at(0)}, ${[s, 'id'].toReversed()[0]}, ${['id', s].with(1, 'name')[1]}`);
+  const marks = new Array(3).fill('?').join(', ');
+  await pool.query(`INSERT INTO t VALUES (${marks})`);
+  const [table, column] = ['items', s];
+  await pool.query(`SELECT * FROM ${table} WHERE ${column} = 1`); //> first | column | a condition
+});
+
 === a function that always throws
 --- a.js
 %app
