@@ -6,6 +6,8 @@
 // compares the two: linear work takes about 4 times as long, quadratic work about 16 times.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const v8 = require('node:v8');
+const vm = require('node:vm');
 
 const PARTS = 4;
 // Between 4 and 16, at the same factor from both.
@@ -13,8 +15,12 @@ const GROWTH_LIMIT = 8;
 // Shorter work is not compared: the CPU clock of Windows moves in steps of about 16 ms, and the
 // inputs of these tests make quadratic work take seconds.
 const SHORT_MS = 300;
-// Growth is measured again, because a pause can look like it. When the whole input takes this long,
-// one look is enough, and the failing test ends early.
+// Growth is measured again, because a pause can look like it: first as it is, then with the garbage
+// collected before every piece of work. Without that, what earlier pieces left behind can be
+// collected during the same piece in every round.
+const ROUNDS = 3;
+const COLLECTED_ROUNDS = 3;
+// When the whole input takes this long, one look is enough, and the failing test ends early.
 const CLEAR_MS = 5000;
 // For work that is far too slow whatever its growth. The inputs of these tests take less than a
 // second; a quarter that takes this long would take a minute on the whole input if it is quadratic.
@@ -31,6 +37,16 @@ function clocks() {
   return [performance.now(), (user + system) / 1000];
 }
 
+// node --test does not offer gc(); this makes it available when it is needed.
+let gc;
+function collectGarbage() {
+  if (!gc) {
+    v8.setFlagsFromString('--expose-gc');
+    gc = vm.runInNewContext('gc');
+  }
+  gc();
+}
+
 const between = (start, end) => Math.min(...end.map((ms, i) => ms - start[i]));
 
 const grows = (piece) => piece.whole >= SHORT_MS && piece.whole >= GROWTH_LIMIT * piece.part;
@@ -44,11 +60,12 @@ function reportGrowth(pieces) {
 // body(size, measure) builds its inputs for the given size and puts each piece of work into
 // measure(label, work), which returns the result of work. The pieces and their order must be the
 // same for every size; every other check in body runs for every size too.
-function assertLinear(size, body, clock = clocks) {
+function assertLinear(size, body, clock = clocks, collect = collectGarbage) {
   const pieces = [];
-  const pass = (key, n, stopMs) => {
+  const pass = (key, n, stopMs, collected) => {
     let next = 0;
     body(n, (label, work) => {
+      if (collected) collect();
       const started = clock();
       const result = work();
       const ms = between(started, clock());
@@ -63,10 +80,10 @@ function assertLinear(size, body, clock = clocks) {
   let growing = [];
   // One run more than needed: the first one includes compiling the code, which would hide growth.
   pass('part', part, PART_STOP_MS);
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; round < ROUNDS + COLLECTED_ROUNDS; round++) {
     // The part goes first, so that work that explodes does not run on the whole input.
-    pass('part', part, PART_STOP_MS);
-    pass('whole', size, STOP_MS);
+    pass('part', part, PART_STOP_MS, round >= ROUNDS);
+    pass('whole', size, STOP_MS, round >= ROUNDS);
     growing = pieces.filter(grows);
     if (!growing.length) return;
   }
@@ -134,6 +151,32 @@ if (require.main === module) {
 
   test('one pause during a run is not taken for growth', () => {
     run((n, call) => n + (call === 3 ? 3000 : 0));
+  });
+
+  test('the garbage of earlier work is collected before growth is reported', () => {
+    // Every run on the whole input pays for garbage, until it is collected before the run.
+    const runWithGarbage = (cost) => {
+      let now = 0;
+      let garbage = 0;
+      let collections = 0;
+      const body = (size, measure) => {
+        garbage = 9000;
+        measure('work', () => (now += cost(size) + (size === 1000 ? garbage : 0)));
+      };
+      const collect = () => {
+        garbage = 0;
+        collections++;
+      };
+      try {
+        assertLinear(1000, body, () => [now / 10], collect);
+      } finally {
+        assert.ok(collections > 0);
+      }
+    };
+    runWithGarbage((n) => n);
+    assert.throws(() => runWithGarbage((n) => (n * n) / 100), /work took 1000 ms, and 63 ms for a quarter/);
+    collectGarbage();
+    assert.equal(typeof gc, 'function');
   });
 
   test('growth that takes many seconds is reported without a second round', () => {

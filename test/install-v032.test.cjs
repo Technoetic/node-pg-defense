@@ -423,10 +423,12 @@ test('an error in the application comes with the next steps of its code, as afte
   assert.match(locked, /^Plugin registered\. Application update did not complete: .*writer\.lock names process 1, host x\./);
   assert.ok(locked.endsWith('\nNext legal steps: ' + nextLegalStepsFor('LOCK_PRESENT').join(' ')), locked);
 
-  // The check before the registration can fail as well.
+  // The check before the registration can fail as well. Here check alone would do its work, but apply would not.
   fs.writeFileSync(path.join(app.dir, 'package.json'), '{}');
   const refused = await refusal(installAndApply(options, async () => assert.fail('the host was touched')));
   assert.ok(refused.endsWith('\nNext legal steps: ' + nextLegalStepsFor('MISSING_PG_EVIDENCE').join(' ')), refused);
+  const preview = await installAndApply({ ...options, apply: false }, async () => {});
+  assert.equal(preview.overview.postgresqlConfirmed, false);
 });
 
 // Pastes one printed line into a shell in which codex is a stand-in that shows the folder it is given.
@@ -514,7 +516,16 @@ test('the install command upgrades Codex from a new folder and edits the chosen 
   assert.ok(result.stdout.includes(`registered from ${old}; version 0.30.2 is installed. Replacing`), result.stdout);
   assert.deepEqual(codex.state(), { marketplaces: { [market]: local(root) }, plugins: { [plugin]: version } });
   assert.notEqual(app.lookup(), app.code);
+  // The line that takes the edits back can be pasted: it names the application, not a placeholder.
+  assert.equal(printedProject(result.stdout, 'restore'), fs.realpathSync.native(app.dir));
+  assert.doesNotMatch(result.stdout, /<package-directory>/);
 });
+
+function printedProject(text, command) {
+  const [, , folder] = text.match(new RegExp(`node (["'])[^"']*pg-defense\\.cjs\\1 ${command} --project (?:"([^"]*)"|'([^']*)')`)) || [];
+  assert.ok(folder, `no ${command} command in:\n${text}`);
+  return fs.realpathSync.native(folder);
+}
 
 test('the install command with --no-apply says that no application file was changed', (t) => {
   const codex = commandLine(t, {}, {});
@@ -526,4 +537,11 @@ test('the install command with --no-apply says that no application file was chan
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Plugin registered\. No application file was changed\./);
   assert.equal(codex.state().plugins[plugin], version);
+
+  const app = application(t);
+  const preview = codex.run('--no-apply', '--project', app.dir);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /No application file was changed; the list above is a preview\./);
+  assert.equal(printedProject(preview.stdout, 'apply'), fs.realpathSync.native(app.dir));
+  assert.equal(app.lookup(), app.code);
 });

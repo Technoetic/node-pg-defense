@@ -6,6 +6,8 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const pqcScan = require('../lib/pqc-scan.cjs');
 const pqcKit = require('../lib/pqc-kit.cjs');
@@ -17,6 +19,10 @@ const { verifyPqcKitRuntime } = require('../scripts/verify-pqc.cjs');
 const pqcFindings = (code, file = 'src/sign.js') => pqcScan.inspectPqcSecurity(code, file);
 
 test('v0.25.0: CT-KAT 9-class taxonomy is default-deny and PASS is not proof', () => {
+  const verification = fs.readFileSync(path.join(__dirname, '..', 'docs', 'pqc-verification.md'), 'utf8');
+  for (const value of [...pqcScan.CT_KAT_TAXONOMY, ...pqcScan.CT_KAT_TOOLS]) {
+    assert.ok(verification.includes('`' + value + '`'), 'the warning sends the reader to this document for ' + value);
+  }
   assert.deepEqual(pqcScan.CT_KAT_TAXONOMY, [
     'robust',
     'accepted-variable-time',

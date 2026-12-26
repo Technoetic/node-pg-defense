@@ -1,0 +1,207 @@
+{
+  "39": [
+    "Container configuration references a deprecated Kyber draft group; mig",
+    "Deprecated Kyber draft TLS group detected; migrate to finalized RFC 10",
+    "Deprecated Kyber draft TLS group in ecdhCurve; migrate to finalized RF",
+    "Deprecated Kyber draft TLS group literal detected; migrate to finalize",
+    "Envoy Standalone ML-KEM TLS group configured without an RFC 10024 hybr",
+    "Envoy TLS configuration references a deprecated Kyber draft group; mig",
+    "Envoy configures PQC hybrid curves with tls_minimum_protocol_version b",
+    "Envoy ecdh_curves omits RFC 10024 hybrid PQC groups (X25519MLKEM768 / ",
+    "HAProxy Standalone ML-KEM TLS group configured without an RFC 10024 hy",
+    "HAProxy TLS 1.3 ciphersuites includes 128-bit suite(s); prefer TLS_AES",
+    "HAProxy TLS curves list mixes DEFAULT with PQC groups; on OpenSSL 3.5.",
+    "HAProxy TLS curves list omits RFC 10024 hybrid PQC groups; put X25519M",
+    "HAProxy configuration references a deprecated Kyber draft group; migra",
+    "HAProxy enables PQC hybrid curves while ssl-min-ver allows TLS 1.2 or ",
+    "Nginx Standalone ML-KEM TLS group configured without an RFC 10024 hybr",
+    "Nginx TLS 1.3 Ciphersuites includes 128-bit suite(s); prefer TLS_AES_2",
+    "Nginx TLS group list contains only classical curves without RFC 10024 ",
+    "Nginx TLS group list mixes DEFAULT with PQC groups; on OpenSSL 3.5.0-3",
+    "Nginx configuration references a deprecated Kyber draft group; migrate",
+    "Nginx enables PQC hybrid groups while ssl_protocols/proxy_ssl_protocol",
+    "OpenSSL configuration Standalone ML-KEM TLS group configured without a",
+    "OpenSSL configuration mixes DEFAULT with PQC Groups; on OpenSSL 3.5.0-",
+    "OpenSSL configuration references a deprecated Kyber draft group; migra",
+    "Standalone ML-KEM TLS group configured without an RFC 10024 hybrid gro",
+    "TLS 1.3 ciphers explicitly permits 128-bit suite(s); prefer TLS_AES_25",
+    "TLS ecdhCurve mixes the OpenSSL DEFAULT keyword with PQC groups; on Op",
+    "TLS ecdhCurve omits RFC 10024 hybrid PQC groups; configure X25519MLKEM",
+    "TLS options configure PQC hybrid ecdhCurve while minVersion allows pre",
+    "pgbouncer.ini references a deprecated Kyber draft group; use RFC 10024",
+    "{} Standalone ML-KEM TLS group configured without an RFC 10024 hybrid ",
+    "{} configures PQC hybrid ssl_groups while ssl_min_protocol_version all",
+    "{} configures classical-only ssl_groups without an RFC 10024 hybrid PQ",
+    "{} enables 128-bit TLS 1.3 cipher suite(s) in ssl_tls13_ciphers; prefe",
+    "{} enables TLS without ssl_groups; the PostgreSQL 18/19 default X25519",
+    "{} mixes the OpenSSL DEFAULT keyword into PQC ssl_groups; on OpenSSL 3",
+    "{} references a deprecated Kyber draft TLS group; migrate to finalized",
+    "{} sets ssl_ecdh_curve, the name PostgreSQL 17 and older use for ssl_g"
+  ],
+  "40": [
+    "Cloud SQL Auth Proxy container image predates X25519MLKEM768 PQC TLS s",
+    "pgbouncer.ini sslmode=allow attempts TLS but falls back to plaintext w",
+    "pgbouncer.ini sslmode=prefer saturates the configured TLS but never re",
+    "pgbouncer.ini {}_tls_protocols allows pre-TLS 1.3; require tlsv1.3 and",
+    "tls-server-end-point (RFC 5929) channel binding appears alongside ML-D",
+    "{} pairs an ML-DSA/Ed25519 server certificate path with SCRAM-SHA-256;"
+  ],
+  "41": [
+    "Experimental OQS/liboqs binding dependency detected; OpenSSL 3.5+ nati",
+    "Fisher-Yates shuffling is a secondary mitigation, not a complete CCA s",
+    "KEM encapsulate/decapsulate found without Buffer.fill(0) secret zeroiz",
+    "KEM encapsulate/decapsulate found without an approved KDF (HKDF / SHA-",
+    "ML-KEM/ML-DSA KeyObject exported with format \"raw-public\"; Node.js exp",
+    "Node.js raw-public/raw-seed key import requires asymmetricKeyType (not",
+    "Non-finalized or pre-FIPS PQC algorithm name detected (FN-DSA/Falcon/H",
+    "OpenSSL configuration loads experimental oqs-provider; use native Open",
+    "PQC ML-KEM/ML-DSA/SLH-DSA passed to a digest/hash API (createHash/crea",
+    "Package depends on @noble/post-quantum (pure JS, no independent third-",
+    "The same ML-KEM private key is decapsulated more than once through Web",
+    "Third-party PQC implementation (@noble/post-quantum or oqs-provider/li",
+    "Third-party PQC package imported (@noble/post-quantum / oqs-provider /",
+    "Third-party PQC package required (@noble/post-quantum / oqs-provider /",
+    "WebCrypto SubtleCrypto.encapsulate/decapsulate used in this module; de"
+  ],
+  "42": [
+    "CREATE EXTENSION pgcrypto detected; exclude pgcrypto for PQC workloads",
+    "Direct B-tree index on a PQC signature/ciphertext/key column risks exc",
+    "PQC ciphertext/signature BYTEA column omits STORAGE EXTERNAL; incompre",
+    "PQC ciphertext/signature column uses TEXT/VARCHAR (Base64 adds ~33% st",
+    "Percona pg_tde block-level TDE extension detected; TDE protects physic",
+    "Single table stores both per-row KEM ciphertext and PQC signature (~4.",
+    "pgcrypto database-side encryption function detected; move encryption t",
+    "{} is an AEAD cipher with a 128-bit key. The project policy calls for "
+  ],
+  "43": [
+    "FIPS 204/205 signature context exceeds the 255-byte standard maximum.",
+    "ML-DSA PQ-JWT (~4.8 KB) exceeds the RFC 6265 4,096 B browser cookie li",
+    "ML-DSA/SLH-DSA sign/verify key options omit a domain-separation contex",
+    "Nginx configuration references PQ-JWT/ML-DSA without large_client_head",
+    "Nginx large_client_header_buffers is below 16k; RFC 9964 ML-DSA-65/87 ",
+    "Non-null hash algorithm passed to sign/verify alongside ML-DSA/SLH-DSA",
+    "jose jwtVerify on a PQ-JWT path omits an explicit algorithms allowlist"
+  ],
+  "44": [
+    "AWS KMS DecapsulateCommand detected without AEAD (aes-256-gcm + setAAD",
+    "Invalid AWS KMS ML-KEM field CiphertextBlob detected; official AWS KMS",
+    "Invalid AWS KMS ML-KEM parameter KeyEncapsulationAlgorithm detected; t",
+    "Invalid AWS KMS ML-KEM response field CiphertextBlob accessed; officia"
+  ],
+  "45": [
+    "Encrypted PEM header (Proc-Type: 4,ENCRYPTED / DEK-Info) near public k",
+    "Synchronous PQC generateKeyPairSync detected; offload key generation v",
+    "Synchronous SLH-DSA signing (~250 ms/op) detected on the main thread; "
+  ],
+  "46": [
+    "OpenSSL config sets default_properties = fips=yes without including fi",
+    "{} keeps standalone X25519 in ssl_groups alongside FIPS references; Po"
+  ],
+  "47": [
+    "Hybrid KEM combiner site; confirm the approved combiner binds shared s",
+    "SSH agent signing detected on a PQC signature path; ssh-agent key sear",
+    "State-based hash signature (HSS/XMSS) detected; reserve the one-time k",
+    "Stateful hash signature (HSS/XMSS) key material used without a persist",
+    "X-Wing is named in a TLS group list; X-Wing is an individual draft (dr"
+  ],
+  "48": [
+    "CRL/OCSP signature path detected; record the revocation response signa",
+    "PKCS#12 key bundle detected; prefer the RFC 9879 PBMAC1 MAC (PBKDF2/sc"
+  ],
+  "49": [
+    "Hybrid PQC groups are configured but no ecdhCurve/ssl_groups option is",
+    "PQC TLS configured but no out-of-band group proof found (socket.getEph",
+    "PQC certificate path without a chain signature-family check; a PQ leaf",
+    "TLS options pin an explicit group list that is classical-only; an expl"
+  ],
+  "50": [
+    "CNSA 2.0 / high-value boundary uses mid-tier ML-KEM-768 or ML-DSA-65; "
+  ],
+  "51": [
+    "Composite ML-DSA X.509 identifier detected (RFC 10073, OID 1.3.6.1.5.5"
+  ],
+  "52": [
+    "HPKE configured with DHKEM(X25519) (kemId 0x0020) without an ML-KEM KE"
+  ],
+  "53": [
+    "SSH KexAlgorithms lists classical-only key exchange; add an RFC 10042 ",
+    "sshd_config disables WarnWeakCrypto; non-PQ key exchange then negotiat"
+  ],
+  "54": [
+    "Classical fallback after a PQC algorithm retirement is permitted (allo"
+  ],
+  "55": [
+    "SLH-DSA {} signature is {} B; store it as BYTEA STORAGE EXTERNAL, inde"
+  ],
+  "56": [
+    "Logical OR (||) between signature verifications on a composite/PQC pat"
+  ],
+  "57": [
+    "Backup/WAL archive tooling (pg_basebackup / archive_command / wal-g / ",
+    "{} archive_command has no ML-KEM hybrid wrapping marker; confirm the W"
+  ],
+  "58": [
+    "Release artifact is downloaded (curl/wget .tar.gz/.tgz/.zip/.whl) with",
+    "Release verification checks SHA256SUMS hashes but no ML-DSA signature "
+  ],
+  "59": [
+    "QUIC / DoH / DoT / DoQ transport is configured with no ML-KEM hybrid T",
+    "QUIC / DoH / DoT / DoQ transport pins a classical-only TLS group list "
+  ],
+  "60": [
+    "VPN/IPsec proposal uses classical-only DH/ECDH (modp / ecp / diffie-he"
+  ],
+  "61": [
+    "Long-term retention (HNDL) data is referenced without PQ-protection ev"
+  ],
+  "62": [
+    "TLS PSK/session-ticket resumption is enabled with no ML-KEM hybrid gro"
+  ],
+  "63": [
+    "TLS signature_algorithms negotiation lists classical schemes only (ECD"
+  ],
+  "64": [
+    "ECH is configured with a classical-only HPKE KEM (DHKEM X25519, kemId "
+  ],
+  "65": [
+    "A formal-verification claim (formallyVerified / machine-checked) has n",
+    "Unfinished-proof marker (sorry / native_decide / admit) appears in a f"
+  ],
+  "66": [
+    "An HQC/FN-DSA OID is hardcoded while both FIPS drafts are unpublished ",
+    "Falcon/FN-DSA signing is called with no constant-time evidence marker ",
+    "HQC/FN-DSA identifier appears with no watchlist/registry marker in thi",
+    "HQC/FN-DSA is activated (enable flag or negotiated group/sigalg entry)"
+  ],
+  "67": [
+    "Application-implemented Keccak/SHAKE loop detected without a keccak-in",
+    "Decapsulation is configured with implicit rejection / constant-time pr",
+    "Fisher-Yates shuffling is a secondary mitigation, not a complete CCA s",
+    "Non-native ML-KEM implementation detected without ntt-blinding, crt-bl",
+    "Pure-JS ML-KEM package is used for decapsulation; JS timing is not con",
+    "Strict equality compares a re-encrypted ciphertext variable; early-exi"
+  ],
+  "68": [
+    "DNS TCP fallback is disabled in a DNS/DNSSEC context; ML-DSA-44 signat",
+    "DNSSEC algorithm allowlist names classical algorithms only with no ML-"
+  ],
+  "69": [
+    "MTC standalone fallback accepts a classical-only certificate; the fall",
+    "Merkle Tree Certificate inclusion-proof verification is disabled; the ",
+    "Merkle Tree Certificates are configured with no cosigner policy marker"
+  ],
+  "72": [
+    "Draft Composite ML-KEM, Pure ML-KEM TLS, or PQ-JWE/Composite PQ-JWT pr",
+    "ML-KEM key-pair lookup does not verify public/private key consistency ",
+    "ML-KEM recipient public key is registered or updated from request inpu"
+  ],
+  "73": [
+    "Application-implemented Keccak/SHAKE loop detected without a keccak-in",
+    "Constant-time evidence is claimed without a structured CT-KAT grade. C",
+    "Deterministic ML-DSA signing (deterministic: true / hedged: false) ena",
+    "Exported PQC private key or raw-seed buffer detected without Buffer.fi",
+    "ML-DSA hint-index validation is disabled; accepting repeated or malfor",
+    "ML-DSA rejection sampling is implemented in application code without c",
+    "Pure-JS ML-DSA / Dilithium package detected; side-channel leakage on r"
+  ]
+}

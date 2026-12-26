@@ -3,15 +3,18 @@
 const path = require('node:path');
 const { installHost, launchReview } = require('./install-host.cjs');
 const { runDefense, parseOptions, format, nextLegalStepsFor } = require('./pg-defense.cjs');
+const { missingDriver } = require('../lib/workspace.cjs');
 const usage = [
   'node scripts/install.cjs --host agy|claude|codex --project <package-directory> [--start-agent]',
   'node scripts/install.cjs --host agy|claude|codex --no-apply [--project <package-directory>]',
 ].join('\n');
 
 // Runs check or apply and puts the next steps under an error, as the pg-defense command does.
-function defend(command, project, before = '') {
+function defend(command, project, before = '', needsDriver = false) {
   try {
-    return runDefense(command, project);
+    const report = runDefense(command, project);
+    if (needsDriver && !report.overview.postgresqlConfirmed) throw missingDriver(null);
+    return report;
   } catch (e) {
     const err = Error(before + e.message + '\nNext legal steps: ' + nextLegalStepsFor(e.code).join(' '));
     err.code = e.code;
@@ -41,7 +44,8 @@ async function installAndApply(
     }
     if (contains(distribution, selected) || contains(selected, distribution))
       throw Error('Keep the plugin checkout separate from the application package');
-    preview = defend('check', selected);
+    // check also reads a package that names no PostgreSQL driver, but apply refuses it. Say so before the host is changed.
+    preview = defend('check', selected, '', apply);
   }
   await register(host, { root });
   if (!apply) return preview;
@@ -74,7 +78,7 @@ async function main(argv) {
     startAgent: !!opts['--start-agent'],
     apply,
   });
-  if (report) console.log(format(report));
+  if (report) console.log(format(report, { project: opts['--project'] }));
   if (!apply)
     console.log('Plugin registered. No application file was changed' + (report ? '; the list above is a preview.' : '.'));
   if (!opts['--start-agent'])

@@ -141,7 +141,14 @@ test('a pinned auto-instrumentations-node below 0.79.0 is reported from package.
   ]) {
     assert.deepEqual(manifest({ dependencies: { [META]: '0.78.0', '@opentelemetry/instrumentation-knex': '^0.44.0' }, ...field }), []);
   }
-  assert.equal(manifest({ dependencies: { [META]: '0.78.0' }, overrides: { semver: '7.7.0' } }).length, 1);
+  // Or the meta package itself is replaced.
+  for (const field of [{ overrides: { [META]: '0.79.0' } }, { resolutions: { ['**/' + META]: '0.79.0' } }, { pnpm: { overrides: { [META]: '0.79.0' } } }]) {
+    assert.deepEqual(manifest({ dependencies: { [META]: '^0.78.0' }, ...field }), []);
+  }
+  for (const other of ['semver', '@opentelemetry/api', '@opentelemetry/sdk-node']) {
+    assert.equal(manifest({ dependencies: { [META]: '0.78.0' }, overrides: { [other]: '7.7.0' } }).length, 1, other);
+    assert.equal(manifest({ dependencies: { [META]: '0.78.0' }, resolutions: { [other]: '7.7.0' } }).length, 1, other);
+  }
   // A lockfile lists what is installed, so only the instrumentations count there.
   assert.deepEqual(lock({ pg: '8.23.1', [META]: '0.78.0', '@opentelemetry/instrumentation-pg': '0.73.0' }), []);
   assert.equal(lock({ pg: '8.23.1', [META]: '0.78.0', '@opentelemetry/instrumentation-pg': '0.72.0' }).length, 1);
@@ -254,6 +261,9 @@ test('images with a readable version keep their own answer, and other images sta
     '${P}postgres:18.7',
     '${P}node:24.24.0-alpine',
     '${P}my-node:18',
+    '${REG}/dpage/pgadmin4:9.20',
+    '${REG}/pgvector/pgvector:0.8.7-pg18',
+    '${REG}/pgvector/pgvector:pg18',
     'bitnami/postgresql:18.7.0-debian-12-r0',
     'edoburu/pgbouncer:v1.26.2-p0',
     'node:24.24.0-alpine',
@@ -288,6 +298,18 @@ test('images with a readable version keep their own answer, and other images sta
   assert.match(from('${REGISTRY}/node:20')[0].message, /end-of-life or unsupported release line/);
   assert.match(from('${REGISTRY_PREFIX}node:18-alpine')[0].message, /end-of-life or unsupported release line/);
   assert.match(compose('${DOCKER_REGISTRY:-}pgbouncer:1.20.0')[0].message, /below 1\.26\.2/);
+  for (const [image, message] of [
+    ['dpage/pgadmin4:9.1', /^pgAdmin 4 container image is below 9\.20/],
+    ['pgvector/pgvector:0.8.0-pg17', /^pgvector container image is below 0\.8\.7/],
+    ['timescale/pgvectorscale:0.9.0', /^pgvectorscale container image is below 0\.9\.1/],
+  ]) {
+    for (const registry of ['', 'docker.io/', '${REG}/', '${REG}', '${REG:-docker.io}/', '${REG:-docker.io/}', 'ghcr.io/${TEAM}/', '${A}/${B}/']) {
+      for (const findings of [from(registry + image), compose(registry + image)]) {
+        assert.equal(findings.length, 1, registry + image);
+        assert.match(findings[0].message, message);
+      }
+    }
+  }
   assert.match(from('cimg/node:18.20')[0].message, /end-of-life or unsupported release line/);
   assert.match(from('postgis/postgis:15-3.4')[0].message, /does not establish the deployed minor version/);
   // Prose and comments are not image lines.
@@ -341,6 +363,20 @@ test('an image behind COPY --from or RUN --mount is read, and a build stage ther
   ]) {
     assert.deepEqual(lines(text), [], text);
   }
+});
+
+test('flags on the next lines of COPY, RUN and FROM are read, and one image is reported once per line', () => {
+  const lines = (...text) => inspectAdvisories(text.join('\n') + '\n', 'Dockerfile').map((f) => f.line);
+  assert.deepEqual(lines('RUN --mount=type=bind,from=node:18,target=/x \\', '  --mount=type=bind,from=postgres:12,target=/y true'), [1, 2]);
+  assert.deepEqual(lines('COPY \\', '  --from=node:18 \\', '  --chown=1:1 \\', '  /a /b'), [2]);
+  assert.deepEqual(lines('COPY --chown=1:1 \\', '# a comment may stand between', '  --from=node:18 /a /b'), [3]);
+  assert.deepEqual(lines('FROM --platform=linux/amd64 \\', '  node:18 AS tools', 'COPY --from=tools /a /b'), [2]);
+  assert.deepEqual(lines('RUN --mount=type=bind,from=node:18,target=/x --mount=type=bind,from=node:18,target=/y true'), [1]);
+  // After the first word of the command nothing is a flag of the instruction.
+  assert.deepEqual(lines('RUN tool \\', '  --from=postgres:12'), []);
+  assert.deepEqual(lines('RUN --mount=type=cache,target=/c tool \\', '  --mount=type=bind,from=postgres:12'), []);
+  assert.deepEqual(lines('COPY --chown=1:1 /a /b', '  --from=postgres:12'), []);
+  assert.deepEqual(lines('ENV A=1 \\', '  --from=postgres:12'), []);
 });
 
 test('a report can tell "version not known" from a known hole by the message alone', () => {

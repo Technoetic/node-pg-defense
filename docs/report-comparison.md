@@ -11,7 +11,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json
 
 `--json`을 붙이지 않으면 새로 나온 것부터 차례로 보여 주고 10KB에서 멈춘다. `--all`을 붙이면 모든 줄이 나온다.
 
-Windows PowerShell 5.1에서 `>`로 저장하면 파일이 UTF-16이 된다. v0.32.0부터 `diff`는 그런 파일도 읽는다.
+Windows PowerShell 5.1에서 `>`로 저장하면 파일이 UTF-16이 된다. v0.32.0부터 `diff`는 그런 파일도 읽는다. 다른 프로그램이 읽을 파일은 `>` 대신 `| Out-File -Encoding ascii before.json`으로 저장한다. 출력은 ASCII로만 되어 있어 잃는 글자가 없다.
 
 ## 앞 보고서에 없던 경고
 
@@ -105,6 +105,12 @@ jobs:
 
 ```sh
 node scripts/pg-defense.cjs check --project "../my-service" --sarif > pg-defense.sarif
+```
+
+SARIF를 읽는 프로그램은 대개 UTF-8을 기대한다. Windows PowerShell 5.1에서는 이렇게 저장한다.
+
+```powershell
+node scripts/pg-defense.cjs check --project "../my-service" --sarif | Out-File -Encoding ascii pg-defense.sarif
 ```
 
 GitHub의 코드 검사 화면에 올리려면 `security-events: write` 권한과 `github/codeql-action/upload-sarif`를 쓴다. 공식 스키마로 형식을 확인했고, GitHub 화면에 올려 보지는 않았다.

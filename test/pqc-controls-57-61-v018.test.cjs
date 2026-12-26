@@ -59,7 +59,7 @@ test('v0.18.0: Control 57 backup/WAL wrapping has JS AST and TS fallback parity'
     ].join('\n');
     assert.ok(
       inspectPqcSecurity(classicalSrc, 'src/backup-classical' + ext).some(
-        (f) => f.control === '57' && /aes-256-cbc|classical-only/.test(f.message),
+        (f) => f.control === '57' && /openssl enc \(CBC or 3DES\)/.test(f.message),
       ),
       'classical wrap ' + ext,
     );
@@ -79,7 +79,7 @@ test('v0.18.0: Control 57 backup/WAL wrapping has JS AST and TS fallback parity'
   );
   assert.ok(
     inspectPqcSecurity("archive_command = 'openssl enc -aes-256-cbc -in %p -out /arc/%f.enc'\n", 'postgresql.conf').some(
-      (f) => f.control === '57' && /classical-only/.test(f.message),
+      (f) => f.control === '57' && /openssl enc \(CBC or 3DES\)/.test(f.message),
     ),
     'archive_command classical wrap',
   );
