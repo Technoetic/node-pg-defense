@@ -210,6 +210,7 @@ test('v0.23.0: lib/pqc-kit.cjs native PQC operations (or graceful unsupported-ru
   const okDir = await pqcKit.verifyKeyDirectoryEntry(dirSigner.publicKey, signedEntry, {
     tenantId: 'tenant-42',
     keyId: 'key-2026-12',
+    publicKey: kpA.publicBundle,
     publicKeyFingerprint: kpA.publicBundle.publicKeyFingerprint,
     nowMs: Date.parse('2026-12-16T00:00:00Z'),
   });
@@ -217,10 +218,14 @@ test('v0.23.0: lib/pqc-kit.cjs native PQC operations (or graceful unsupported-ru
   const badTenant = await pqcKit.verifyKeyDirectoryEntry(
     dirSigner.publicKey,
     { ...signedEntry, tenantId: 'attacker' },
-    { tenantId: 'attacker', nowMs: Date.parse('2026-12-16T00:00:00Z') },
+    { tenantId: 'attacker', keyId: 'key-2026-12', publicKey: kpA.publicBundle, nowMs: Date.parse('2026-12-16T00:00:00Z') },
   );
   assert.equal(badTenant.ok, false);
+  assert.equal(badTenant.reason, 'invalid_signature');
   const expiredDir = await pqcKit.verifyKeyDirectoryEntry(dirSigner.publicKey, signedEntry, {
+    tenantId: 'tenant-42',
+    keyId: 'key-2026-12',
+    publicKey: kpA.publicBundle,
     nowMs: Date.parse('2028-01-01T00:00:00Z'),
   });
   assert.equal(expiredDir.ok, false);
@@ -281,7 +286,7 @@ test('v0.23.0: lib/pqc-kit.cjs native PQC operations (or graceful unsupported-ru
   const jwk = pqcKit.exportAkpJwk(dirSigner.publicKey, 'ML-DSA-65');
   assert.equal(jwk.kty, 'AKP');
   assert.equal(jwk.alg, 'ML-DSA-65');
-  const issued = await pqcKit.signPqJwt({ sub: 'svc-a' }, dirSigner.privateKey, {
+  const issued = await pqcKit.signPqJwt({ sub: 'svc-a', aud: 'svc-b' }, dirSigner.privateKey, {
     alg: 'ML-DSA-65',
     kid: 'k-65',
     nowSeconds: 1_700_000_000,
@@ -290,6 +295,7 @@ test('v0.23.0: lib/pqc-kit.cjs native PQC operations (or graceful unsupported-ru
   assert.equal(issued.exceedsCookieLimit, true);
   const verified = await pqcKit.verifyPqJwt(issued.token, dirSigner.publicKey, {
     algorithms: ['ML-DSA-65'],
+    audience: 'svc-b',
     nowSeconds: 1_700_000_100,
   });
   assert.equal(verified.payload.sub, 'svc-a');
@@ -298,13 +304,14 @@ test('v0.23.0: lib/pqc-kit.cjs native PQC operations (or graceful unsupported-ru
     (e) => e && e.code === 'PQC_ALLOWLIST_REQUIRED',
   );
   await assert.rejects(
-    () => pqcKit.verifyPqJwt(issued.token, dirSigner.publicKey, { algorithms: ['ML-DSA-44'] }),
+    () => pqcKit.verifyPqJwt(issued.token, dirSigner.publicKey, { algorithms: ['ML-DSA-44'], audience: 'svc-b' }),
     (e) => e && e.code === 'PQC_DISALLOWED_ALG',
   );
   await assert.rejects(
     () =>
       pqcKit.verifyPqJwt(issued.token, dirSigner.publicKey, {
         algorithms: ['ML-DSA-65'],
+        audience: 'svc-b',
         nowSeconds: 1_700_001_000,
       }),
     (e) => e && e.code === 'PQC_TOKEN_EXPIRED',
@@ -650,6 +657,8 @@ test('v0.23.0: independent audit regressions (MAJOR-1..4, MINOR-1..6)', async (t
     });
     const nanCheck = await pqcKit.verifyKeyDirectoryEntry(dirSigner.publicKey, expiredEntry, {
       tenantId: 't1',
+      keyId: 'k1',
+      publicKey: kp.publicBundle,
       nowMs: Number.NaN,
     });
     assert.equal(nanCheck.ok, false);
@@ -665,11 +674,11 @@ test('v0.23.0: independent audit regressions (MAJOR-1..4, MINOR-1..6)', async (t
     const sigNull = await pqcKit.signPqAsync(dirSigner.privateKey, Buffer.from(`${hdrB64}.${nullPayloadB64}`, 'ascii'));
     const nullTok = `${hdrB64}.${nullPayloadB64}.${sigNull.toString('base64url')}`;
     await assert.rejects(
-      () => pqcKit.verifyPqJwt(nullTok, dirSigner.publicKey, { algorithms: ['ML-DSA-65'] }),
+      () => pqcKit.verifyPqJwt(nullTok, dirSigner.publicKey, { algorithms: ['ML-DSA-65'], audience: 'svc-b' }),
       (e) => e && e.code === 'PQC_INVALID_JWT',
     );
     // Default PQ-JWT verifies with RFC 9964 / panva/jose empty context
-    const stdJwt = await pqcKit.signPqJwt({ sub: 'u1' }, dirSigner.privateKey, { alg: 'ML-DSA-65' });
+    const stdJwt = await pqcKit.signPqJwt({ sub: 'u1', aud: 'svc-b' }, dirSigner.privateKey, { alg: 'ML-DSA-65' });
     const [p0, p1, p2] = stdJwt.token.split('.');
     assert.equal(
       crypto.verify(null, Buffer.from(`${p0}.${p1}`, 'ascii'), dirSigner.publicKey, Buffer.from(p2, 'base64url')),

@@ -857,11 +857,15 @@ async function verifyPqcKitRuntime() {
     variant: 'X25519MLKEM768',
     publicKeyFingerprint: kp768.publicBundle.publicKeyFingerprint,
   });
-  const dirOk = (await pqcKit.verifyKeyDirectoryEntry(dirKey.publicKey, signedDir, { tenantId: 't1', keyId: 'k1' })).ok;
-  const dirForgedRejected = !(
-    await pqcKit.verifyKeyDirectoryEntry(dirKey.publicKey, { ...signedDir, tenantId: 'evil' }, { tenantId: 'evil' })
-  ).ok;
-  const control72Ok = pairMatchOk && pairMismatchRejected && dirOk && dirForgedRejected;
+  const dirExpected = { tenantId: 't1', keyId: 'k1', publicKey: kp768.publicBundle };
+  const dirReason = async (entry, extra) =>
+    (await pqcKit.verifyKeyDirectoryEntry(dirKey.publicKey, entry, { ...dirExpected, ...extra })).reason;
+  const dirOk = (await pqcKit.verifyKeyDirectoryEntry(dirKey.publicKey, signedDir, dirExpected)).ok;
+  // The exact reasons matter: a missing option would also give ok:false and prove nothing.
+  const dirForgedRejected = (await dirReason({ ...signedDir, tenantId: 'evil' }, { tenantId: 'evil' })) === 'invalid_signature';
+  const swappedKeys = { ...kp768.publicBundle, mlkemPublicKey: kpOther.publicKey };
+  const dirSwappedKeyRejected = (await dirReason(signedDir, { publicKey: swappedKeys })) === 'fingerprint_mismatch';
+  const control72Ok = pairMatchOk && pairMismatchRejected && dirOk && dirForgedRejected && dirSwappedKeyRejected;
 
   // 5. Control 73: Hedged ML-DSA (ePrint 2025/904) + deterministic mode rejection + sign-then-verify.
   const hedgeMsg = Buffer.from('node-pg-defense-hedged-probe', 'utf8');
@@ -933,14 +937,20 @@ async function verifyPqcKitRuntime() {
 
   // 6. RFC 9964 PQ-JWT + AKP JWK + BFF 32 B opaque session token.
   const jwk = pqcKit.exportAkpJwk(dirKey.publicKey, 'ML-DSA-65');
-  const jwtOut = await pqcKit.signPqJwt({ sub: 'u1' }, dirKey.privateKey, { alg: 'ML-DSA-65', kid: 'k1' });
-  const jwtVerified = await pqcKit.verifyPqJwt(jwtOut.token, dirKey.publicKey, { algorithms: ['ML-DSA-65'] });
-  let disallowedAlgRejected = false;
-  try {
-    await pqcKit.verifyPqJwt(jwtOut.token, dirKey.publicKey, { algorithms: ['ML-DSA-44'] });
-  } catch (e) {
-    disallowedAlgRejected = e && e.code === 'PQC_DISALLOWED_ALG';
-  }
+  const jwtOut = await pqcKit.signPqJwt({ sub: 'u1', aud: 'api' }, dirKey.privateKey, { alg: 'ML-DSA-65', kid: 'k1' });
+  const jwtVerified = await pqcKit.verifyPqJwt(jwtOut.token, dirKey.publicKey, { algorithms: ['ML-DSA-65'], audience: 'api' });
+  const jwtRejection = async (options) => {
+    try {
+      await pqcKit.verifyPqJwt(jwtOut.token, dirKey.publicKey, options);
+      return null;
+    } catch (e) {
+      return e && e.code;
+    }
+  };
+  const disallowedAlgRejected =
+    (await jwtRejection({ algorithms: ['ML-DSA-44'], audience: 'api' })) === 'PQC_DISALLOWED_ALG';
+  const otherAudienceRejected =
+    (await jwtRejection({ algorithms: ['ML-DSA-65'], audience: 'other-api' })) === 'PQC_AUDIENCE_MISMATCH';
   const opaqueTok = pqcKit.generateOpaqueSessionToken(32);
   const opaqueOk = pqcKit.verifyOpaqueSessionToken(opaqueTok, pqcKit.hashOpaqueSessionToken(opaqueTok));
   const pqJwtBffOk =
@@ -948,6 +958,7 @@ async function verifyPqcKitRuntime() {
     jwtOut.exceedsCookieLimit === true &&
     jwtVerified.payload.sub === 'u1' &&
     disallowedAlgRejected &&
+    otherAudienceRejected &&
     opaqueOk;
 
   // 7. Control 57: Backup / WAL wrapper kit.
@@ -957,7 +968,16 @@ async function verifyPqcKitRuntime() {
     walStartLsn: '0/1000000',
   });
   const unwrappedBackup = pqcKit.unwrapBackupArtifact(kp768.privateBundle, wrappedBackup);
-  const backupKitOk = unwrappedBackup.equals(backupData);
+  const backupSig = await pqcKit.signBackupArtifact(dirKey.privateKey, wrappedBackup);
+  const backupSigOk = await pqcKit.verifyBackupArtifact(dirKey.publicKey, wrappedBackup, backupSig);
+  // Anyone who has the public key can encrypt a backup. Only the signature tells it apart.
+  const forgedBackup = await pqcKit.wrapBackupArtifact(kp768.publicBundle, 'forged', {
+    backupId: wrappedBackup.backupId,
+    walStartLsn: wrappedBackup.walStartLsn,
+    createdAt: wrappedBackup.createdAt,
+  });
+  const forgedBackupRejected = !(await pqcKit.verifyBackupArtifact(dirKey.publicKey, forgedBackup, backupSig));
+  const backupKitOk = unwrappedBackup.equals(backupData) && backupSigOk && forgedBackupRejected;
 
   const subchecks = {
     hybridKem: hybridRoundTripOk && lowOrderRejected,
@@ -1442,6 +1462,9 @@ async function runRuntimeVerification() {
       combinerBinding: {
         ok: combinerBinding.ok,
         controls: combinerBinding.controls,
+        // The ledger results below come from short lists written in this script. They show that the
+        // detector works and say nothing about the project's own ledger.
+        otsLedgerScope: 'built-in-example',
         otsLedgerReplayDetected: otsReplay.ok === false && otsReplay.problems.includes('index-reused'),
         // A ledger whose last entry steps back one index is the signature of a backup restore.
         repeatedIndexDetected: verifyOtsLedger([
@@ -1490,9 +1513,11 @@ async function runRuntimeVerification() {
         ok: slhDsaSha2256s.ok,
         signatureBytes: slhDsaSha2256s.signatureBytes,
       },
-      // Control 54 runtime evidence: reuse after revocation is detected by the ledger.
+      // Control 54: the detector finds reuse after revocation in a short list written in this script.
+      // It does not look at the project's own revocation records.
       revokedKeyLedger: {
         ok: revokedKeyReuseDetected,
+        scope: 'built-in-example',
         reuseAfterRevocationDetected: revokedKeyReuseDetected,
       },
       // Control 51 & 56 runtime evidence: composite ML-DSA vs pure ML-DSA vs RFC 9909 SLH-DSA.
@@ -2742,7 +2767,11 @@ async function main(argv) {
         .filter((e) => e.status === 'pass' && e.evidence === 'advisory-baseline')
         .map((e) => 'advisory-baseline'),
     };
-    report.defectClasses = attestation.buildDefectClasses(transition.DEFECT_CLASSES);
+    // observation says how a class is checked ("measured" is a method). status says what this run did.
+    report.defectClasses = attestation.buildDefectClasses(transition.DEFECT_CLASSES).map((entry, i) => {
+      const state = evidenceStates.get(transition.DEFECT_CLASSES[i].evidence);
+      return { ...entry, status: state ? state.status : 'not-run' };
+    });
     report.operationalWarnings = collectOperationalWarnings({
       runtime: report.runtime,
       baseline,
