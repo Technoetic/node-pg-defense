@@ -178,26 +178,6 @@ export async function create(formData: FormData) {
 import { Pool } from 'pg';
 export const pool = new Pool();
 
-=== 08 assert() of a check
---- a.js
-%app
-const assert = require('assert');
-app.get('/', async (req, res) => {
-  assert(['a'].includes(req.query.s));
-  await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> low | req.query.s | ORDER BY
-  console.assert(['a'].includes(req.query.d));
-  await pool.query('SELECT * FROM t ORDER BY ' + req.query.d); //> first | req.query.d | ORDER BY
-});
-
-=== 08 assert.ok() of a check
---- a.js
-%app
-const assert = require('node:assert');
-app.get('/', async (req, res) => {
-  assert.ok(['a'].includes(req.query.s));
-  await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> low | req.query.s | ORDER BY
-});
-
 === 09 a minus sign in front of a number of the request
 --- a.js
 %app

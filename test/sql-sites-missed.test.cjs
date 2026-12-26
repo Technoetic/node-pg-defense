@@ -2300,6 +2300,23 @@ const a = s.split(','); for (let i = 1; i < a.length; i++) { if (!['i'].includes
 const a = s.split(','); for (let i = 0; i < a.length; i += 2) { if (!['i'].includes(a[i])) return; }
 let ok = true; for (const x of s.split(',')) ok = ['i'].includes(x); if (!ok) return;
 let ok = false; for (const x of s.split(',')) if (['i'].includes(x)) ok = true; if (!ok) return;
+const e = []; if (!['i'].includes(s)) e.push('bad'); if (e.length > 1) return;
+const e = []; if (!['i'].includes(s)) e.push('bad'); e.pop(); if (e.length) return;
+const e = []; if (!['i'].includes(s)) e.push('bad'); e.length = 0; if (e.length) return;
+const e = {}; if (!['i'].includes(s)) e.s = 'bad'; delete e.s; if (Object.keys(e).length) return;
+const a = s.split(','); const good = a.filter((x) => ['i'].includes(x)); if (good.length > a.length) return;
+const a = s.split(','); const good = a.filter((x) => ['i'].includes(x)); if (!good.length) return;
+const a = s.split(','); const wrong = a.filter((x) => !['i'].includes(x)); if (wrong.length > 9) return;
+console.assert(['i'].includes(s));
+require('node:assert')(typeof s === 'string');
+require('node:assert').notEqual(s, 'x');
+try { require('node:assert')(['i'].includes(s)); } catch {}
+let r = 'i'; try { r = s; JSON.parse(t); r = 'n'; } catch {} s = r;
+if (t) req.query.s = Number(req.query.s); s = req.query.s;
+for (const x of [t]) if (x) { req.query.s = 'i'; break; } s = req.query.s;
+const m = new Map([['x', s]]); if (t) m.set('x', 'i'); s = m.get('x');
+class C { static x = s; } if (t) C.x = 'i'; s = C.x;
+const o = {}; if (t) o.ok = true; if (o.ok) s = 'i';
 `.trim().split('\n');
 
 const OPEN_LINES = String.raw`

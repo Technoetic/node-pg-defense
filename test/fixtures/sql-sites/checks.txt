@@ -704,3 +704,172 @@ app.get('/', async (req, res) => {
   const second = logged(b);
   await pool.query('SELECT * FROM t ORDER BY ' + second); //> first | second | ORDER BY
 });
+
+=== assert() of a check
+--- a.js
+%app
+const assert = require('assert');
+app.get('/', async (req, res) => {
+  assert(['a'].includes(req.query.s));
+  await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> low | req.query.s | ORDER BY
+  console.assert(['a'].includes(req.query.d));
+  await pool.query('SELECT * FROM t ORDER BY ' + req.query.d); //> first | req.query.d | ORDER BY
+});
+
+=== assert.ok() of a check
+--- a.js
+%app
+const assert = require('node:assert');
+app.get('/', async (req, res) => {
+  assert.ok(['a'].includes(req.query.s));
+  await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> low | req.query.s | ORDER BY
+});
+
+=== errors are collected before anybody looks at them
+--- a.js
+%app
+const LIST = ['name', 'id'];
+app.post('/', async (req, res) => {
+  const { a, b, c, names } = req.body;
+  const errors = [];
+  const fail = (text) => errors.push(text);
+  if (!LIST.includes(a)) fail('a');
+  names.forEach((name) => { if (!LIST.includes(name)) errors.push(name); });
+  if (errors.length) return res.status(400).json(errors);
+  await pool.query('SELECT ' + names.join(', ') + ' FROM t ORDER BY ' + a); //> low | names | a select list ;; low | a | ORDER BY
+  const wrong = {};
+  if (!LIST.includes(b)) wrong.b = 'unknown';
+  if (Object.keys(wrong).length > 0) return res.status(400).json(wrong);
+  await pool.query('SELECT * FROM t ORDER BY ' + b); //> low | b | ORDER BY
+  const late = [];
+  if (!LIST.includes(c)) late.push('c');
+  await pool.query('SELECT * FROM t ORDER BY ' + c); //> first | c | ORDER BY
+  if (late.length) return res.status(400).json(late);
+});
+
+=== what is left of a list says something about all of it
+--- a.ts
+%app
+const LIST = ['name', 'id'];
+app.post('/', async (req, res) => {
+  const { a, b, c } = req.body as Record<string, string[]>;
+  const good = a.filter((name) => LIST.includes(name));
+  if (good.length !== a.length) return res.sendStatus(400);
+  await pool.query('SELECT ' + a.join(', ') + ' FROM t'); //> low | a | a select list
+  const some = b.filter((name) => LIST.includes(name));
+  if (some.length === 0) return res.sendStatus(400);
+  await pool.query('SELECT ' + b.join(', ') + ' FROM t'); //> first | b | a select list
+  if (c.filter((name) => !LIST.includes(name)).length > 0) throw new Error('unknown column');
+  await pool.query('SELECT ' + c.join(', ') + ' FROM t'); //> low | c | a select list
+});
+
+=== what was filtered or collected is changed again, or comes too late
+--- a.js
+%app
+const LIST = ['name', 'id'];
+const later = async (value, errors) => {
+  await pool.query('SELECT 1');
+  if (!LIST.includes(value)) errors.push('unknown');
+};
+app.post('/', async (req, res) => {
+  const { a, b, c, d, e, texts } = req.body;
+  const good = a.filter((name) => LIST.includes(name));
+  good.push('id');
+  if (good.length !== a.length) return res.sendStatus(400);
+  await pool.query('SELECT ' + a.join(', ') + ' FROM t'); //> first | a | a select list
+  const errors = [];
+  if (!LIST.includes(b)) errors.push('b');
+  if (req.body.force) errors.length = 0;
+  if (errors.length) return res.sendStatus(400);
+  await pool.query('SELECT * FROM t ORDER BY ' + b); //> first | b | ORDER BY
+  const more = [];
+  if (!LIST.includes(c)) more.push(...texts);
+  if (more.length) return res.sendStatus(400);
+  await pool.query('SELECT * FROM t ORDER BY ' + c); //> first | c | ORDER BY
+  const early = [];
+  later(d, early);
+  if (early.length) return res.sendStatus(400);
+  await pool.query('SELECT * FROM t ORDER BY ' + d); //> first | d | ORDER BY
+  const awaited = [];
+  await later(e, awaited);
+  if (awaited.length) return res.sendStatus(400);
+  await pool.query('SELECT * FROM t ORDER BY ' + e); //> low | e | ORDER BY
+});
+
+=== assertions of node that refuse, and one that only logs
+--- a.js
+%app
+const assert = require('node:assert/strict');
+const { ok, match } = require('assert');
+const LIST = ['name', 'id'];
+app.get('/', async (req, res) => {
+  const { a, b, c, d, e } = req.query;
+  ok(LIST.includes(a));
+  await pool.query('SELECT * FROM t ORDER BY ' + a); //> low | a | ORDER BY
+  match(b, /^[a-z_]+$/);
+  await pool.query('SELECT * FROM t ORDER BY ' + b); //> low | b | ORDER BY
+  assert.equal(LIST.includes(c), true);
+  await pool.query('SELECT * FROM t ORDER BY ' + c); //> low | c | ORDER BY
+  console.assert(LIST.includes(d));
+  await pool.query('SELECT * FROM t ORDER BY ' + d); //> first | d | ORDER BY
+  try {
+    assert(LIST.includes(e));
+  } catch (error) {
+    console.error(error);
+  }
+  await pool.query('SELECT * FROM t ORDER BY ' + e); //> first | e | ORDER BY
+});
+
+=== a function in another file asserts, or keeps the value when the text cannot be read
+--- check.ts
+import assert from 'node:assert';
+const LIST = ['name', 'id'];
+export function known(raw: unknown): asserts raw is string {
+  assert(LIST.includes(raw as string), 'unknown column');
+}
+export function columnOf(raw: string, options: string): string {
+  let column = 'id';
+  try {
+    column = raw;
+    if (JSON.parse(options).fixed) column = 'name';
+    else column = 'id';
+  } catch {
+    console.warn('no options');
+  }
+  return column;
+}
+--- a.ts
+%app
+import { known, columnOf } from './check';
+app.get('/', async (req, res) => {
+  const { a, b, options } = req.query as Record<string, string>;
+  known(a);
+  await pool.query('SELECT * FROM t ORDER BY ' + a); //> low | a | ORDER BY
+  const column = columnOf(b, options);
+  await pool.query('SELECT * FROM t ORDER BY ' + column); //> first | column | ORDER BY
+});
+
+=== what is written on one way only
+--- a.js
+%app
+const LIST = ['name', 'id'];
+app.get('/', async (req, res) => {
+  if (req.query.fast) req.query.a = Number(req.query.a);
+  await pool.query('SELECT * FROM t ORDER BY ' + req.query.a); //> first | req.query.a | ORDER BY
+  if (!LIST.includes(req.query.b)) req.query.b = 'id';
+  await pool.query('SELECT * FROM t ORDER BY ' + req.query.b); //> low | req.query.b | ORDER BY
+  const names = new Map([['sort', req.query.c]]);
+  if (req.query.fast) names.set('sort', 'id');
+  const sort = names.get('sort');
+  await pool.query('SELECT * FROM t ORDER BY ' + sort); //> first | sort | ORDER BY
+});
+
+=== a name that the database computes from fixed values
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { rows } = await pool.query("SELECT 'jobs_' || md5('x') AS channel, current_schema() AS home");
+  await pool.query('LISTEN "' + rows[0].channel + '"'); //> check | rows[0].channel | a quoted name
+  const { rows: stored } = await pool.query('SELECT channel FROM listeners');
+  await pool.query('LISTEN "' + stored[0].channel + '"'); //> first | stored[0].channel | a quoted name
+});

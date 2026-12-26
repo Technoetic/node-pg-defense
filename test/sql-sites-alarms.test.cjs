@@ -2125,13 +2125,11 @@ kind('shapes from public apps', {
 // Samples whose answer is not right yet. The expectation is the right one.
 const OPEN = new Set([
   // Safe, and shown as 'first' or 'check'.
-  'a list of names: the names that are not allowed are counted',
   'functions and middleware that refuse: a middleware that answers 400',
   'functions and middleware that refuse: a middleware with else',
   'functions and middleware that refuse: a middleware made by a function',
   'functions and middleware that refuse: a middleware passes the checked value on',
   'functions and middleware that refuse: app.param checks the parameter',
-  'functions and middleware that refuse: assert from node',
   'dates, UUIDs and generated names: dayjs format',
   'dates, UUIDs and generated names: moment format',
   'dates, UUIDs and generated names: date-fns format',
@@ -2145,14 +2143,10 @@ const OPEN = new Set([
   'validation libraries: class-validator IsIn behind a ValidationPipe',
   'quoting by the library: pg-promise helpers with a ColumnSet',
   'columns for INSERT and UPDATE: the entries of the body, filtered with a Set',
-  'other frameworks: koa with ctx.assert',
-  'other frameworks: koa with ctx.throw',
   'other frameworks: hono with a validator',
   'other frameworks: hapi with joi',
   'other frameworks: trpc input',
-  'the same checks, written in other ways: the errors are collected',
   'the same checks, written in other ways: router.use with a check for all routes',
-  'the same checks, written in other ways: assert.ok',
   'the same checks, written in other ways: fromEntries of the filtered entries',
   'shapes from public apps: zod coerce.number',
   'shapes from public apps: zod refine with a list',
@@ -2162,7 +2156,6 @@ const OPEN = new Set([
   'shapes from public apps: lower case after the other characters are gone',
   'shapes from public apps: validator/lib/isUUID',
   'shapes from public apps: the first part of a path with a known start',
-  'shapes from public apps: a channel name that the database computes',
   'shapes from public apps: a recursive builder that counts its places',
   // Not protected, and shown as 'check' or not at all.
   'validation libraries: the error of joi is not looked at',
