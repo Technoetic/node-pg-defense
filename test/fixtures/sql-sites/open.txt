@@ -1,0 +1,388 @@
+Packages for which the list is wrong today, with the right places. The number in front groups the
+packages that share one cause. A package moves to one of the other files when the list is right.
+
+=== 01 a request is spread over an object with defaults
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const o = { sort: 'id', dir: 'asc', ...req.query };
+  await pool.query('SELECT * FROM t ORDER BY ' + o.sort); //> first | o.sort | ORDER BY
+});
+
+=== 01 Object.assign of a request onto defaults
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const o = Object.assign({ sort: 'id' }, req.query);
+  await pool.query('SELECT * FROM t ORDER BY ' + o.sort); //> first | o.sort | ORDER BY
+});
+
+=== 01 defaults of the module and the request in one helper
+--- a.js
+%app
+const DEFAULTS = { sort: 'id', dir: 'asc' };
+const options = (q) => ({ ...DEFAULTS, ...q });
+app.get('/', async (req, res) => {
+  const { sort, dir } = options(req.query);
+  await pool.query(`SELECT * FROM t ORDER BY ${sort} ${dir}`); //> first | sort | ORDER BY ;; first | dir | ORDER BY
+});
+
+=== 01 lodash merge of a request onto defaults
+--- a.js
+%app
+const _ = require('lodash');
+app.get('/', async (req, res) => {
+  const o = _.merge({ sort: 'id' }, req.query);
+  await pool.query('SELECT * FROM t ORDER BY ' + o.sort); //> check | o.sort | ORDER BY
+});
+
+=== 01 a parameter without known callers is spread over defaults
+--- a.js
+const pool = new (require('pg').Pool)();
+exports.list = (opts) => {
+  const o = { sort: 'id', ...opts };
+  return pool.query(`SELECT * FROM t ORDER BY ${o.sort}`); //> check | o.sort | ORDER BY
+};
+
+=== 01 keys of a request are written into an object with defaults
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const o = { sort: 'id' };
+  for (const k of Object.keys(req.query)) o[k] = req.query[k];
+  await pool.query(`SELECT * FROM t ORDER BY ${o.sort}`); //> first | o.sort | ORDER BY
+});
+
+=== 01 keys that the object already has are written from a request
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const o = { sort: 'id' };
+  for (const k in req.query) if (k in o) o[k] = req.query[k];
+  await pool.query(`SELECT * FROM t ORDER BY ${o.sort}`); //> first | o.sort | ORDER BY
+});
+
+=== 01 Object.assign of a request onto a checked object
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const o = { s: req.query.s };
+  if (!['a'].includes(o.s)) return res.end();
+  Object.assign(o, req.query);
+  await pool.query(`SELECT * FROM t ORDER BY ${o.s}`); //> first | o.s | ORDER BY
+});
+
+=== 02 the separator of join() comes from the request
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const w = ['a = 1', 'b = 2'];
+  await pool.query('SELECT * FROM t WHERE ' + w.join(` ${req.query.match} `)); //> first | req.query.match | a condition
+  await pool.query('SELECT * FROM t WHERE ' + w.join(' ' + req.query.op + ' ')); //> first | req.query.op | a condition
+  await pool.query('SELECT * FROM t WHERE ' + w.join(req.query.sep)); //> first | req.query.sep | a condition
+});
+
+=== 02 the separator of join() over a list of the request
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  await pool.query('SELECT * FROM t WHERE ' + req.body.map((x) => `a = ${Number(x)}`).join(` ${req.query.match} `)); //> low | Number(x) | a condition ;; first | req.query.match | a condition
+});
+
+=== 03 two parts of one split value, one of them checked
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const [col, dir] = req.query.sort.split(':');
+  if (!['a', 'b'].includes(col)) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${col} ${dir}`); //> low | col | ORDER BY ;; first | dir | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort.replace(':', ' ')}`); //> first | req.query.sort.replace(...) | ORDER BY
+});
+
+=== 03 two items of one list, one of them checked
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const p = req.query.sort.split(' ');
+  if (!['a', 'b'].includes(p[0])) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + p[0] + ' ' + p[1]); //> low | p[0] | ORDER BY ;; first | p[1] | ORDER BY
+});
+
+=== 03 two objects of one list, one of them checked
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const [first, second] = req.body.items;
+  if (!/^\w+$/.test(first.name)) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + second.name); //> first | second.name | ORDER BY
+});
+
+=== 03 two results of find(), one of them checked
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const a = req.body.find((x) => x.k === 1), b = req.body.find((x) => x.k === 2);
+  if (!/^\w+$/.test(a.name)) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + b.name); //> first | b.name | ORDER BY
+});
+
+=== 03 the first item is checked and all are used
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const parts = req.query.s.split(',').map((x) => x.trim());
+  if (!['a', 'b'].includes(parts[0])) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + parts.join(', ')); //> first | parts | ORDER BY
+});
+
+=== 04 a variable of the module that a request writes
+--- a.js
+%app
+let current = 'id';
+app.post('/s', (req, res) => { current = req.body.sort; res.end(); });
+app.get('/', async (req, res) => {
+  await pool.query('SELECT * FROM t ORDER BY ' + current); //> first | current | ORDER BY
+});
+
+=== 04 an object of the module that a request writes
+--- a.js
+%app
+const cache = {};
+app.post('/s', (req, res) => { cache.sort = req.body.sort; res.end(); });
+app.get('/', async (req, res) => {
+  await pool.query('SELECT * FROM t ORDER BY ' + cache.sort); //> first | cache.sort | ORDER BY
+});
+
+=== 04 a Map of the module that a request fills
+--- a.js
+%app
+const names = new Map();
+app.post('/', (req, res) => { names.set(req.body.id, req.body.name); res.end(); });
+app.get('/', async (req, res) => {
+  await pool.query("SELECT * FROM t WHERE a = '" + names.get(req.query.id) + "'"); //> first | names.get(req.query.id) | a value between quotes
+});
+
+=== 04 a list of the module that a request fills
+--- a.js
+%app
+const names = [];
+app.post('/', (req, res) => { names.push(req.body.name); res.end(); });
+app.get('/', async (req, res) => {
+  for (const n of names) await pool.query("SELECT * FROM t WHERE a = '" + n + "'"); //> first | n | a value between quotes
+});
+
+=== 04 a field of an object that a request writes
+--- a.js
+%app
+class R { setSort(s) { this.sort = s; } list() { return pool.query('SELECT * FROM t ORDER BY ' + this.sort); } } //> first | this.sort | ORDER BY
+const r = new R();
+app.post('/', (req, res) => { r.setSort(req.body.s); res.end(); });
+app.get('/', async (req, res) => { res.json(await r.list()); });
+
+=== 04 a queue that a request fills and a timer empties
+--- a.js
+%app
+let queue = [];
+app.post('/', (req, res) => { queue.push({ name: req.body.name }); res.end(); });
+setInterval(async () => {
+  const batch = queue; queue = [];
+  for (const b of batch) await pool.query(`INSERT INTO log VALUES ('${b.name}')`); //> first | b.name | a value between quotes
+}, 1000);
+
+=== 05 an async check without await
+--- a.js
+%app
+async function check(s) { if (!['a'].includes(s)) throw new Error('x'); }
+app.get('/', async (req, res) => {
+  check(req.query.s);
+  await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> first | req.query.s | ORDER BY
+  await check(req.query.d);
+  await pool.query('SELECT * FROM t ORDER BY ' + req.query.d); //> low | req.query.d | ORDER BY
+});
+
+=== 05 the promise of an async check is read as true
+--- a.js
+%app
+async function ok(s) { return ['a'].includes(s); }
+app.get('/', async (req, res) => {
+  if (!ok(req.query.s)) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> first | req.query.s | ORDER BY
+});
+
+=== 05 an async check whose error arrives later
+--- a.js
+%app
+const check = async (s) => { if (!['a'].includes(s)) throw new Error('x'); };
+app.get('/', (req, res) => {
+  check(req.query.s).catch(() => res.status(400).end());
+  pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> first | req.query.s | ORDER BY
+});
+
+=== 06 a page of Next.js that has params only
+--- app/[id]/page.tsx
+import { pool } from '../../lib/pool';
+export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  await pool.query(`SELECT * FROM t WHERE id = ${id}`); //> first | id | a condition
+  return null;
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== 06 a route handler of Next.js with params as the second argument
+--- app/api/[id]/route.js
+import { pool } from '../../../lib/pool';
+export async function GET(request, { params }) {
+  const { id } = await params;
+  return Response.json(await pool.query(`SELECT * FROM t WHERE id = ${id}`)); //> first | id | a condition
+}
+--- lib/pool.js
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== 06 a server action of Next.js
+--- app/actions.ts
+'use server';
+import { pool } from '../lib/pool';
+export async function create(formData: FormData) {
+  const name = formData.get('name');
+  await pool.query(`INSERT INTO t (name) VALUES ('${name}')`); //> first | name | a value between quotes
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== 07 a value that must be in the list when it is there
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { s } = req.query;
+  if (s !== undefined && !['a'].includes(s)) return res.status(400).end();
+  await pool.query('SELECT * FROM t' + (s ? ' ORDER BY ' + s : '')); //> low | s | ORDER BY
+});
+
+=== 07 a value that must be in the list when it is there, with a default
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const s = req.query.s;
+  if (s && !['a'].includes(s)) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${s || 'id'}`); //> low | s || "id" | ORDER BY
+});
+
+=== 07 if and else if with fixed values, and a return for the rest
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const s = req.query.s;
+  if (s === 'a') { /* fine */ } else if (s === 'b') { /* fine */ } else { return res.end(); }
+  await pool.query('SELECT * FROM t ORDER BY ' + s); //> low | s | ORDER BY
+});
+
+=== 08 assert() of a check
+--- a.js
+%app
+const assert = require('assert');
+app.get('/', async (req, res) => {
+  assert(['a'].includes(req.query.s));
+  await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> low | req.query.s | ORDER BY
+  console.assert(['a'].includes(req.query.d));
+  await pool.query('SELECT * FROM t ORDER BY ' + req.query.d); //> first | req.query.d | ORDER BY
+});
+
+=== 08 assert.ok() of a check
+--- a.js
+%app
+const assert = require('node:assert');
+app.get('/', async (req, res) => {
+  assert.ok(['a'].includes(req.query.s));
+  await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> low | req.query.s | ORDER BY
+});
+
+=== 09 a minus sign in front of a number of the request
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const n = Number(req.query.n);
+  await pool.query(`SELECT * FROM t WHERE a = b-${n}`); //> check | n | a condition
+  res.end();
+});
+
+=== 10 a word without quotes in the place of a value
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  if (!/^\w+$/.test(req.query.id)) return res.end();
+  await pool.query(`DELETE FROM t WHERE id = ${req.query.id}`); //> first | req.query.id | a condition
+  res.end();
+});
+
+=== 11 lines of a file that a request uploads
+--- a.js
+%app
+const fs = require('fs');
+app.post('/', async (req, res) => {
+  const lines = fs.readFileSync(req.file.path, 'utf8').split('\n');
+  for (const l of lines) await pool.query(`INSERT INTO t VALUES ('${l}')`); //> check | l | a value between quotes
+});
+
+=== 11 lines of a file in a script
+--- bin/x.js
+const fs = require('fs');
+const pool = new (require('pg').Pool)();
+for (const line of fs.readFileSync('x.csv', 'utf8').split('\n')) pool.query(`INSERT INTO t VALUES ('${line}')`); //> check | line | a value between quotes
+
+=== 12 a setter keeps the value
+--- a.js
+%app
+class Q { set sort(v) { this._s = v; } get text() { return 'SELECT * FROM t ORDER BY ' + this._s; } } //> first | this._s | ORDER BY
+app.get('/', async (req, res) => {
+  const q = new Q(); q.sort = req.query.s;
+  await pool.query(q.text);
+});
+
+=== 13 call, apply and bind of pool.query
+--- a.js
+%app
+function run() { return pool.query(arguments[0], arguments[1]); }
+const run2 = (...a) => pool.query(...a);
+app.get('/', async (req, res) => {
+  await run('SELECT * FROM t WHERE a = ' + req.query.a); //> first | req.query.a | a condition
+  await run2('SELECT * FROM t WHERE b = ' + req.query.b); //> first | req.query.b | a condition
+  await pool.query.call(pool, 'SELECT * FROM t WHERE c = ' + req.query.c); //> first | req.query.c | a condition
+  await pool.query.apply(pool, ['SELECT * FROM t WHERE d = ' + req.query.d]); //> first | req.query.d | a condition
+  const q = pool.query.bind(pool);
+  await q('SELECT * FROM t WHERE e = ' + req.query.e); //> first | req.query.e | a condition
+});
+
+=== 13 promisify of pool.query
+--- a.js
+%app
+const { promisify } = require('util');
+const q = promisify(pool.query).bind(pool);
+app.get('/', async (req, res) => {
+  await q('SELECT * FROM t WHERE e = ' + req.query.e); //> first | req.query.e | a condition
+});
+
+=== 04 a list of allowed names that a request makes longer
+--- a.js
+%app
+const COLUMNS = ['id', 'name'];
+app.post('/add', (req, res) => { COLUMNS.push(req.body.column); res.end(); });
+app.get('/', async (req, res) => {
+  if (!COLUMNS.includes(req.query.a)) return res.end();
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.a)); //> first | req.query.a | ORDER BY
+});
+
+=== 07 a switch that returns for everything unknown
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  switch (req.query.sort) {
+    case 'name':
+    case 'id': break;
+    default: return res.end();
+  }
+  res.json(await pool.query(`SELECT * FROM u ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});

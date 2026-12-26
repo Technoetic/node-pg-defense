@@ -1,0 +1,157 @@
+'use strict';
+// Stored functions that build SQL text: which argument can reach the text of a statement, and which one was
+// checked, converted or quoted on the way. A call in the application decides later whether that matters.
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { scanSqlFunctions } = require('../lib/sites/plpgsql.cjs');
+
+const fn = (args, body, head = '') => `CREATE OR REPLACE FUNCTION f(${args}) RETURNS SETOF t LANGUAGE plpgsql ${head} AS $$\n${body}\n$$;`;
+const execute = (args, text) => fn(args, `BEGIN\n RETURN QUERY EXECUTE ${text};\nEND`);
+const scan = (text) => scanSqlFunctions([{ path: 'x.sql', text }]);
+// 'f 0' for each function argument that can reach the text of a statement.
+const openOf = (r) => [...r.byName.values()].flat().flatMap((f) => f.open.map((o) => `${f.name} ${o.index}`)).sort();
+
+// name, SQL, open arguments
+const CASES = [
+  ['text between quotes', execute('p_a text', "'SELECT * FROM t WHERE a = ''' || p_a || ''''"), ['f 0']],
+  ['quote_ident', execute('p_a text', "'SELECT * FROM t ORDER BY ' || quote_ident(p_a)"), []],
+  ['quote_literal', execute('p_a text', "'SELECT * FROM t WHERE a = ' || quote_literal(p_a)"), []],
+  ['format %I', execute('p_a text', "format('SELECT * FROM t ORDER BY %I', p_a)"), []],
+  ['format %s', execute('p_a text', "format('SELECT * FROM t ORDER BY %s', p_a)"), ['f 0']],
+  ['format with positions', execute('p_a text, p_b text', "format('SELECT %2$I FROM t ORDER BY %1$s', p_a, p_b)"), ['f 0']],
+  ['format %I and %s', execute('p_a text, p_dir text', "format('SELECT * FROM t ORDER BY %I %s', p_a, p_dir)"), ['f 1']],
+  ['a number', execute('p_a int', "'SELECT * FROM t LIMIT ' || p_a"), []],
+  ['USING', execute('p_a text', "'SELECT * FROM t WHERE a = $1' USING p_a"), []],
+  ['a cast to a number', execute('p_a text', "'SELECT * FROM t WHERE id = ' || p_a::int"), []],
+  ['a cast to regclass', execute('p_a text', "'SELECT * FROM ' || p_a::regclass"), []],
+  ['doubled quotes between quotes', execute('p_a text', "'SELECT * FROM t WHERE a = ''' || replace(p_a, '''', '''''') || ''''"), []],
+  ['doubled quotes without quotes around them', execute('p_a text', "'SELECT * FROM t WHERE a = ' || replace(p_a, '''', '''''')"), ['f 0']],
+  ['a list of names', execute('p_a text[]', "'SELECT ' || array_to_string(p_a, ', ') || ' FROM t'"), ['f 0']],
+  ['coalesce', execute("p_a text DEFAULT 'id'", "'SELECT * FROM t ORDER BY ' || coalesce(p_a, 'id')"), ['f 0']],
+  ['NOT IN with RAISE EXCEPTION', fn('p_a text', "BEGIN\n IF p_a NOT IN ('id','name') THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || p_a;\nEND"), []],
+  ['NOT IN with RAISE NOTICE', fn('p_a text', "BEGIN\n IF p_a NOT IN ('id','name') THEN RAISE NOTICE 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || p_a;\nEND"), ['f 0']],
+  ['IN around the statement', fn('p_a text', "BEGIN\n IF p_a IN ('a','b') THEN\n  RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || p_a;\n END IF;\nEND"), []],
+  ['= ANY with RETURN', fn('p_a text', "BEGIN\n IF NOT (p_a = ANY (ARRAY['a','b'])) THEN RETURN; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || p_a;\nEND"), []],
+  ['a pattern with both anchors', fn('p_a text', "BEGIN\n IF p_a !~ '^[a-z_]+$' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || p_a;\nEND"), []],
+  ['a pattern without the end anchor', fn('p_a text', "BEGIN\n IF p_a !~ '^[a-z_]+' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || p_a;\nEND"), ['f 0']],
+  ['alternatives inside the anchors', fn('p_a text', "BEGIN\n IF p_a !~ '^(asc|desc)$' THEN RAISE EXCEPTION 'x'; END IF;\n EXECUTE 'SELECT 1 ORDER BY ' || p_a;\nEND"), []],
+  ['alternatives with one anchor each', fn('p_a text', "BEGIN\n IF p_a !~ '^asc|desc$' THEN RAISE EXCEPTION 'x'; END IF;\n EXECUTE 'SELECT 1 ORDER BY ' || p_a;\nEND"), ['f 0']],
+  ['a column that must exist', fn('p_a text', "BEGIN\n IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 't' AND column_name = p_a) THEN RAISE EXCEPTION 'x'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || p_a;\nEND"), []],
+  ['a statement in a variable', fn('p_a text, p_b text', "DECLARE\n q text := 'SELECT * FROM t';\nBEGIN\n IF p_a IS NOT NULL THEN\n  q := q || ' WHERE a ILIKE ''%' || p_a || '%''';\n END IF;\n RETURN QUERY EXECUTE q;\nEND"), ['f 0']],
+  ['CASE with fixed results', fn('p_a text', "DECLARE d text;\nBEGIN\n d := CASE WHEN lower(p_a) = 'desc' THEN 'DESC' ELSE 'ASC' END;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY id ' || d;\nEND"), []],
+  ['CASE as a statement', fn('p_a text', "DECLARE c text;\nBEGIN\n CASE p_a WHEN 'x' THEN c := 'a'; WHEN 'y' THEN c := 'b'; ELSE c := 'c'; END CASE;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || c;\nEND"), []],
+  ['ELSIF', fn('p_a text', "DECLARE c text;\nBEGIN\n IF p_a = 'x' THEN c := 'a'; ELSIF p_a = 'y' THEN c := p_a; ELSE c := 'c'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || c;\nEND"), []],
+  ['a new value for the parameter', fn('p_a text', "BEGIN\n p_a := quote_ident(p_a);\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || p_a;\nEND"), []],
+  ['string_agg of quoted keys and values', fn('p_a jsonb', "DECLARE s text;\nBEGIN\n SELECT string_agg(quote_ident(key) || ' = ' || quote_literal(value), ', ') INTO s FROM jsonb_each_text(p_a);\n EXECUTE 'UPDATE t SET ' || s;\nEND"), []],
+  ['string_agg of open keys', fn('p_a jsonb', "DECLARE s text;\nBEGIN\n SELECT string_agg(key || ' = ' || quote_literal(value), ', ') INTO s FROM jsonb_each_text(p_a);\n EXECUTE 'UPDATE t SET ' || s;\nEND"), ['f 0']],
+  ['FOR ... IN EXECUTE', fn('p_a text', "DECLARE r record;\nBEGIN\n FOR r IN EXECUTE 'SELECT * FROM ' || p_a LOOP\n  RAISE NOTICE '%', r;\n END LOOP;\nEND"), ['f 0']],
+  ['OPEN ... FOR EXECUTE', fn('p_a text', "DECLARE c refcursor;\nBEGIN\n OPEN c FOR EXECUTE 'SELECT * FROM t WHERE ' || p_a;\nEND"), ['f 0']],
+  ['SECURITY DEFINER', fn('p_a text', "BEGIN\n EXECUTE 'DROP TABLE ' || p_a;\nEND", 'SECURITY DEFINER'), ['f 0']],
+  ['a body between simple quotes', "CREATE FUNCTION f(p_a text) RETURNS void AS '\nBEGIN\n EXECUTE ''DELETE FROM '' || p_a;\nEND' LANGUAGE plpgsql;", ['f 0']],
+  ['a function that passes its argument on', `${execute('p_a text', "'SELECT * FROM t ORDER BY ' || p_a")}\nCREATE FUNCTION g(x int, p_b text) RETURNS SETOF t LANGUAGE sql AS $$ SELECT * FROM f(p_b) $$;`, ['f 0', 'g 1']],
+  ['a parameter without a name', "CREATE FUNCTION f(text, int) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'DROP TABLE ' || $1; END $$;", ['f 0']],
+  ['a DO block over the catalog', "DO $$ DECLARE r record; BEGIN FOR r IN SELECT tablename FROM pg_tables LOOP EXECUTE 'DROP TABLE ' || r.tablename; END LOOP; END $$;", []],
+  // More shapes than the first 38.
+  ['a procedure', 'CREATE PROCEDURE f(IN p text) LANGUAGE plpgsql AS $body$ BEGIN EXECUTE p; COMMIT; END $body$;', ['f 0']],
+  ['= as an assignment', fn('p text', "DECLARE q text;\nBEGIN\n q = 'SELECT ' || p;\n EXECUTE q;\nEND"), ['f 0']],
+  ['SELECT text INTO', fn('p text', "DECLARE q text;\nBEGIN\n SELECT 'SELECT ' || p INTO q;\n EXECUTE q;\nEND"), ['f 0']],
+  ['concat and concat_ws', fn('p text, r text', "BEGIN\n EXECUTE concat('SELECT ', p);\n EXECUTE concat_ws(' ', 'SELECT', r);\nEND"), ['f 0', 'f 1']],
+  ['FOREACH over a split text', fn('p text', "DECLARE x text;\nBEGIN\n FOREACH x IN ARRAY string_to_array(p, ',') LOOP\n  EXECUTE 'DROP TABLE ' || x;\n END LOOP;\nEND"), ['f 0']],
+  ['LIKE is no check', fn('p text', "BEGIN\n IF p LIKE 'a%' THEN EXECUTE 'SELECT ' || p; END IF;\nEND"), ['f 0']],
+  ['a pattern that reads line by line', fn('p text', "BEGIN\n IF p ~ '(?n)^[a-z]+$' THEN EXECUTE 'SELECT ' || p; END IF;\nEND"), ['f 0']],
+];
+for (const [name, sql, open] of CASES) {
+  test(`argument of a stored function: ${name}`, () => {
+    const out = scan(sql);
+    assert.deepEqual(openOf(out), open);
+    assert.equal(out.problems.size, 0);
+    // An argument that is open is also a place to check, and never a warning by itself.
+    assert.equal(out.sites.some((s) => s.level === 'check' && s.origin === 'param'), open.length > 0);
+    assert.ok(out.sites.every((s) => s.level !== 'first'));
+  });
+}
+
+test('a later definition replaces an earlier one, and the place names its line', () => {
+  const before = { path: 'db/2_a.sql', text: execute('p_a text', "'SELECT ' || p_a") };
+  const after = { path: 'db/10_b.sql', text: execute('p_a text', "'SELECT ' || quote_ident(p_a)") };
+  assert.deepEqual(openOf(scanSqlFunctions([after, before])), []);
+  const { sites } = scanSqlFunctions([before]);
+  assert.deepEqual(sites.map((s) => [s.file, s.line, s.level, s.value, s.place, s.runs.line]), [['db/2_a.sql', 3, 'check', 'p_a', 'a select list', 3]]);
+});
+
+const MIGRATION = `exports.up = (pool) => pool.query(\`\n${execute('p_a text', "'SELECT * FROM t ORDER BY ' || p_a")}\n\`);\n`;
+test('a function inside a migration that is written in JavaScript', () => {
+  assert.deepEqual(openOf(scanSqlFunctions([{ path: 'migrations/1.js', text: MIGRATION }])), ['f 0']);
+  assert.deepEqual(openOf(scanSqlFunctions([{ path: 'migrations/1.js', text: MIGRATION.replaceAll('$$', () => '$body$') }])), ['f 0']);
+});
+
+const N = 200_000;
+const body = (text, head = 'CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$ ') => `${head}${text} $$;`;
+// Inputs that run the argument p. A place or a problem has to be left of them, however long they are.
+const LARGE = {
+  'a sum': (n) => body(`BEGIN EXECUTE 'a' ${'|| p '.repeat(n / 5)}; END`),
+  'a sum of fixed text': (n) => body(`BEGIN EXECUTE 'a' ${"|| 'b' ".repeat(n / 7)}|| p; END`),
+  'brackets': (n) => body(`BEGIN EXECUTE ${'('.repeat(n / 2)}p${')'.repeat(n / 2)}; END`),
+  'calls inside each other': (n) => body(`BEGIN EXECUTE ${'f('.repeat(n / 4)}p${')'.repeat(n / 4)}; END`),
+  'calls in PERFORM': (n) => body(`BEGIN PERFORM ${'f('.repeat(n / 4)}p${')'.repeat(n / 4)}; EXECUTE p; END`),
+  'conditions': (n) => body(`DECLARE q text := ''; BEGIN ${'IF p IS NOT NULL THEN q := q || p; END IF; '.repeat(n / 40)}EXECUTE q; END`),
+  'loops inside each other': (n) => body(`DECLARE q text := ''; BEGIN ${'FOR r IN 1..3 LOOP q := q || p; '.repeat(n / 500)}${'END LOOP; '.repeat(n / 500)}EXECUTE q; END`),
+  'arguments': (n) => `CREATE FUNCTION f(${'p text, '.repeat(n / 8)}x int) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE p; END $$;`,
+  'variables': (n) => body(`DECLARE ${'a text := p; '.repeat(n / 13)}BEGIN EXECUTE a; END`),
+  'arguments of format': (n) => body(`BEGIN EXECUTE format('${'%s'.repeat(n / 4)}', ${'p,'.repeat(n / 8)}p); END`),
+  'a pattern': (n) => body(`BEGIN IF p !~ '^[${'\\\\a'.repeat(n / 8)}$' THEN RAISE EXCEPTION 'x'; END IF; EXECUTE p; END`),
+  'statements': (n) => body(`DECLARE a int; BEGIN ${'a := 1; '.repeat(n / 8)}EXECUTE p; END`),
+  'statements beyond the number of words that are read': (n) => body(`DECLARE a int; BEGIN ${'a := 1; '.repeat(n / 3)}EXECUTE p; END`),
+};
+for (const [name, make] of Object.entries(LARGE)) {
+  test(`a large stored function keeps its place: ${name}`, () => {
+    for (const n of [2000, N / 4, N]) {
+      const out = scan(make(n));
+      assert.ok(out.sites.some((s) => s.level === 'check') || out.problems.has('x.sql'), `${n}`);
+      if (n === 2000) assert.ok(out.sites.some((s) => s.level === 'check'));
+    }
+  });
+}
+
+// Broken or endless text: it only has to be read to its end.
+const BROKEN = {
+  'headers without a body': 'create function '.repeat(N / 16),
+  'headers with an open bracket': 'create function f( execute '.repeat(N / 27),
+  'open dollar quotes': 'do $a$ execute '.repeat(N / 15),
+  'blocks that do not end': body('BEGIN '.repeat(N / 6)),
+  'comments that do not end': body(`BEGIN ${'/*'.repeat(N / 2)}`),
+  'quotes that do not end': `create function f(p text) returns void as '${"''".repeat(N / 2)}execute`,
+  'conditions with AND': body(`BEGIN IF ${"p = 'a' AND ".repeat(N / 12)}p = 'b' THEN EXECUTE p; END IF; END`),
+  'NOT': body(`BEGIN IF ${'NOT '.repeat(N / 4)}p = 'b' THEN EXECUTE p; END IF; END`),
+};
+for (const [name, text] of Object.entries(BROKEN)) {
+  test(`a large crafted text is read to its end: ${name}`, { timeout: 15_000 }, () => {
+    assert.ok(Array.isArray(scan(text).sites));
+  });
+}
+
+// What is wrong today, with what is right.
+const nested = (n, text) => body(`BEGIN EXECUTE ${"CASE WHEN p IS NULL THEN 'a' ELSE ".repeat(n)}${text} ${'END '.repeat(n)}; END`);
+const OPEN = {
+  'three CASE inside each other': () => assert.deepEqual(openOf(scan(nested(3, 'p'))), ['f 0']),
+  'SELECT INTO with the variable in front': () => assert.deepEqual(openOf(scan(body("DECLARE q text; BEGIN SELECT INTO q 'SELECT ' || p; EXECUTE q; END"))), ['f 0']),
+  'SELECT INTO with a column': () => assert.equal(scan(body('DECLARE q text; BEGIN SELECT INTO q name FROM t WHERE a = p; EXECUTE q; END')).sites[0]?.level, 'check'),
+  'more than 60 IF inside each other': () => {
+    const out = scan(body(`BEGIN ${'IF p IS NOT NULL THEN '.repeat(61)}EXECUTE p; ${'END IF; '.repeat(61)}END`));
+    assert.ok(out.sites.some((s) => s.level === 'check') || out.problems.has('x.sql'));
+  },
+  'quote_literal between quotes': () => assert.deepEqual(openOf(scan(body("BEGIN EXECUTE 'SELECT ''' || quote_literal(p) || ''''; END"))), ['f 0']),
+  'quote_ident between quotes': () => assert.deepEqual(openOf(scan(body("BEGIN EXECUTE 'SELECT ''' || quote_ident(p) || ''''; END"))), ['f 0']),
+  'format %L between quotes': () => assert.deepEqual(openOf(scan(body("BEGIN EXECUTE format('SELECT ''%L''', p); END"))), ['f 0']),
+  'functions with the same name and other types': () => assert.deepEqual(openOf(scan(`${body('BEGIN EXECUTE p; END')}\nCREATE FUNCTION f(p int) RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM 1; END $$;`)), ['f 0']),
+  'functions with the same name in two schemas': () => assert.deepEqual(openOf(scan(`${body('BEGIN EXECUTE p; END', 'CREATE FUNCTION a.f(p text) RETURNS void LANGUAGE plpgsql AS $$ ')}\nCREATE FUNCTION b.f(p text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM 1; END $$;`)), ['f 0']),
+  'an exception that the block itself catches': () => assert.deepEqual(openOf(scan(body("BEGIN BEGIN IF p NOT IN ('a') THEN RAISE EXCEPTION 'x'; END IF; EXCEPTION WHEN others THEN NULL; END; EXECUTE p; END"))), ['f 0']),
+  'an argument that eight functions pass on': () => {
+    const wrappers = Array.from({ length: 8 }, (_, i) => `CREATE FUNCTION f${i + 1}(p text) RETURNS void LANGUAGE sql AS $$ SELECT f${i + 2}(p) $$;`);
+    assert.equal(openOf(scan([...wrappers, body('BEGIN EXECUTE p; END', 'CREATE FUNCTION f9(p text) RETURNS void LANGUAGE plpgsql AS $$ ')].join('\n'))).length, 9);
+  },
+  // In a template literal \$ means the same as $.
+  'dollar quotes with a backslash in a JavaScript migration': () => assert.deepEqual(openOf(scanSqlFunctions([{ path: 'migrations/1.js', text: MIGRATION.replaceAll('$$', () => '\\$\\$') }])), ['f 0']),
+  'one place in a loop is listed once': () => assert.equal(scan(body("DECLARE r record; BEGIN FOR r IN SELECT name FROM users LOOP EXECUTE 'DROP TABLE ' || r.name; END LOOP; END")).sites.length, 1),
+};
+for (const [name, run] of Object.entries(OPEN)) test(`not right yet: ${name}`, { todo: true }, run);
