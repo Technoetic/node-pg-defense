@@ -1600,6 +1600,24 @@ app.get('/', async (req, res) => {
   const name = decipher.update(req.query.name, 'hex', 'utf8') + decipher.final('utf8');
   res.json((await pool.query(\`SELECT * FROM items WHERE name = '\${name}'\`)).rows);
 });`, 'check'],
+  ['joi: a method that is not known', null, `const Joi = require('joi');
+const schema = Joi.object({ sort: Joi.string().valid('name').somethingNew() });
+app.get('/', async (req, res) => {
+  const { error, value } = schema.validate(req.query);
+  if (error) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${value.sort}\`)).rows);
+});`, 'check'],
+  ['moment repeats what it was made from', null, `const moment = require('moment');
+app.get('/', async (req, res) => {
+  const made = moment(req.query.from).creationData();
+  res.json((await pool.query(\`SELECT * FROM items WHERE day > '\${made.input}'\`)).rows);
+});`, 'check'],
+  ['ajv: a part of the schema stands elsewhere', null, `const Ajv = require('ajv');
+const check = new Ajv().compile({ type: 'object', properties: { sort: { $ref: 'https://example.org/column.json' } } });
+app.post('/', async (req, res) => {
+  if (!check(req.body)) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${req.body.sort}\`)).rows);
+});`, 'check'],
 ];
 
 const OPEN = [
