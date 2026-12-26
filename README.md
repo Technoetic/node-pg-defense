@@ -121,6 +121,8 @@ node scripts/pg-defense.cjs restore --project "../my-service"
 node scripts/pg-defense.cjs diff --before before.json --after after.json
 ```
 
+`apply`와 `restore`는 파일을 새로 써서 바꿔 넣습니다. Windows에서는 그 파일에만 따로 준 권한과 숨김·시스템 속성이, macOS와 Linux에서는 소유자·그룹·ACL이 남지 않습니다([자세히](docs/scope.md#고친-파일에서-남지-않는-것)).
+
 `check`에는 `--all`(경고 전부와 항목 목록), `--pqc`(양자내성암호 항목 포함), `--json`(전체 자료), `--sarif`(코드 검사 화면용 SARIF 2.1.0)를 붙일 수 있습니다.
 
 ### CI에서 쓰기

@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { performance } = require('node:perf_hooks');
 
 const kit = require('../lib/pqc-kit.cjs');
 const { inspectSqlSecurity, extractSqlStatements } = require('../lib/sql-scan.cjs');
@@ -64,6 +65,27 @@ const V031_BACKUP = [
   'cG71iEaf0ROzitUxrra0ghxea83yT/Q7AhVmJe/qRtOKU+gUo3FA+dWbSkNns9jj6FTeqJUR6H1X+Yh3bO5ji4LxwSp0frG8',
   'MMTypbSuZ3NDdgb08YxGo040b+ICtoFTEEz9a9tVIh0UT38r1A==',
 ].join('');
+// Wrapped by v0.31.0 with { tenant: 'acme', epoch: 1, keyId: 'kek-1' }: the misspelled name bound no tenant.
+const V031_UNNAMED_TENANT_DEK = [
+  'AMfjwfMA8/ltF0WieTSIMdXE4CdC/nft4o4Jh4QYXDaMjfh2UHbikpSvc6n6Ou+UlNefoiRmUwlpuQrSBR4UcO7ntm7ABxCy',
+  '+NGkCw93I70JhgkEypOfYphdpSxNy02+O4jPtwy2Rkc4QvUqvvk2G+Dt2f0Nw5S2WsK2rp5A0naxnycwPG5+ExPBv48Wl2Kk',
+  '7SmhSlr+uTwbUk3OhjEqorYRVznyePT19TAa3C3ETdHaGelm+SjDb8hjpcggp9lpN/D1yTALRBZ1f1bMw6mkmpkS5MgpsJAF',
+  'QSn3zDl8XQRST2HGEKxmVyPVs3XJ6NcjdKAZkB+FMfhvawIYRk/s+z8STZ8zkuhFy1i/B1z+fMbQCdOoSGukNAxBBkftXLsv',
+  'cXcjA5ofhh469iZ28H7/EcwWNSuOCXYBzQIUCAOD7nm8ufGrvqdqmhh+eNGjJUuoPQDen89p0NPTef1Z1aFMa37c6n+2aw6e',
+  '+SbF7brDYle1ho2A+ilkNRxaVOoqlw4czp4N1Ch0xeqkSj43tSZhoeMy342FW0Y0IP63wkeJWz1x4j5gNMOFunZgF09lznqb',
+  'xx5AzfZpOkoovsrT3iNIXekr0YBNUpIhwvoF2DwxS0QhEVL7eikjDhbOVpyRaf7KHrygT1mlotfUgmhk6ZChm2r+hTeabNnt',
+  'QD2M9vXTtFuVHf8DA9H8ZGGiLPiAvUNpBHHpbn/qhoXXb8VRwiZH7H+X2vNDlRzwHGPIAUp76x6vjahPQt9OPWJFA9IdbxMm',
+  'IAe4/QVq0sGMBd2XEirBqBPUsfsDMxC73tUjhqdqamQi1HQCHKeoxY69VKKzOawo8sCbsZqWXAD65NwhACb/6WJwpcHPgTGw',
+  'E3dm/WzcjWHek+IBihGoH7aroN5et2bTZUNww9pkTsC4zTLnPojJUPVWf1doqHJlGyqRorQn1l86g4G1xzkIufUqs1l1QixW',
+  'B0xRdhfj8nbhPMpJRMoVRcScFOElKLfGoGw+bnlFFHPIKsuL2uk62jV481KxdzdMhn8dteJxii1ZAOxW9XO9WyxSsp7i80oD',
+  'jvyexALYNd6XVMt+t37hGGaAk3cphp9gX3Denl2NbY8hbPnirYRKT0L4mxG8hO0ORVvtW4iKFHKUzjrWSf5LQmT23uOl3MUU',
+  'qWkRytuNFSF2kRP6ivAvpehdzTwALHIecaBimh8NqMrf1pHpaGyG3Vad+FsXZWFO6lk6WnqbTFOC7Mpei9dXSkdRRrwZgrBY',
+  'EmThBvO/knt+VTW7dmFlV2Mkd6Ktkw2bAAV6ffvQwK+NVbIxbNGhnlKqT7bu+XKPvb7YAXLNIrwd66SF7/74QE/F39jharE7',
+  '2odqwyx7B3PLBrqOrzFBW7jiOMvlMsbHSQGou2zA2ruIh9tG5aTzP7vZH+KvJiAklyxWo7ljS6aWZJd5kt1OsTA6FUlTFLbI',
+  'lUkh/5NNclW5oW9Eg3+iJ8FHhtEfV9XjhVQ0Pfc4XdEgK+wHuiZpPu4i6SAzeT93RWQ+xMf7sG4NxDrb+CbAMI6/cQ4mu43J',
+  '1HFN1YqNiyRyO7BQjoW1PAbKVYfVkQJRh0x7gUqdCkNx0KYOvXoj3nOFLkdycppSU6lpfqNQgpSBJE0Wo23Y3r/S171Y9atr',
+  'vXTPYg==',
+].join('');
 
 // A fixed key made from public text. It protects nothing and is only good for the vectors above.
 function v031Recipient() {
@@ -76,6 +98,8 @@ function v031Recipient() {
   });
   return { variant: 'X25519MLKEM768', mlkemPrivateKey, x25519PrivateKey };
 }
+
+const V031_DEK = crypto.createHash('sha256').update('npd kit fixture: dek').digest();
 
 function cut(base64, sizes) {
   const all = Buffer.from(base64, 'base64');
@@ -135,9 +159,8 @@ test('real tenant, epoch and key values round trip and stay bound', needsNative,
 
 test('DEKs and backups made by v0.31.0 still open', needsNative, async () => {
   const recipient = v031Recipient();
-  const dek = crypto.createHash('sha256').update('npd kit fixture: dek').digest();
   const wrapped = v031Wrapped(cut(V031_TENANT_DEK, DEK_PART_SIZES), 'kek-2026-12');
-  assert.ok(kit.unwrapTenantDek(recipient, wrapped, { tenantId: 'tenant-7', epoch: 3, keyId: 'kek-2026-12' }).equals(dek));
+  assert.ok(kit.unwrapTenantDek(recipient, wrapped, { tenantId: 'tenant-7', epoch: 3, keyId: 'kek-2026-12' }).equals(V031_DEK));
   assert.throws(
     () => kit.unwrapTenantDek(recipient, wrapped, { tenantId: 'tenant-8', epoch: 3, keyId: 'kek-2026-12' }),
     hasCode('PQC_COMMITMENT_MISMATCH'),
@@ -155,6 +178,109 @@ test('DEKs and backups made by v0.31.0 still open', needsNative, async () => {
     payload: { version: 1, alg: 'AES-256-GCM-CTX', keyVersion: createdAt, iv, ciphertext, authTag, commitTag },
   };
   assert.equal(kit.unwrapBackupArtifact(recipient, backup).toString('utf8'), 'PG-WAL-RECORD made by v0.31.0');
+});
+
+test('a DEK that v0.31.0 wrapped without a tenant opens under the text "undefined"', needsNative, () => {
+  const recipient = v031Recipient();
+  const wrapped = v031Wrapped(cut(V031_UNNAMED_TENANT_DEK, DEK_PART_SIZES), 'kek-1');
+  const open = (names) => kit.unwrapTenantDek(recipient, wrapped, { epoch: 1, keyId: 'kek-1', ...names });
+  assert.throws(() => open({ tenant: 'acme' }), hasCode('PQC_INVALID_INPUT', /^tenantId /));
+  assert.throws(() => open({ tenantId: 'acme' }), hasCode('PQC_COMMITMENT_MISMATCH'));
+  assert.ok(open({ tenantId: 'undefined' }).equals(V031_DEK));
+});
+
+test('the text of a missing value is not taken for a tenant when a DEK is wrapped', async () => {
+  const dek = Buffer.alloc(32, 7);
+  const refused = hasCode('PQC_INVALID_INPUT', /^tenantId is the text "/);
+  for (const tenantId of [`${undefined}`, `${null}`, `${Number('x')}`, `${{}}`]) {
+    const binding = { tenantId, epoch: 1, keyId: 'k' };
+    await assert.rejects(kit.wrapTenantDek({}, dek, binding), refused, 'the text ' + tenantId);
+    await assert.rejects(kit.wrapTenantDekForDirectoryEntry({ dek, ...binding }), refused, 'the text ' + tenantId);
+    // Opening gets past the names: a DEK that was stored that way has to be opened before it can be moved.
+    assert.throws(() => kit.unwrapTenantDek({}, undefined, binding), hasCode('PQC_INVALID_CIPHERTEXT'));
+  }
+  // Another spelling can be a real tenant. The empty key bundle is refused instead.
+  for (const tenantId of ['Undefined', 'null-corp', 'nan']) {
+    await assert.rejects(kit.wrapTenantDek({}, dek, { tenantId, epoch: 1, keyId: 'k' }), (e) => /^PQC_UNSUPPORTED_/.test(e.code));
+  }
+});
+
+test('a DEK that was wiped before the call is refused', async () => {
+  const wiped = hasCode('PQC_DEGENERATE_SECRET', /fill\(0\)/);
+  const dek = Buffer.alloc(32);
+  const binding = { tenantId: 'a', epoch: 1, keyId: 'k' };
+  await assert.rejects(kit.wrapTenantDek({}, dek, binding), wiped);
+  await assert.rejects(kit.wrapTenantDekForDirectoryEntry({ dek, ...binding }), wiped);
+  assert.throws(() => kit.encryptEnvelope({ dek, plaintext: 'x', ...cell }), wiped);
+});
+
+test('a DEK that is wiped right after the call is still wrapped correctly', needsNative, async (t) => {
+  const { signer, kp, entry } = await directorySetup();
+  const signedEntry = await entry();
+  const dek = crypto.randomBytes(32);
+  const binding = { tenantId: 'acme', epoch: 1, keyId: 'kek-1' };
+  const zeros = Buffer.alloc(32);
+
+  const copies = [];
+  const realFrom = Buffer.from;
+  t.mock.method(Buffer, 'from', function from(...args) {
+    const made = Reflect.apply(realFrom, this, args);
+    if (made.length === 32 && made.equals(dek)) copies.push(made);
+    return made;
+  });
+  const wrap = (recipientPublicBundle, own) => kit.wrapTenantDek(recipientPublicBundle, own, binding);
+  const wrapChecked = (recipientPublicBundle, own) => kit.wrapTenantDekForDirectoryEntry({
+    directoryVerifyPublicKey: signer.publicKey, signedEntry, recipientPublicBundle, dek: own, ...binding,
+  });
+  const attacker = await kit.generateHybridKemKeyPair();
+  for (const [call, wrongBundle] of [[wrap, {}], [wrapChecked, attacker.publicBundle]]) {
+    const own = Buffer.concat([dek]);
+    const pending = call(kp.publicBundle, own);
+    own.fill(0); // try { return wrap(dek) } finally { dek.fill(0) } does this when its await is forgotten
+    assert.ok(kit.unwrapTenantDek(kp.privateBundle, await pending, binding).equals(dek), call.name);
+    await assert.rejects(call(wrongBundle, dek), hasCode(call === wrap ? 'PQC_UNSUPPORTED_VARIANT' : 'PQC_DIRECTORY_REJECTED'));
+    // The kit's own copies do not stay in memory, whether the call worked or not.
+    assert.ok(copies.length >= 2, call.name);
+    for (const copy of copies.splice(0)) assert.ok(copy.equals(zeros), call.name + ' leaves a copy of the DEK behind');
+  }
+});
+
+test('a buffer can be used again as soon as the call has returned', needsNative, async () => {
+  const kp = await kit.generateHybridKemKeyPair();
+  const buffer = Buffer.alloc(8);
+  const pending = ['part-one', 'part-two'].map((text) => {
+    buffer.write(text);
+    return kit.wrapBackupArtifact(kp.publicBundle, buffer, { backupId: text });
+  });
+  const opened = (await Promise.all(pending)).map((bundle) => kit.unwrapBackupArtifact(kp.privateBundle, bundle).toString());
+  assert.deepEqual(opened, ['part-one', 'part-two']);
+
+  const options = { domain: Buffer.from('first'), info: Buffer.from('first') };
+  const encapsulating = kit.hybridEncapsulate(kp.publicBundle, options);
+  options.domain.write('other');
+  options.info.write('other');
+  const { encapsulation, sharedKey } = await encapsulating;
+  assert.ok(kit.hybridDecapsulate(kp.privateBundle, encapsulation, { domain: 'first', info: 'first' }).equals(sharedKey));
+});
+
+test('an object that holds private keys cannot be written as JSON by mistake', needsNative, async () => {
+  const kp = await kit.generateHybridKemKeyPair();
+  const seeded = kit.importSeededKeyPair('ml-dsa-65', crypto.randomBytes(32));
+  const refused = hasCode('PQC_KEY_NOT_SERIALIZABLE', /PKCS#8 PEM/);
+  for (const holder of [kp.privateBundle, kp.mlkem, kp.x25519, kp, { restoreKey: kp.privateBundle }, [kp.privateBundle], seeded]) {
+    assert.throws(() => JSON.stringify(holder), refused);
+  }
+  // Nothing else about these objects changes: the same names, and copies of them work.
+  assert.deepEqual(Object.keys(kp.privateBundle), [
+    'variant', 'mlkemPrivateKey', 'mlkemPublicKey', 'x25519PrivateKey', 'x25519PublicKey', 'publicKeyFingerprint',
+  ]);
+  const binding = { tenantId: 'a', epoch: 1, keyId: 'k' };
+  const dek = crypto.randomBytes(32);
+  const wrapped = await kit.wrapTenantDek(kp.publicBundle, dek, binding);
+  for (const copy of [{ ...kp.privateBundle }, structuredClone(kp.privateBundle)]) {
+    assert.ok(kit.unwrapTenantDek(copy, wrapped, binding).equals(dek));
+  }
+  assert.equal(JSON.parse(JSON.stringify(kp.publicBundle)).publicKeyFingerprint, kp.publicBundle.publicKeyFingerprint);
 });
 
 test('a backup dated with a Date object still opens after JSON storage', needsNative, async () => {
@@ -487,6 +613,114 @@ test('HPKE and signatures name data that is too large', needsNative, async () =>
   assert.equal(await kit.verifyPqAsync(signer.publicKey, 'x', Buffer.alloc(3309)), false);
 });
 
+function flip(bytes, at = 0) {
+  const copy = Buffer.from(bytes);
+  copy[at] ^= 1;
+  return copy;
+}
+
+const DAMAGED = hasCode('PQC_AUTHENTICATION_FAILED', /^The data does not open/);
+const damage = (bytes) => [flip(bytes), flip(bytes, bytes.length - 1), bytes.subarray(1), Buffer.concat([bytes, bytes])];
+
+test('decryptEnvelope has a code for changed data and wipes what it had decrypted', (t) => {
+  const dek = crypto.randomBytes(32);
+  const envelope = kit.encryptEnvelope({ dek, plaintext: 'a longer secret value', ...cell });
+  const open = (changes) => kit.decryptEnvelope({ dek, envelope: { ...envelope, ...changes }, ...cell });
+  assert.equal(open({}).toString(), 'a longer secret value');
+  assert.equal(kit.decryptEnvelope({ dek, envelope: kit.encryptEnvelope({ dek, plaintext: '', ...cell }), ...cell }).length, 0);
+
+  const unverified = [];
+  const create = crypto.createDecipheriv;
+  t.mock.method(crypto, 'createDecipheriv', (...args) => {
+    const decipher = create(...args);
+    const update = decipher.update;
+    decipher.update = (...data) => {
+      unverified.push(update.apply(decipher, data));
+      return unverified.at(-1);
+    };
+    return decipher;
+  });
+  const variants = [...damage(envelope.ciphertext), Buffer.alloc(0)];
+  for (const ciphertext of variants) assert.throws(() => open({ ciphertext }), DAMAGED);
+  assert.equal(unverified.length, variants.length);
+  for (const plaintext of unverified) assert.ok(plaintext.every((byte) => byte === 0));
+
+  // The commitment covers everything else, and it is checked first.
+  for (const field of ['iv', 'authTag', 'commitTag']) {
+    assert.throws(() => open({ [field]: flip(envelope[field]) }), hasCode('PQC_COMMITMENT_MISMATCH'));
+  }
+});
+
+test('every function that opens something has a code for changed data', needsNative, async () => {
+  const kp = await kit.generateHybridKemKeyPair();
+  const binding = { tenantId: 'a', epoch: 1, keyId: 'k' };
+  const tenantDek = await kit.wrapTenantDek(kp.publicBundle, crypto.randomBytes(32), binding);
+  for (const ciphertext of damage(tenantDek.wrapped.ciphertext)) {
+    const changed = { ...tenantDek, wrapped: { ...tenantDek.wrapped, ciphertext } };
+    assert.throws(() => kit.unwrapTenantDek(kp.privateBundle, changed, binding), DAMAGED);
+  }
+  const backup = await kit.wrapBackupArtifact(kp.publicBundle, 'wal bytes', { backupId: 'b' });
+  for (const ciphertext of damage(backup.payload.ciphertext)) {
+    assert.throws(() => kit.unwrapBackupArtifact(kp.privateBundle, { ...backup, payload: { ...backup.payload, ciphertext } }), DAMAGED);
+  }
+
+  const other = crypto.generateKeyPairSync('ml-kem-768');
+  for (const aead of Object.keys(kit.HPKE_AEADS)) {
+    const sealed = kit.hpkeSeal({ recipientPublicKey: kp.mlkem.publicKey, plaintext: 'message', aad: 'aad', info: 'info', aead });
+    const open = (changes) => kit.hpkeOpen({ recipientPrivateKey: kp.mlkem.privateKey, ...sealed, aad: 'aad', info: 'info', ...changes });
+    assert.equal(open({}).toString(), 'message');
+    assert.equal(open(kit.hpkeSeal({ recipientPublicKey: kp.mlkem.publicKey, plaintext: '', aad: 'aad', info: 'info', aead })).length, 0);
+    const changes = [
+      ...damage(sealed.ciphertext).map((ciphertext) => ({ ciphertext })),
+      { enc: flip(sealed.enc) }, { aad: 'other' }, { info: 'other' }, { recipientPrivateKey: other.privateKey },
+    ];
+    for (const change of changes) assert.throws(() => open(change), DAMAGED, aead + ' ' + Object.keys(change));
+    assert.throws(() => open({ ciphertext: sealed.ciphertext.subarray(0, 15) }), hasCode('PQC_INVALID_CIPHERTEXT'));
+    for (const recipientPrivateKey of [undefined, kp.mlkem.publicKey]) assert.throws(() => open({ recipientPrivateKey }), hasCode('PQC_INVALID_KEY'));
+  }
+
+  // The wrong kind of key is named too, instead of an internal error of node:crypto.
+  const { mlkemPublicKey, x25519PublicKey } = kp.publicBundle;
+  for (const swapped of [{ mlkemPrivateKey: mlkemPublicKey }, { x25519PrivateKey: x25519PublicKey }]) {
+    assert.throws(() => kit.unwrapTenantDek({ ...kp.privateBundle, ...swapped }, tenantDek, binding), hasCode('PQC_INVALID_KEY'));
+  }
+  for (const key of [undefined, null, {}, kp.mlkem.privateKey]) assert.throws(() => kit.keyFingerprintSha256(key), hasCode('PQC_INVALID_KEY'));
+});
+
+test('encryptEnvelope refuses a value that would read the same for every row', () => {
+  const dek = Buffer.alloc(32, 7);
+  const wrong = [undefined, null, Number.NaN, Infinity, '', '  ', true, {}, { id: 1 }, [], ['a'], Symbol('a'), new Date(0), Buffer.from('a')];
+  for (const field of ['table', 'rowId', 'column', 'keyVersion']) {
+    for (const value of wrong) {
+      assert.throws(() => kit.encryptEnvelope({ dek, plaintext: 'x', ...cell, [field]: value }), hasCode('PQC_INVALID_INPUT', new RegExp('^' + field + ' ')));
+    }
+    for (const value of ['a', 0, 42, 7n]) {
+      const envelope = kit.encryptEnvelope({ dek, plaintext: 'x', ...cell, [field]: value });
+      // A database gives the same value back as text.
+      for (const same of [value, String(value)]) assert.equal(kit.decryptEnvelope({ dek, envelope, ...cell, [field]: same }).toString(), 'x');
+    }
+  }
+});
+
+test('values that v0.31.0 encrypted for such a row, or with a wiped DEK, can still be read', () => {
+  const zeros = Buffer.alloc(32);
+  for (const [stored, dek, names] of [
+    ['sLQMYKo5BvMRZZZTtYG0UIQfR7lhKxIPWOta6iLz+5IFuantbVaep7W/pVbjouYY08La2ZORdML+VTEu5aIcsqG9Z7z05TUd2S51hIJJb4pCWYO6LEh+xwBdOg==',
+      V031_DEK, { rowId: { id: 1 } }],
+    ['1tzs95xJ1NbW+3rrET3gd8MEOpFmgCktFqvzC3pviY0s6C2I1466qkHyUlERH5yBLsCvplKdR47bNsVdFePA2iettJO0b69zC49e46Vo628qaVtjkWNgk0pc/Q==',
+      V031_DEK, { rowId: Number.NaN }],
+    ['Y9nUtDGWOFqOSzmks5StWoaQtIV86bKLRTtyS6Drb90qNuI2GXVUawTINCMvYV9nGLMHt5tbSuqQ+Elzod9nCe3jtcmeNsiM+SlgRa5kxhrr7myusFI07JKAGg==',
+      V031_DEK, { keyVersion: true }],
+    ['e+rTmyofCULAnS0XHDP9NLXMgyQMYfWTflbnqXYJzkPmXj1ws7unJ0avmzkUGHp/pOcs6b7i6UncVx8ya0BDcQ1dVuZpu/cLU9TEA1mKQUtcylemMNiCjnZnKA==',
+      zeros, {}],
+  ]) {
+    const bound = { table: 'customers', rowId: '42', column: 'tax_id', keyVersion: 'v1', ...names };
+    const [iv, ciphertext, authTag, commitTag] = cut(stored, [12, 15, 16, 48]);
+    const envelope = { version: 1, alg: 'AES-256-GCM-CTX', keyVersion: String(bound.keyVersion), iv, ciphertext, authTag, commitTag };
+    assert.equal(kit.decryptEnvelope({ dek, envelope, ...bound }).toString(), 'made by v0.31.0');
+  }
+});
+
 async function signedBackup() {
   const signer = crypto.generateKeyPairSync('ml-dsa-65');
   const kp = await kit.generateHybridKemKeyPair();
@@ -534,6 +768,62 @@ test('a backup signature covers every field of the bundle', needsNative, async (
 
   // The signature stays optional for opening, so backups made by v0.31.0 can still be read.
   assert.equal(kit.unwrapBackupArtifact(kp.privateBundle, bundle).toString(), 'wal bytes');
+});
+
+test('openVerifiedBackupArtifact opens only a signed backup, and only the one asked for', needsNative, async () => {
+  const { signer, kp, bundle, signature } = await signedBackup();
+  const request = { signerPublicKey: signer.publicKey, signature, recipientPrivateBundle: kp.privateBundle, bundle, backupId: 'b-1' };
+  const open = (changes) => kit.openVerifiedBackupArtifact({ ...request, ...changes });
+  assert.equal((await open()).toString(), 'wal bytes');
+  assert.equal((await open(fromJson(JSON.stringify({ bundle, signature })))).toString(), 'wal bytes');
+
+  const stranger = crypto.generateKeyPairSync('ml-dsa-65');
+  const forged = await kit.wrapBackupArtifact(kp.publicBundle, 'DROP TABLE accounts', bundle);
+  for (const changes of [
+    { bundle: forged }, { bundle: forged, signature: await kit.signBackupArtifact(stranger.privateKey, forged) },
+    { bundle: { ...bundle, walStartLsn: '0/20' } }, { signature: flip(signature) }, { signature: undefined }, { signature: null },
+    { signature: signature.toString('base64') }, { signature: Buffer.alloc(0) }, { signerPublicKey: stranger.publicKey },
+    { signerPublicKey: signer.privateKey }, { signerPublicKey: undefined },
+  ]) {
+    await assert.rejects(open(changes), hasCode('PQC_INVALID_SIGNATURE', /was not opened/));
+  }
+
+  // The same key signed this one as well, but it is not the backup the caller wants to restore.
+  const older = await kit.wrapBackupArtifact(kp.publicBundle, 'older bytes', { backupId: 'b-0' });
+  const olderSignature = await kit.signBackupArtifact(signer.privateKey, older);
+  await assert.rejects(open({ bundle: older, signature: olderSignature }), hasCode('PQC_BACKUP_ID_MISMATCH', /was not opened/));
+  assert.equal((await open({ bundle: older, signature: olderSignature, backupId: 'b-0' })).toString(), 'older bytes');
+
+  for (const backupId of [undefined, null, '', '  ', 1]) await assert.rejects(open({ backupId }), hasCode('PQC_INVALID_INPUT', /^backupId /));
+  await assert.rejects(kit.openVerifiedBackupArtifact(), hasCode('PQC_INVALID_INPUT', /^backupId /));
+  for (const broken of [undefined, null, {}, 'text', JSON.parse(JSON.stringify(bundle)), { ...bundle, schema: 'x' }, { ...bundle, payload: undefined }]) {
+    await assert.rejects(open({ bundle: broken }), hasCode('PQC_INVALID_CIPHERTEXT', /wrapBackupArtifact/));
+  }
+  for (const recipientPrivateBundle of [undefined, null, {}, kp.publicBundle]) {
+    await assert.rejects(open({ recipientPrivateBundle }), (e) => /^PQC_(UNSUPPORTED_VARIANT|INVALID_KEY)$/.test(e.code));
+  }
+});
+
+test('openVerifiedBackupArtifact opens the bundle whose signature it checked', needsNative, async () => {
+  const { signer, kp, bundle, signature } = await signedBackup();
+  const open = (changing) => kit.openVerifiedBackupArtifact({
+    signerPublicKey: signer.publicKey, signature, recipientPrivateBundle: kp.privateBundle, bundle: changing, backupId: 'b-1',
+  });
+  const forged = await kit.wrapBackupArtifact(kp.publicBundle, 'DROP TABLE accounts', bundle);
+
+  // The caller's object is swapped for a forged one while the signature is still being checked.
+  const moving = { ...bundle, wrappedDek: { ...bundle.wrappedDek }, payload: { ...bundle.payload } };
+  const opening = open(moving);
+  Object.assign(moving.wrappedDek, forged.wrappedDek);
+  Object.assign(moving.payload, forged.payload);
+  Object.assign(moving, forged);
+  assert.equal((await opening).toString(), 'wal bytes');
+
+  // The encrypted data can be very large and is not copied. When its bytes change, the result is an error.
+  const ciphertext = Buffer.from(bundle.payload.ciphertext);
+  const refused = open({ ...bundle, payload: { ...bundle.payload, ciphertext } });
+  ciphertext.fill(0);
+  await assert.rejects(refused, DAMAGED);
 });
 
 test('an incomplete backup bundle is neither signed nor accepted', needsNative, async () => {
@@ -644,8 +934,34 @@ test('the DEK cache still evicts the least recently used key and hands out copie
   assert.equal(cache.size, 1);
 });
 
+// Lets time pass for setTimeout and for performance.now(), which t.mock.timers does not know.
+function fakeTime(t) {
+  let now = 5_000;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(performance, 'now', () => now);
+  return (ms) => {
+    now += ms;
+    t.mock.timers.tick(ms);
+  };
+}
+
+test('a DEK does not stay longer when the system clock is set back', (t) => {
+  const pass = fakeTime(t);
+  let systemClock = Date.parse('2026-12-26T12:00:00Z');
+  t.mock.method(Date, 'now', () => systemClock);
+  const cache = new kit.ZeroizingDekCache({ ttlMs: 1_000 });
+  cache.set('k', Buffer.alloc(32, 7));
+  const stored = cache._map.get('k').dek;
+  systemClock -= 3_600_000;
+  pass(999);
+  assert.equal(stored[0], 7);
+  pass(1);
+  assert.equal(stored[0], 0);
+  assert.equal(cache.get('k'), null);
+});
+
 test('a real DEK cache wipes on its own timer, and clear and dispose stop it', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const pass = fakeTime(t);
   const cache = new kit.ZeroizingDekCache({ ttlMs: 1_000 });
   const keep = (id) => {
     cache.set(id, Buffer.alloc(32, 7));
@@ -653,14 +969,14 @@ test('a real DEK cache wipes on its own timer, and clear and dispose stop it', a
   };
   const wiped = (dek) => dek.equals(Buffer.alloc(32));
   const first = keep('first');
-  t.mock.timers.tick(600);
+  pass(600);
   const second = keep('second');
-  t.mock.timers.tick(399);
+  pass(399);
   assert.equal(wiped(first), false);
-  t.mock.timers.tick(1);
+  pass(1);
   assert.equal(wiped(first), true, 'wiped by the timer: nobody touched the cache');
   assert.equal(wiped(second), false);
-  t.mock.timers.tick(600);
+  pass(600);
   assert.equal(wiped(second), true, 'the timer goes on while keys are left');
 
   const third = keep('third');
@@ -677,13 +993,13 @@ test('a real DEK cache wipes on its own timer, and clear and dispose stop it', a
 });
 
 test('a time to live longer than a timer can wait does not wipe early', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const pass = fakeTime(t);
   const cache = new kit.ZeroizingDekCache({ ttlMs: 2 ** 31 + 5_000 });
   cache.set('k', Buffer.alloc(32, 7));
   const stored = cache._map.get('k').dek;
-  t.mock.timers.tick(2 ** 31 - 1);
+  pass(2 ** 31 - 1);
   assert.equal(stored[0], 7);
-  t.mock.timers.tick(5_001);
+  pass(5_001);
   assert.equal(stored[0], 0);
 });
 
@@ -762,6 +1078,8 @@ test('the PostgreSQL tables have a column for everything the kit returns', () =>
   const ddl = kit.buildPg18PqcDdl({ schema: 'app', tablePrefix: 'x' });
   // Tenant and key together: a row of one tenant cannot point at a key of another.
   assert.match(ddl, /FOREIGN KEY \(tenant_id, key_id, epoch\) REFERENCES app\.x_key_lifecycle \(tenant_id, key_id, epoch\)/);
+  // One row per value. With two rows for the same cell, a read could return the older one.
+  assert.match(ddl, /^CREATE UNIQUE INDEX IF NOT EXISTS x_envelopes_cell_idx ON app\.x_envelopes \(tenant_id, table_name, row_id, column_name\);$/m);
   assert.match(ddl, /WHEN 'X25519MLKEM768' THEN 1088 WHEN 'X25519MLKEM1024' THEN 1568 END/);
   assert.match(ddl, /WHEN 'X25519MLKEM768' THEN 1216 WHEN 'ML-KEM-768' THEN 1184 WHEN 'X25519MLKEM1024' THEN 1600 WHEN 'ML-KEM-1024' THEN 1568 END/);
   assert.deepEqual(inspectSqlSecurity(extractSqlStatements(ddl), ddl.split('\n'), 'migrations/001.sql'), []);
@@ -810,10 +1128,17 @@ test('the kit and its document say first that nobody outside has audited them', 
   assert.match(title, /^# /);
   assert.ok(first.includes(NOT_AUDITED), first);
   for (const name of Object.keys(kit)) assert.ok(doc.includes('`' + name + '`'), 'docs/pqc-kit.md does not explain ' + name);
+  // The function table marks with a dagger what has to be awaited. Without await a check "passes" every time.
+  const table = doc.slice(doc.indexOf('\n## 2. '), doc.indexOf('\n## 3. '));
+  for (const [name, value] of Object.entries(kit)) {
+    const marked = table.includes('`' + name + '`\u2020');
+    assert.equal(marked, value.constructor.name === 'AsyncFunction', name + ' in the function table of docs/pqc-kit.md');
+  }
 });
 
 // Stand-in for the pg driver: keeps rows in memory and knows only the statements of the document.
-// It takes the column names from the generated SQL, so a column that does not exist is an error.
+// It takes the column names and the unique keys from the generated SQL, so a column that does not
+// exist, a second row with the same key and an ON CONFLICT without a unique index are errors.
 function pgStandIn(target, ourKit) {
   const tables = {};
   const fail = (code, message) => Object.assign(new Error(message), { code });
@@ -824,7 +1149,11 @@ function pgStandIn(target, ourKit) {
     async query(text, values = []) {
       if (text.startsWith('CREATE SCHEMA')) {
         for (const [, name, body] of text.matchAll(/CREATE TABLE IF NOT EXISTS ([\w.]+) \(\n([\s\S]*?)\n\);/g)) {
-          tables[name] = { columns: new Set(body.split('\n').map((line) => line.trim().split(' ')[0])), rows: [] };
+          const primaryKey = (body.match(/PRIMARY KEY \((.+)\)/) || body.match(/(\w+) UUID PRIMARY KEY/))[1];
+          tables[name] = { columns: new Set(body.split('\n').map((line) => line.trim().split(' ')[0])), unique: [names(primaryKey)], rows: [] };
+        }
+        for (const [, name, columns] of text.matchAll(/^CREATE UNIQUE INDEX IF NOT EXISTS \w+ ON ([\w.]+) \((.+)\);$/gm)) {
+          tables[name].unique.push(names(columns));
         }
         return { rows: [] };
       }
@@ -836,10 +1165,27 @@ function pgStandIn(target, ourKit) {
         return column;
       };
       if (verb === 'INSERT INTO') {
-        const [, columns, placeholders] = text.match(/\(([^)]+)\)\s*VALUES \(([^)]+)\)\s*$/);
+        const [insert, onConflict] = text.split('ON CONFLICT ');
+        const [, columns, placeholders] = insert.match(/\(([^)]+)\)\s*VALUES \(([^)]+)\)\s*$/);
         const cells = names(placeholders).map(value);
         if (cells.length !== values.length || cells.length !== names(columns).length || cells.includes(undefined)) throw fail('42601', 'wrong number of values');
-        table.rows.push(Object.fromEntries(names(columns).map((column, i) => [known(column), cells[i]])));
+        const row = Object.fromEntries(names(columns).map((column, i) => [known(column), cells[i]]));
+        const sameKey = (key) => table.rows.find((old) => key.every((column) => old[column] === row[column]));
+        if (onConflict) {
+          const [, target, changes] = onConflict.match(/^\(([^)]+)\) DO UPDATE SET\s+([\s\S]+)$/);
+          const key = table.unique.find((columns) => columns.join() === names(target).join());
+          if (!key) throw fail('42P10', 'no unique index matches the ON CONFLICT specification');
+          const old = sameKey(key);
+          if (old) {
+            for (const change of names(changes)) {
+              const [, column, source] = change.match(/^(\w+) = EXCLUDED\.(\w+)$/);
+              old[known(column)] = row[known(source)];
+            }
+            return { rows: [] };
+          }
+        }
+        if (table.unique.some(sameKey)) throw fail('23505', 'duplicate key value');
+        table.rows.push(row);
         return { rows: [] };
       }
       const conditions = text.split('WHERE')[1].split('AND').map((part) => part.split('='));
@@ -856,49 +1202,79 @@ function pgStandIn(target, ourKit) {
   };
 }
 
-// Stand-in for the v0.31.0 kit with the strings that version bound, missing values included.
-function v031StandIn(target, ourKit) {
-  const domain = 'node-pg-defense/tenant-dek-wrap/v1';
-  const cell = ({ tenantId, epoch, keyId }) => ({ table: 'tenant_deks', rowId: tenantId + ':' + epoch, column: 'wrapped_dek', keyVersion: String(keyId) });
-  const info = ({ tenantId, epoch, keyId }) => [tenantId, epoch, keyId].map(String).join('|');
-  target.wrapTenantDek = async (bundle, dek, options) => {
-    const { encapsulation, sharedKey } = await ourKit.hybridEncapsulate(bundle, { domain, info: info(options) });
-    return { encapsulation, wrapped: ourKit.encryptEnvelope({ dek: sharedKey, plaintext: dek, ...cell(options) }) };
-  };
-  target.unwrapTenantDek = (bundle, { encapsulation, wrapped }, options) => ourKit.decryptEnvelope({
-    dek: ourKit.hybridDecapsulate(bundle, encapsulation, { domain, info: info(options) }), envelope: wrapped, ...cell(options),
-  });
-}
-
 // Loads the blocks one after the other: the next one starts when the one before has nothing left to do.
-function runBlocks(count) {
-  let next = 1;
+function runBlocks(files) {
   process.on('beforeExit', () => {
-    if (next > count) return;
-    console.log('block ' + next);
-    require('./block-' + next + '.cjs');
-    next += 1;
+    const file = files.shift();
+    if (!file) return;
+    console.log(file);
+    require('./' + file);
     setImmediate(() => {});
   });
 }
 
-test('every code block in docs/pqc-kit.md runs', needsNative, (t) => {
+test('every code block in docs/pqc-kit.md runs', needsNative, async (t) => {
   const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'pqc-kit.md'), 'utf8').replace(/\r\n/g, '\n');
   const blocks = [...doc.matchAll(/^```(\w*)\n([\s\S]*?)^```$/gm)];
   assert.equal(doc.match(/^```/gm).length, blocks.length * 2);
-  assert.deepEqual(blocks.map(([, language]) => language), Array(6).fill('js'), 'a block in another language would not be tested');
+  assert.deepEqual(blocks.map(([, language]) => language), Array(8).fill('js'), 'a block in another language would not be tested');
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-pqc-kit-doc-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const read = (file) => fs.readFileSync(path.join(dir, file), 'utf8');
   fs.mkdirSync(path.join(dir, 'node_modules', 'pg'), { recursive: true });
   fs.copyFileSync(require.resolve('../lib/pqc-kit.cjs'), path.join(dir, 'pqc-kit.cjs'));
-  const standIn = (make, kitPath) => '(' + make + ')(module.exports, require(' + JSON.stringify(kitPath) + '));\n';
-  fs.writeFileSync(path.join(dir, 'node_modules', 'pg', 'index.js'), standIn(pgStandIn, '../../pqc-kit.cjs'));
-  fs.writeFileSync(path.join(dir, 'pqc-kit-v0.31.0.cjs'), standIn(v031StandIn, './pqc-kit.cjs'));
-  blocks.forEach(([, , code], i) => fs.writeFileSync(path.join(dir, 'block-' + (i + 1) + '.cjs'), code));
-  fs.writeFileSync(path.join(dir, 'run.cjs'), '(' + runBlocks + ')(' + blocks.length + ');\n');
+  fs.writeFileSync(path.join(dir, 'node_modules', 'pg', 'index.js'), '(' + pgStandIn + ')(module.exports, require("../../pqc-kit.cjs"));\n');
+  // A block that begins with a file name is stored under that name, as the document tells its readers.
+  const files = blocks.map(([, , code], i) => {
+    const [, name = 'block-' + (i + 1) + '.cjs'] = code.match(/^\/\/ ([\w-]+\.cjs):/) || [];
+    fs.writeFileSync(path.join(dir, name), code);
+    return name;
+  });
+  assert.deepEqual(files.filter((file) => !file.startsWith('block-')), ['make-keys.cjs', 'backup.cjs', 'restore.cjs', 'move-dek.cjs']);
 
-  const run = spawnSync(process.execPath, ['run.cjs'], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.deepEqual(run.stdout.trim().split(/\r?\n/), blocks.map((_, i) => 'block ' + (i + 1)));
+  const passphrases = { RESTORE_KEY_PASSPHRASE: crypto.randomBytes(32).toString('base64'), SIGNER_KEY_PASSPHRASE: crypto.randomBytes(32).toString('base64') };
+  const run = (list, env = passphrases) => {
+    fs.writeFileSync(path.join(dir, 'run.cjs'), '(' + runBlocks + ')(' + JSON.stringify(list) + ');\n');
+    return spawnSync(process.execPath, ['run.cjs'], { cwd: dir, encoding: 'utf8', timeout: 120_000, env: { ...process.env, ...env } });
+  };
+  const passes = (list) => {
+    const result = run(list);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/), list);
+  };
+  passes(files.filter((file) => file !== 'restore.cjs'));
+  // A process of its own, as after a crash: it has nothing but the files the others wrote.
+  passes(['restore.cjs']);
+
+  const keyFiles = ['restore-private.json', 'restore-public.json', 'signer-private.pem', 'signer-public.pem'];
+  const written = keyFiles.map(read);
+  assert.deepEqual(written.map((text) => text.split('BEGIN ENCRYPTED PRIVATE KEY').length - 1), [2, 0, 1, 0]);
+  assert.ok(written.every((text) => !text.includes('BEGIN PRIVATE KEY')));
+  // A second run must not replace the key that the backups made so far depend on.
+  const again = run(['make-keys.cjs']);
+  assert.notEqual(again.status, 0);
+  assert.match(again.stderr, /restore-private\.json/);
+  assert.deepEqual(keyFiles.map(read), written);
+  // Node.js itself would take an empty passphrase without a word.
+  for (const file of keyFiles) fs.rmSync(path.join(dir, file));
+  const unlocked = run(['make-keys.cjs'], { ...passphrases, SIGNER_KEY_PASSPHRASE: '' });
+  assert.notEqual(unlocked.status, 0);
+  assert.match(unlocked.stderr, /SIGNER_KEY_PASSPHRASE/);
+  assert.deepEqual(keyFiles.filter((file) => fs.existsSync(path.join(dir, file))), []);
+
+  // moveDek needs a DEK that v0.31.0 wrapped without a tenant. The kit no longer makes one.
+  const { moveDek } = require(path.join(dir, 'move-dek.cjs'));
+  const privateBundle = v031Recipient();
+  const publicBundle = {
+    variant: privateBundle.variant,
+    mlkemPublicKey: crypto.createPublicKey(privateBundle.mlkemPrivateKey), x25519PublicKey: crypto.createPublicKey(privateBundle.x25519PrivateKey),
+  };
+  const unnamed = v031Wrapped(cut(V031_UNNAMED_TENANT_DEK, DEK_PART_SIZES), 'kek-1');
+  const binding = { tenantId: 'acme', epoch: 1, keyId: 'kek-1' };
+  const moved = await moveDek({ publicBundle, privateBundle }, unnamed, binding);
+  assert.ok(kit.unwrapTenantDek(privateBundle, moved, binding).equals(V031_DEK));
+  const named = v031Wrapped(cut(V031_TENANT_DEK, DEK_PART_SIZES), 'kek-2026-12');
+  const was = { tenantId: 'tenant-7', epoch: 3, keyId: 'kek-2026-12' };
+  assert.ok(kit.unwrapTenantDek(privateBundle, await moveDek({ publicBundle, privateBundle }, named, binding, was), binding).equals(V031_DEK));
 });

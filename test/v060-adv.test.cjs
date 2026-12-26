@@ -12,30 +12,8 @@ const { testLinear } = require('./linear-time.test.cjs');
 
 const cli = path.resolve(__dirname, '../scripts/pg-defense.cjs');
 const ADVISORY_DETAIL = '보안 공지 수정 하한 미만 또는 주의 버전 표식';
-const PGBOUNCER_CVES = [
-  'CVE-2025-2291',
-  'CVE-2025-12819',
-  'CVE-2026-6664',
-  'CVE-2026-6665',
-  'CVE-2026-6666',
-  'CVE-2026-6667',
-  'CVE-2026-19888',
-  'CVE-2026-6668',
-  'CVE-2026-6669',
-  'CVE-2026-107348',
-  'CVE-2026-107349',
-  'CVE-2026-107350',
-  'CVE-2026-145678',
-  'CVE-2026-145679',
-  'CVE-2026-145680',
-  'CVE-2026-145681',
-  'CVE-2026-145682',
-  'CVE-2026-145683',
-  'CVE-2026-145684',
-  'CVE-2026-145685',
-  'CVE-2026-145686',
-  'CVE-2026-145687',
-];
+// The message counts the fixes and names the first and the last CVE of each group.
+const PGBOUNCER_CVES = ['CVE-2025-2291', 'CVE-2026-107350', 'CVE-2026-145678', 'CVE-2026-145687'];
 
 function citedCves(message) {
   return [...new Set(message.match(/CVE-\d{4}-\d{4,7}/g) || [])].sort();

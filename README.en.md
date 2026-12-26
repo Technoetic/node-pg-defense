@@ -121,6 +121,8 @@ node scripts/pg-defense.cjs restore --project "../my-service"
 node scripts/pg-defense.cjs diff --before before.json --after after.json
 ```
 
+`apply` and `restore` write a new file and put it in place of the old one. On Windows, permissions set on that one file and its hidden and system attributes are lost; on macOS and Linux, its owner, group and ACLs are ([details](docs/scope.md#고친-파일에서-남지-않는-것), Korean).
+
 `check` also takes `--all` (every warning and the checklist), `--pqc` (post-quantum controls), `--json` (all data) and `--sarif` (SARIF 2.1.0 for code-scanning pages).
 
 ### In CI

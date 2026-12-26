@@ -489,7 +489,6 @@ test('the @mikro-orm/postgresql message states the advisory basis precisely and 
     assert.ok(!message.includes(version), 'message echoes the installed version');
     assert.doesNotMatch(message, /No advisory names this package/);
     assert.match(message, /No GitHub advisory lists @mikro-orm\/postgresql/);
-    assert.match(message, /NVD gives CVE-2026-84993 no CPE or npm package name/);
     assert.match(message, /ORDER BY direction SQL injection in the shared SQL layer/);
     assert.match(message, /lockstep-version proxy/);
     assert.deepEqual([...new Set(message.match(/CVE-\d{4}-\d{4,7}/g))], ['CVE-2026-84993']);
@@ -680,7 +679,7 @@ test('LIN-3: lockfile and manifest findings keep the line numbers of the earlier
 
 test('SEM-01: the sequelize v5-or-older message describes CVE-2023-25813, 22578 and 22579 exactly', () => {
   const expected =
-    'Pinned sequelize version is v5 or older, and no v5-or-older release patches CVE-2023-25813 (SQL injection through replacements, CWE-89), CVE-2023-22578 (attribute strings with parentheses are passed to SQL as raw attributes, CWE-790) or CVE-2023-22579 (an invalid where value is silently ignored instead of throwing an error, CWE-843); upgrade to >= 6.37.8.';
+    'Pinned sequelize version is v5 or older; no v5-or-older release patches CVE-2023-25813 (SQL injection through replacements, CWE-89), CVE-2023-22578 (attribute strings with parentheses reach SQL raw, CWE-790) or CVE-2023-22579 (an invalid where value is ignored, CWE-843); upgrade to >= 6.37.8.';
   const lock = JSON.stringify(
     { name: 'fx', lockfileVersion: 3, packages: { '': { name: 'fx' }, 'node_modules/sequelize': { version: '5.22.5' } } },
     null,

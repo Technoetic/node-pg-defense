@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { installHost } = require('../scripts/install-host.cjs');
 const { installAndApply } = require('../scripts/install.cjs');
+const { nextLegalStepsFor } = require('../scripts/pg-defense.cjs');
 const { version } = require('../package.json');
 
 const root = fs.realpathSync(path.resolve(__dirname, '..'));
@@ -17,7 +18,9 @@ const plugin = 'node-pg-defense@' + market;
 const removal = 'plugin marketplace remove ' + market;
 
 // Codex 0.150.1 as the installer sees it: one source per marketplace name, and one missing folder makes
-// the whole listing fail. Self-contained, because one test runs this function as a separate program.
+// the whole listing fail. A repository can be registered with a tag, which the listing does not show, and
+// `upgrade` then fetches the same tag again and reports success. `at` is the version that was fetched.
+// Self-contained, because one test runs this function as a separate program.
 function codexModel(state, args) {
   const fs = require('node:fs');
   const path = require('node:path');
@@ -55,14 +58,24 @@ function codexModel(state, args) {
     }
     return done(JSON.stringify(out));
   }
+  const fetched = (ref) => (ref ? ref.slice(1) : '9.9.9');
   if (noun === 'marketplace' && verb === 'add') {
-    const name = nameOf(value);
+    const repository = /^[\w-]+\/[\w-]+$/.test(value);
+    const name = repository ? 'node-pg-defense-local' : nameOf(value);
     if (!name) return refuse('marketplace root does not contain a supported manifest');
     const entry = state.marketplaces[name];
-    if (entry && !gone.includes(name) && entry.source !== value)
+    const source = repository ? `https://github.com/${value}.git` : value;
+    const ref = args[4] === '--ref' ? args[5] : undefined;
+    if (entry && !gone.includes(name) && (entry.source !== source || entry.ref !== ref))
       return refuse(`marketplace '${name}' is already added from a different source; remove it before adding this source`);
-    state.marketplaces[name] = { type: 'local', source: value };
+    state.marketplaces[name] = repository ? { type: 'git', source, ref, at: fetched(ref) } : { type: 'local', source };
     return done('Added marketplace ' + name);
+  }
+  if (noun === 'marketplace' && verb === 'upgrade') {
+    const entry = state.marketplaces[value];
+    if (entry?.type !== 'git') return refuse(`marketplace '${value}' is not a Git source`);
+    entry.at = fetched(entry.ref);
+    return done('Upgraded marketplace to the latest configured revision.');
   }
   if (noun === 'marketplace' && verb === 'remove') {
     if (!state.marketplaces[value]) return refuse(`marketplace '${value}' is not configured or installed`);
@@ -72,7 +85,7 @@ function codexModel(state, args) {
   if (noun === 'add') {
     const entry = state.marketplaces[verb.split('@')[1]];
     if (!entry) return refuse('plugin was not found in marketplace');
-    state.plugins[verb] = read(entry.source, '.codex-plugin/plugin.json').version;
+    state.plugins[verb] = entry.type === 'git' ? entry.at : read(entry.source, '.codex-plugin/plugin.json').version;
     return done('Added plugin ' + verb);
   }
   return refuse('unexpected arguments: ' + args.join(' '));
@@ -235,19 +248,41 @@ test('Codex: a failed last step names the new registration, the old copy and the
   assert.equal(codex.state.plugins[plugin], version);
 });
 
-test('Codex: a registration from a Git repository is left alone', async () => {
-  const git = { type: 'git', source: 'https://github.com/Technoetic/node-pg-defense.git' };
-  const codex = fakeCodex({ [market]: git }, { [plugin]: '0.30.2' });
+test('Codex: a registration from a Git repository is left alone, and the advice also fits a fixed tag', async () => {
+  const source = 'https://github.com/Technoetic/node-pg-defense.git';
+  const start = (ref) =>
+    fakeCodex({ [market]: { type: 'git', source, ref, at: '0.30.2' } }, { [plugin]: '0.30.2' });
+  const codex = start('v0.30.2');
   const message = await refusal(install(codex));
   assert.deepEqual(codex.changes(), []);
   assert.match(message, /^Nothing was changed\./);
-  assert.ok(message.includes(git.source));
-  assert.deepEqual(commandsUnder(message, 'To update it, run:'), [
+  assert.ok(message.includes(source));
+
+  const release = commandsUnder(message, `To get version ${version} from GitHub, run:`);
+  assert.deepEqual(release, [
+    ['codex', 'plugin', 'marketplace', 'remove', market],
+    ['codex', 'plugin', 'marketplace', 'add', 'Technoetic/node-pg-defense', '--ref', 'v' + version],
+    ['codex', 'plugin', 'add', plugin],
+  ]);
+  await codex.follow(release);
+  assert.equal(codex.state.plugins[plugin], version);
+
+  // The shorter way leaves a fixed tag where it is, and the line above it says so.
+  const heading = 'Only if it was registered without --ref, this also gets the newest version; a fixed tag stays as it is:';
+  const upgrade = commandsUnder(message, heading);
+  assert.deepEqual(upgrade, [
     ['codex', 'plugin', 'marketplace', 'upgrade', market],
     ['codex', 'plugin', 'add', plugin],
   ]);
-  await codex.follow(commandsUnder(message, 'To use this folder instead, run:'));
-  assert.deepEqual(codex.state, { marketplaces: { [market]: local(root) }, plugins: { [plugin]: version } });
+  for (const [ref, after] of [['v0.30.2', '0.30.2'], [undefined, '9.9.9']]) {
+    const other = start(ref);
+    await other.follow(upgrade);
+    assert.equal(other.state.plugins[plugin], after);
+  }
+
+  const back = start('v0.30.2');
+  await back.follow(commandsUnder(message, 'To use this folder instead, run:'));
+  assert.deepEqual(back.state, { marketplaces: { [market]: local(root) }, plugins: { [plugin]: version } });
 });
 
 test('Codex: a listing that cannot be read never leads to a removal', async (t) => {
@@ -377,6 +412,66 @@ test('without --no-apply a project stays mandatory and is still edited', async (
   const report = await installAndApply({ host: 'codex', project: app.dir }, async () => {});
   assert.equal(report.summary.appliedEdits, 1);
   assert.notEqual(app.lookup(), app.code);
+});
+
+test('an error in the application comes with the next steps of its code, as after the command itself', async (t) => {
+  const app = application(t);
+  const options = { host: 'claude', project: app.dir };
+  await installAndApply(options, async () => {});
+  fs.writeFileSync(path.join(app.dir, '.node-pg-defense', 'writer.lock'), '{"pid":1,"host":"x"}');
+  const locked = await refusal(installAndApply(options, async () => {}));
+  assert.match(locked, /^Plugin registered\. Application update did not complete: .*writer\.lock names process 1, host x\./);
+  assert.ok(locked.endsWith('\nNext legal steps: ' + nextLegalStepsFor('LOCK_PRESENT').join(' ')), locked);
+
+  // The check before the registration can fail as well.
+  fs.writeFileSync(path.join(app.dir, 'package.json'), '{}');
+  const refused = await refusal(installAndApply(options, async () => assert.fail('the host was touched')));
+  assert.ok(refused.endsWith('\nNext legal steps: ' + nextLegalStepsFor('MISSING_PG_EVIDENCE').join(' ')), refused);
+});
+
+// Pastes one printed line into a shell in which codex is a stand-in that shows the folder it is given.
+function pasted(t, shell, line) {
+  const run = (...args) => spawnSync(...args).stdout.trim();
+  if (shell === 'sh') return run('sh', ['-c', `codex() { printf '%s' "$4"; }\n${line}`], { encoding: 'utf8' });
+  if (shell === 'PowerShell')
+    return run('powershell.exe', ['-NoProfile', '-Command', '-'], {
+      encoding: 'utf8',
+      input: `function codex { $args[3] }\n${line}\n`,
+      windowsHide: true,
+    });
+  const bin = folder(t, {
+    'show.cjs': 'process.stdout.write(process.argv[5]);',
+    'codex.cmd': `@"${process.execPath}" "%~dp0show.cjs" %*\r\n`,
+  });
+  const env = { ...process.env };
+  const key = Object.keys(env).find((name) => name.toUpperCase() === 'PATH');
+  env[key] = bin + path.delimiter + env[key];
+  const options = { encoding: 'utf8', env, windowsHide: true, windowsVerbatimArguments: true };
+  return run('cmd.exe', ['/d', '/s', '/c', `"${line}"`], options);
+}
+
+test('a printed command keeps the name of the folder in the shell that it is meant for', async (t) => {
+  for (const name of ["it's here", 'a $HOME `b` 100%PATH% %x']) {
+    const dir = path.join(folder(t, {}), name);
+    fs.mkdirSync(path.join(dir, '.agents', 'plugins'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.agents', 'plugins', 'marketplace.json'), JSON.stringify({ name: market }));
+    const codex = fakeCodex({});
+    codex.broken.push('plugin marketplace add ');
+    const lines = (await refusal(install(codex, dir))).split('\n');
+    const lineAfter = (label) =>
+      lines.slice(lines.indexOf(label) + 1).find((line) => /^ +codex plugin marketplace add /.test(line)).trim();
+    const oneLine = 'To finish by hand, run:';
+    let shells = { sh: oneLine };
+    if (process.platform === 'win32')
+      // One line is enough unless the name holds a sign that a shell expands.
+      shells = name.includes('$')
+        ? { 'cmd.exe': '  In cmd.exe:', PowerShell: '  In PowerShell:' }
+        : { 'cmd.exe': oneLine, PowerShell: oneLine };
+    for (const [shell, label] of Object.entries(shells)) {
+      assert.ok(lines.includes(label), lines.join('\n'));
+      assert.equal(path.basename(pasted(t, shell, lineAfter(label))), name, shell);
+    }
+  }
 });
 
 // The whole command with child processes: a stand-in Codex on PATH and a disposable home.

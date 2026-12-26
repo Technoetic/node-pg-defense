@@ -19,6 +19,7 @@
 - `package.json`의 실행, 선택, 피어 의존성에 다음 가운데 하나가 있어야 합니다: `pg`, `postgres`, `pg-promise`, `slonik`, `@neondatabase/serverless`, `@prisma/adapter-pg`, `pg-native`, `@mikro-orm/postgresql`, `@sequelize/postgres`. 또는 Prisma 설정의 데이터소스가 PostgreSQL이어야 합니다.
 - 둘 다 아니면 `MISSING_PG_EVIDENCE` 오류로 멈춥니다. 여러 패키지로 나뉜 저장소에서는 SQL이 든 공용 패키지가 여기에 걸릴 수 있습니다. 그런 패키지는 아직 검사하지 못합니다.
 - 자체 `package.json`이 있는 하위 폴더는 다른 패키지로 보고 읽지 않습니다. 보고서에 이름이 나오니 따로 검사하세요.
+- Git이 무시하는 폴더를 고르면 읽을 파일이 하나도 없어서 `NOTHING_TO_READ` 오류로 멈춥니다. 그 폴더에서 `git check-ignore -v package.json`을 실행하면 어느 규칙 때문인지 나옵니다.
 - 자동 수정은 `pg`의 출처가 확실할 때만 합니다. 상위 워크스페이스, `overrides`, 잠금 파일이 다른 패키지를 가리키면 고치지 않고 경고만 남깁니다.
 
 ## 읽는 파일
@@ -37,14 +38,27 @@ Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다.
 - 점으로 시작하는 폴더. `.github/workflows`, `.github/codeql`, `.semgrep`의 YAML과 JSON만 읽습니다. `.devcontainer/`, `.config/` 같은 나머지 폴더는 보고서의 `Not read` 줄에 이름이 나옵니다.
 - `.env` 파일. 이름만 알려 주고 열지 않습니다.
 - `node_modules`와 빌드 결과(`dist`, `build`, `out`, `coverage`, `generated`, `target`, `vendor`, `bower_components`)
-- 심볼릭 링크, 압축된 JavaScript(`*.min.js`), TypeScript 선언 파일(`*.d.ts`)
+- Git 작업 폴더에서는 하위 모듈(submodule)과 자기 `.git`이 있는 하위 폴더. SQL이 들어 있어도 읽지 않고 `Not read` 줄에 이름만 나옵니다. 따로 검사하세요.
+- 심볼릭 링크(폴더를 가리키는 것도 포함), 압축된 JavaScript(`*.min.js`), TypeScript 선언 파일(`*.d.ts`)
 - 4 MiB를 넘는 파일, UTF-8이 아닌 파일, 바이너리 파일. `Skipped` 줄에 이유와 함께 나옵니다.
+- 권한이 없어 열지 못한 폴더, Git 목록에는 있지만 디스크에 없는 파일. 나머지는 그대로 검사하고 `Skipped` 줄에 나옵니다.
+
+`Skipped`에 나온 것이 있으면 `--fail-on-incomplete`가 종료 코드 3으로 끝납니다. `Not read`에만 나온 것은 종료 코드를 바꾸지 않습니다.
 
 파일이 15,000개를 넘거나 합이 64 MiB를 넘으면 검사를 멈춥니다. 더 작은 패키지를 고르세요.
 
+## 고친 파일에서 남지 않는 것
+
+`apply`와 `restore`는 새 내용을 임시 파일에 다 쓴 다음 원래 파일과 바꿔치기합니다. 쓰는 도중에 멈춰도 반만 쓴 파일이 남지 않습니다. `restore`는 내용을 바이트까지 되돌리지만, 파일에 붙은 다음 것은 `apply`에서 이미 없어지고 `restore`로도 돌아오지 않습니다.
+
+- **Windows**: 그 파일에만 따로 준 권한은 없어지고 폴더의 권한을 물려받습니다. 숨김과 시스템 속성도 없어집니다.
+- **macOS와 Linux**: 읽기, 쓰기, 실행 권한은 그대로 둡니다. 소유자, 그룹, ACL은 옮기지 않습니다.
+
+이런 파일이 있으면 `apply` 전에 적어 두었다가 다시 설정하세요. Windows에서는 `icacls <파일>`과 `attrib <파일>`로 볼 수 있습니다.
+
 ## 버전을 견주는 범위
 
-`package.json`에 정확한 버전으로 고정한 패키지, npm 잠금 파일(`package-lock.json`·`npm-shrinkwrap.json`), 컨테이너 설정의 이미지 태그를 기준표와 견줍니다. `pnpm-lock.yaml`·`yarn.lock`은 버전 단서로만 읽고 기준표와 대조하지 않습니다. pnpm과 Yarn을 쓰면 [OSV-Scanner 결과를 확인하는 방법](dependency-evidence.md)을 함께 쓰세요. 기준표는 이 도구를 공개한 날까지의 공지를 담고, 검사할 때 인터넷에서 새로 받지 않습니다. 기준 날짜는 JSON 보고서의 `advisoryVintage`에 있습니다.
+`package.json`에 정확한 버전으로 고정한 패키지, npm 잠금 파일(`package-lock.json`·`npm-shrinkwrap.json`), 컨테이너 설정의 이미지 태그를 기준표와 견줍니다. 버전 범위는 견주지 않습니다. 예외는 OpenTelemetry DB 계측 패키지로, `^0.44.0`처럼 고쳐진 버전에 닿을 수 없는 범위도 보고합니다. `pnpm-lock.yaml`·`yarn.lock`은 버전 단서로만 읽고 기준표와 대조하지 않습니다. pnpm과 Yarn을 쓰면 [OSV-Scanner 결과를 확인하는 방법](dependency-evidence.md)을 함께 쓰세요. 기준표는 검사할 때 인터넷에서 새로 받지 않습니다. 기준표 전체를 마지막으로 확인한 날짜는 JSON 보고서의 `advisoryVintage`에 있고, 몇몇 항목은 그 뒤에 확인한 것입니다.
 
 ## 12개 분류
 
@@ -63,7 +77,7 @@ Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다.
 | 11. 확장 공급망과 Node 런타임 경계 | 70–71 | PostgreSQL 확장의 출처와 버전, Node.js 권한 모델 |
 | 12. PQC 실구현·키 무결성과 사이드채널 경계 | 72–73 | 이 저장소의 [암호 키트](pqc-kit.md)와 같은 구현이 지켜야 할 조건 |
 
-항목마다 할 일과 확인 방법은 [73개 항목](controls.md)에 있습니다. 10번과 12번 분류(33개 항목)는 기본 보고서에서 한 줄로 접히고 `--pqc`를 붙이면 펼쳐집니다.
+항목마다 할 일과 확인 방법은 [73개 항목](controls.md)에 있습니다. 10번과 12번 분류(33개 항목)는 기본 보고서에서 한 줄로 접히고 `--pqc`를 붙이면 펼쳐집니다. 다만 이 항목들이 찾은 것 가운데 지금의 TLS나 암호 설정이 잘못됐다는 경고는 접지 않습니다.
 
 35번은 연결 문자열과 컨테이너 설정의 비밀번호, 패키지 루트나 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `.pgpass`와 `pg_service.conf`, `package.json` 스크립트의 `PGPASSWORD`를 봅니다. 36번은 `rejectUnauthorized: false`, 약한 `sslmode`, 그리고 node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값을 봅니다.
 

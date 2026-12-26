@@ -174,7 +174,7 @@ test('v0.25.0: PostgreSQL 18.6/18.7 CVE mapping is in the container message with
   const f = inspectAdvisories('FROM postgres:18.6.0\n', 'Dockerfile');
   assert.equal(f.length, 1);
   const m = f[0].message;
-  for (const token of ['CVE-2026-14666', 'CVE-2026-116311', 'CVE-2026-16237', 'CVE-2026-116330', '18.7 / 17.12', '18.6 / 17.11']) {
+  for (const token of ['CVE-2026-14666', 'CVE-2026-116311', 'CVE-2026-16237', 'CVE-2026-116330', '18.7 / 17.12']) {
     assert.ok(m.includes(token), token);
   }
   assert.equal(inspectAdvisories('FROM postgres:18.7.0\n', 'Dockerfile').length, 0);

@@ -2,11 +2,22 @@
 'use strict';
 const path = require('node:path');
 const { installHost, launchReview } = require('./install-host.cjs');
-const { runDefense, parseOptions, format } = require('./pg-defense.cjs');
+const { runDefense, parseOptions, format, nextLegalStepsFor } = require('./pg-defense.cjs');
 const usage = [
   'node scripts/install.cjs --host agy|claude|codex --project <package-directory> [--start-agent]',
   'node scripts/install.cjs --host agy|claude|codex --no-apply [--project <package-directory>]',
 ].join('\n');
+
+// Runs check or apply and puts the next steps under an error, as the pg-defense command does.
+function defend(command, project, before = '') {
+  try {
+    return runDefense(command, project);
+  } catch (e) {
+    const err = Error(before + e.message + '\nNext legal steps: ' + nextLegalStepsFor(e.code).join(' '));
+    err.code = e.code;
+    throw err;
+  }
+}
 
 // apply: false registers the plugin only. A project given with it is checked, never edited.
 async function installAndApply(
@@ -30,17 +41,12 @@ async function installAndApply(
     }
     if (contains(distribution, selected) || contains(selected, distribution))
       throw Error('Keep the plugin checkout separate from the application package');
-    preview = runDefense('check', selected);
+    preview = defend('check', selected);
   }
   await register(host, { root });
   if (!apply) return preview;
   // Scan again after registration: the source may have changed while the host installed.
-  let report;
-  try {
-    report = runDefense('apply', selected);
-  } catch (e) {
-    throw Error('Plugin registered. Application update did not complete: ' + e.message);
-  }
+  const report = defend('apply', selected, 'Plugin registered. Application update did not complete: ');
   if (startAgent) {
     try {
       await launch(host, { project: selected });
