@@ -286,11 +286,14 @@ test('C2: inspectAdvisories flags EOL/unpatched Node.js images and keeps support
     'node:24.24',
     'node:24.24.0-bookworm',
     'node:26.15.1',
-    'node:lts',
     'my-node:18',
   ]) {
     assert.deepEqual(inspectAdvisories('FROM ' + clean + '\n', 'Dockerfile'), [], clean);
   }
+  // v0.32.0: a tag without a version number is reported as unresolved instead of passing silently.
+  const lts = inspectAdvisories('FROM node:lts\n', 'Dockerfile');
+  assert.equal(lts.length, 1);
+  assert.match(lts[0].message, /the version check did not run/);
 
   const exact = inspectAdvisories('FROM node:26.15.0\n', 'Dockerfile');
   assert.equal(exact.length, 1);

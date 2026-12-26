@@ -270,13 +270,18 @@ test('B5 PgBouncer images: below-floor and unresolved floating tags have distinc
     'bitnami/pgbouncer:1.26.2',
     'edoburu/pgbouncer:v1.26.2-p0',
     'edoburu/pgbouncer:1.27.0',
-    // Non-numeric tags and a different image whose name starts with pgbouncer.
-    'edoburu/pgbouncer:latest',
-    'edoburu/pgbouncer:1custom',
-    'edoburu/pgbouncer:1.26custom',
+    // A different image whose name starts with pgbouncer.
     'prometheuscommunity/pgbouncer-exporter:v0.9.0',
+    'prometheuscommunity/pgbouncer-exporter',
   ];
   for (const image of clean) assert.deepEqual(containerMessages(image), [], image);
+  // v0.32.0: a tag that is not a release number says that the version check did not run (it was silent before).
+  for (const image of ['edoburu/pgbouncer', 'edoburu/pgbouncer:latest', 'edoburu/pgbouncer:1custom', 'edoburu/pgbouncer:1.26custom']) {
+    const findings = inspectAdvisories('FROM ' + image, 'Dockerfile');
+    assert.equal(findings.length, 1, image);
+    assert.match(findings[0].message, /^The PgBouncer image version is not known .*the version check did not run\./);
+    assert.equal(findings[0].detail, '정확한 실행 패치 미확인');
+  }
   for (const image of ['edoburu/pgbouncer:1.26', 'edoburu/pgbouncer:1.27', 'edoburu/pgbouncer:1', 'edoburu/pgbouncer:v1.26-p0']) {
     const findings = inspectAdvisories('FROM ' + image, 'Dockerfile');
     assert.equal(findings.length, 1, image);
@@ -318,7 +323,7 @@ test('B6 PostgreSQL 14 is end-of-life after 14.25: every 14.x and major-only 14 
   const [minorMessage] = containerMessages('postgres:15.19');
   assert.match(minorMessage, /CVE-2026-120154/);
   assert.doesNotMatch(minorMessage, /end-of-life/);
-  for (const image of ['postgres:15.20', 'postgres:15.21', 'postgres:16.16', 'postgres:18.7', 'postgres:latest']) {
+  for (const image of ['postgres:15.20', 'postgres:15.21', 'postgres:16.16', 'postgres:18.7']) {
     assert.deepEqual(containerMessages(image), [], image);
   }
   for (const image of ['postgres:15', 'postgres:16', 'postgres:17', 'postgres:18-alpine']) {
@@ -328,8 +333,12 @@ test('B6 PostgreSQL 14 is end-of-life after 14.25: every 14.x and major-only 14 
     assert.equal(findings[0].detail, '정확한 실행 패치 미확인');
     assert.deepEqual(citedCves(findings[0].message), []);
   }
-  for (const image of ['postgres:18custom', 'postgres:18.7custom', 'postgres:18000000']) {
-    assert.deepEqual(containerMessages(image), [], image);
+  // v0.32.0: no version number to compare is reported instead of passing silently.
+  for (const image of ['postgres:latest', 'postgres:18custom', 'postgres:18.7custom', 'postgres:18000000']) {
+    const findings = inspectAdvisories('FROM ' + image, 'Dockerfile');
+    assert.equal(findings.length, 1, image);
+    assert.match(findings[0].message, /^The PostgreSQL image version is not known .*the version check did not run\./);
+    assert.equal(findings[0].detail, '정확한 실행 패치 미확인');
   }
   // A multi-stage Dockerfile reports each stage on its own line.
   const multi = ['FROM postgres:14.25 AS db', 'FROM edoburu/pgbouncer:1.25 AS pool', 'FROM postgres:17.12 AS ok'].join('\n');
