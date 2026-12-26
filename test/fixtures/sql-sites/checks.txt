@@ -582,3 +582,125 @@ app.post('/', async (req, res) => {
   b.forEach(async (x) => { await columns.need(x); });
   await pool.query('SELECT ' + b.join(', ') + ' FROM t'); //> first | b | a select list
 });
+
+=== a switch that returns for everything unknown
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  switch (req.query.sort) {
+    case 'name':
+    case 'id': break;
+    default: return res.end();
+  }
+  res.json(await pool.query(`SELECT * FROM u ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+
+=== every name of a loop is checked, or only some of them
+--- a.js
+%app
+const LIST = ['name', 'id'];
+app.post('/', async (req, res) => {
+  const { a, b, c, d } = req.body;
+  for (const name of Object.keys(a)) if (!LIST.includes(name)) return res.end();
+  await pool.query('SELECT ' + Object.keys(a).join(', ') + ' FROM t'); //> low | Object.keys(a) | a select list
+  for (const name of b) if (!LIST.includes(name)) break;
+  await pool.query('SELECT ' + b.join(', ') + ' FROM t'); //> first | b | a select list
+  for (let i = 0; i < c.length; i++) if (!LIST.includes(c[i])) throw new Error('unknown column');
+  await pool.query('SELECT ' + c.join(', ') + ' FROM t'); //> low | c | a select list
+  for (let i = 0; i < d.length - 1; i++) if (!LIST.includes(d[i])) throw new Error('unknown column');
+  await pool.query('SELECT ' + d.join(', ') + ' FROM t'); //> first | d | a select list
+});
+
+=== a flag says what a loop has found
+--- a.js
+%app
+const LIST = ['name', 'id'];
+app.post('/', async (req, res) => {
+  const { a, b, sort } = req.body;
+  let known = true;
+  for (const name of a) if (!LIST.includes(name)) known = false;
+  if (!known) return res.end();
+  await pool.query('SELECT ' + a.join(', ') + ' FROM t'); //> low | a | a select list
+  let some = false;
+  for (const name of b) if (LIST.includes(name)) some = true;
+  if (!some) return res.end();
+  await pool.query('SELECT ' + b.join(', ') + ' FROM t'); //> first | b | a select list
+  let found = false;
+  for (const name of LIST) {
+    if (name === sort) {
+      found = true;
+      break;
+    }
+  }
+  if (!found) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + sort); //> low | sort | ORDER BY
+});
+
+=== what a variable holds when a function, a loop or a switch is left early
+--- a.js
+%app
+const fill = (options) => {
+  if (options.sort) return;
+  options.sort = 'id';
+};
+app.get('/', async (req, res) => {
+  const { a, b, c, d, list } = req.query;
+  const options = { sort: a };
+  fill(options);
+  await pool.query('SELECT * FROM t ORDER BY ' + options.sort); //> first | options.sort | ORDER BY
+  let left = 'id';
+  for (const x of list) {
+    left = b;
+    if (x) break;
+    left = 'name';
+  }
+  await pool.query('SELECT * FROM t ORDER BY ' + left); //> first | left | ORDER BY
+  let kept = c;
+  switch (list[0]) {
+    case 'x':
+      if (list[1]) break;
+      kept = 'name';
+      break;
+    default:
+      kept = 'id';
+  }
+  await pool.query('SELECT * FROM t ORDER BY ' + kept); //> first | kept | ORDER BY
+  let set = d;
+  switch (list[0]) {
+    case 'x': set = 'name'; break;
+    default: set = 'id';
+  }
+  await pool.query('SELECT * FROM t ORDER BY ' + set);
+});
+
+=== a switch in another file that throws, or only logs
+--- sort.ts
+export function known(raw: string): string {
+  switch (raw) {
+    case 'name':
+    case 'price':
+      return raw;
+    default:
+      throw new Error('unknown column');
+  }
+}
+export function logged(raw: string): string {
+  switch (raw) {
+    case 'name':
+    case 'price':
+      break;
+    default:
+      console.warn('unknown column');
+  }
+  return raw;
+}
+--- a.ts
+%app
+import { known, logged } from './sort';
+app.get('/', async (req, res) => {
+  const { a, b } = req.query as Record<string, string>;
+  const first = known(a);
+  await pool.query('SELECT * FROM t ORDER BY ' + first); //> low | first | ORDER BY
+  const second = logged(b);
+  await pool.query('SELECT * FROM t ORDER BY ' + second); //> first | second | ORDER BY
+});

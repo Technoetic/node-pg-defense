@@ -2125,9 +2125,7 @@ kind('shapes from public apps', {
 // Samples whose answer is not right yet. The expectation is the right one.
 const OPEN = new Set([
   // Safe, and shown as 'first' or 'check'.
-  'a list of names: a list of the names in a loop that refuses',
   'a list of names: the names that are not allowed are counted',
-  'enums, switch and comparisons: switch that keeps the value in its cases',
   'functions and middleware that refuse: a middleware that answers 400',
   'functions and middleware that refuse: a middleware with else',
   'functions and middleware that refuse: a middleware made by a function',
@@ -2147,7 +2145,6 @@ const OPEN = new Set([
   'validation libraries: class-validator IsIn behind a ValidationPipe',
   'quoting by the library: pg-promise helpers with a ColumnSet',
   'columns for INSERT and UPDATE: the entries of the body, filtered with a Set',
-  'columns for INSERT and UPDATE: a loop over the body that refuses',
   'other frameworks: koa with ctx.assert',
   'other frameworks: koa with ctx.throw',
   'other frameworks: hono with a validator',

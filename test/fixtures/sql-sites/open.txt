@@ -272,15 +272,3 @@ app.get('/', async (req, res) => {
   if (!COLUMNS.includes(req.query.a)) return res.end();
   res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.a)); //> first | req.query.a | ORDER BY
 });
-
-=== 07 a switch that returns for everything unknown
---- a.js
-%app
-app.get('/', async (req, res) => {
-  switch (req.query.sort) {
-    case 'name':
-    case 'id': break;
-    default: return res.end();
-  }
-  res.json(await pool.query(`SELECT * FROM u ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
-});

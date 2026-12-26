@@ -2287,6 +2287,19 @@ const need = async (v) => { if (!['i'].includes(v)) throw new Error('bad'); }; n
 const need = async (v) => { if (!['i'].includes(v)) throw new Error('bad'); }; await need(s).catch(() => {});
 const need = async (v) => { if (!['i'].includes(v)) throw new Error('bad'); }; await Promise.allSettled([need(s)]);
 const need = (v) => { if (!['i'].includes(v)) throw new Error('bad'); }; const f = t ? need : () => {}; f(s);
+let r = 'i'; for (const x of [t]) { r = s; if (x) break; r = 'n'; } s = r;
+let r = 'i'; for (const x of [t, s]) { r = s; if (x === t) continue; r = 'n'; } s = r;
+let r = s; do { if (t) break; r = 'i'; } while (r === s); s = r;
+let r = s; switch (t) { case 'a': if (s) break; r = 'i'; break; default: r = 'n'; } s = r;
+const o = { s }; const f = (x) => { if (x.s) return; x.s = 'i'; }; f(o); s = o.s;
+let r = 'i'; try { r = s; if (t) throw new Error(t); r = 'n'; } catch {} s = r;
+out: { if (t) break out; s = 'i'; }
+for (const c of ['i', 'n']) { if (c === s) break; }
+for (const x of s.split(',')) { if (!['i'].includes(x)) break; }
+const a = s.split(','); for (let i = 1; i < a.length; i++) { if (!['i'].includes(a[i])) return; }
+const a = s.split(','); for (let i = 0; i < a.length; i += 2) { if (!['i'].includes(a[i])) return; }
+let ok = true; for (const x of s.split(',')) ok = ['i'].includes(x); if (!ok) return;
+let ok = false; for (const x of s.split(',')) if (['i'].includes(x)) ok = true; if (!ok) return;
 `.trim().split('\n');
 
 const OPEN_LINES = String.raw`
