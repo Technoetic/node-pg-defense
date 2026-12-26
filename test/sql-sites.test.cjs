@@ -226,6 +226,17 @@ test('the note of a call names every line of the function that runs the argument
   assert.match(sites[0].note, /\(f\.sql:3, 4\)/);
 });
 
+// What stands behind a limit is not known, and never taken for fixed text.
+test('calls of a database function in a very long text', () => {
+  const places = (text, values) => run({ path: 'f.sql', text: RUNS }, js('a.js', APP, "app.get('/', (req) => {", `  pool.query('SELECT ${text}', ${values});`, "  pool.query('SELECT f($1)', ['a']);", '});')).sites.map((s) => [s.level, s.file, s.value]);
+  assert.deepEqual(places(`${'1,'.repeat(100_001)} f($1)`, '[req.query.a]'), [['check', 'f.sql', 'p']]);
+  assert.deepEqual(places('f('.repeat(100_000), '[]'), [['check', 'f.sql', 'p']]);
+  assert.deepEqual(places(`f($2), ${'f($1), '.repeat(600)}1`, "['a', req.query.a]"), [['first', 'a.js', 'req.query.a']]);
+  const started = Date.now();
+  for (const text of ['a'.repeat(300_000), `f${' '.repeat(300_000)}`, 'f ( '.repeat(75_000)]) places(text, '[]');
+  assert.ok(Date.now() - started < 4_000);
+});
+
 test('an argument that a database function puts into SQL text', () => {
   const sql = { path: 'db/find.sql', text: "CREATE FUNCTION find_items(p_id int, p_sort text) RETURNS SETOF items LANGUAGE plpgsql AS $$\nBEGIN\n  RETURN QUERY EXECUTE 'SELECT * FROM items ORDER BY ' || p_sort;\nEND $$;\n" };
   const call = (second) => run(sql, js('a.js', APP, "app.get('/', (req) => pool.query('SELECT * FROM find_items($1, $2)', [req.query.id, " + second + ']));'));
