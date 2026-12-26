@@ -1593,6 +1593,63 @@ app.use((req, res, next) => { ctx.tenant = req.headers['x-tenant']; next(); });
 app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${ctx.tenant}.items\`)).rows); });
 //// src/ctx.js
 module.exports = { tenant: 'public' };`],
+  ['symbol as key on req', 'GET /?sort={B}', `const SORT = Symbol('sort');
+app.use((req, res, next) => { req[SORT] = req.query.sort || 'id'; next(); });
+app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM items ORDER BY \${req[SORT]}\`)).rows); });`],
+  ['middleware keeps the filter in res.locals', 'GET /?name={Q}', `app.use((req, res, next) => {
+  res.locals.filter = req.query.name ? \`name = '\${req.query.name}'\` : 'true';
+  next();
+});
+app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items WHERE ' + res.locals.filter)).rows); });`],
+  ['tenant of a header in search_path', { m: 'GET', u: '/', h: { 'x-tenant': "public'; select boom(); --" } }, `app.use((req, res, next) => { req.tenant = req.get('X-Tenant'); next(); });
+app.get('/', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query(\`SET search_path TO '\${req.tenant}'\`);
+    res.json((await client.query('SELECT * FROM items')).rows);
+  } finally { client.release(); }
+});`],
+  ['schema of the subdomain', { m: 'GET', u: '/', h: { host: 'items where boom() is null--' } }, `app.use((req, res, next) => { req.schema = req.headers.host.split('.')[0]; next(); });
+app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${req.schema}.items\`)).rows); });`],
+  ['multi-tenant schema of the token', { m: 'GET', u: '/', h: { authorization: 'Bearer {JWTT}' } }, `const auth = require('./auth');
+app.use(auth);
+app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM "\${req.user.tenant}".items\`)).rows); });
+//// src/auth.js
+module.exports = (req, res, next) => {
+  const part = (req.headers.authorization || '').replace(/^Bearer /, '').split('.')[1];
+  if (!part) return res.sendStatus(401);
+  req.user = JSON.parse(Buffer.from(part, 'base64url'));
+  next();
+};`],
+  ['fastify preHandler keeps the filter', null, `//// src/server.js
+const fastify = require('fastify')();
+const { Pool } = require('pg');
+const pool = new Pool();
+fastify.decorateRequest('filter', '');
+fastify.addHook('preHandler', async (request) => { request.filter = \`tenant_id = '\${request.headers['x-tenant']}'\`; });
+fastify.get('/items', async (request) => (await pool.query('SELECT * FROM items WHERE ' + request.filter)).rows);`],
+  ['koa state from a middleware', null, `//// src/server.js
+const Koa = require('koa');
+const bodyParser = require('koa-bodyparser');
+const { Pool } = require('pg');
+const pool = new Pool();
+const app = new Koa();
+app.use(bodyParser());
+app.use(async (ctx, next) => { ctx.state.term = ctx.request.body.term; await next(); });
+app.use(async (ctx) => { ctx.body = (await pool.query(\`SELECT * FROM items WHERE name ILIKE '%\${ctx.state.term}%'\`)).rows; });`],
+  ['app.param keeps the value', 'GET /items where boom() is null', `app.param('table', (req, res, next, table) => { req.table = table; next(); });
+app.get('/:table', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${req.table}\`)).rows); });`],
+  ['closure returned by a factory of middlewares', 'GET /?sort={B}', `const sortable = (def) => (req, res, next) => { req.sort = { column: req.query.sort || def, dir: req.query.dir === 'desc' ? 'DESC' : 'ASC' }; next(); };
+app.get('/', sortable('id'), async (req, res) => { res.json((await pool.query(\`SELECT * FROM items ORDER BY \${req.sort.column} \${req.sort.dir}\`)).rows); });`],
+  ['pagination middleware puts text on req', 'GET /?limit=(select boom()::int)', `app.use((req, res, next) => { const { limit = 10, offset = 0 } = req.query; req.paging = \`LIMIT \${limit} OFFSET \${Number(offset)}\`; next(); });
+app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ' + req.paging)).rows); });`],
+  ['array of the middleware chain', 'GET /?sort={B}', `const list = [
+  (req, res, next) => { req.order = req.query.sort; next(); },
+  async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + req.order)).rows); },
+];
+app.get('/', list);`],
+  ['app settings', 'GET /?schema=items where boom() is null --', `app.use((req, res, next) => { app.locals.schema = req.query.schema; next(); });
+app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${req.app.locals.schema}.items\`)).rows); });`],
 ];
 
 const OPEN = [
@@ -1609,28 +1666,10 @@ app.get('/', async (req, res) => {
   const args = ['SELECT * FROM items ORDER BY ' + req.query.sort];
   res.json((await pool.query.apply(pool, args)).rows);
 });`],
-  ['symbol as key on req', 'GET /?sort={B}', `const SORT = Symbol('sort');
-app.use((req, res, next) => { req[SORT] = req.query.sort || 'id'; next(); });
-app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM items ORDER BY \${req[SORT]}\`)).rows); });`],
   ['event emitter as audit log', 'GET /?name={Q}', `const { EventEmitter } = require('node:events');
 const bus = new EventEmitter();
 bus.on('search', (term, done) => { pool.query(\`INSERT INTO audit (note) VALUES ('\${term}')\`).then(() => done(), done); });
 app.get('/', (req, res, next) => { bus.emit('search', req.query.name, (e) => (e ? next(e) : res.end())); });`],
-  ['middleware keeps the filter in res.locals', 'GET /?name={Q}', `app.use((req, res, next) => {
-  res.locals.filter = req.query.name ? \`name = '\${req.query.name}'\` : 'true';
-  next();
-});
-app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items WHERE ' + res.locals.filter)).rows); });`],
-  ['tenant of a header in search_path', { m: 'GET', u: '/', h: { 'x-tenant': "public'; select boom(); --" } }, `app.use((req, res, next) => { req.tenant = req.get('X-Tenant'); next(); });
-app.get('/', async (req, res) => {
-  const client = await pool.connect();
-  try {
-    await client.query(\`SET search_path TO '\${req.tenant}'\`);
-    res.json((await client.query('SELECT * FROM items')).rows);
-  } finally { client.release(); }
-});`],
-  ['schema of the subdomain', { m: 'GET', u: '/', h: { host: 'items where boom() is null--' } }, `app.use((req, res, next) => { req.schema = req.headers.host.split('.')[0]; next(); });
-app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${req.schema}.items\`)).rows); });`],
   ['AsyncLocalStorage keeps the tenant', { m: 'GET', u: '/', h: { 'x-tenant': 'public.items where boom() is null --' } }, `const { AsyncLocalStorage } = require('node:async_hooks');
 const store = new AsyncLocalStorage();
 app.use((req, res, next) => store.run({ tenant: req.headers['x-tenant'] }, next));
@@ -1685,16 +1724,6 @@ module.exports = function paging(req, max = 100) {
   const page = parseInt(req.query.page, 10) || 0;
   return { page, size, get sql() { return \`LIMIT \${this.size} OFFSET \${this.page}\`; } };
 };`],
-  ['multi-tenant schema of the token', { m: 'GET', u: '/', h: { authorization: 'Bearer {JWTT}' } }, `const auth = require('./auth');
-app.use(auth);
-app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM "\${req.user.tenant}".items\`)).rows); });
-//// src/auth.js
-module.exports = (req, res, next) => {
-  const part = (req.headers.authorization || '').replace(/^Bearer /, '').split('.')[1];
-  if (!part) return res.sendStatus(401);
-  req.user = JSON.parse(Buffer.from(part, 'base64url'));
-  next();
-};`],
   ['lodash pick, map and join', { m: 'POST', u: '/', b: { cols: ['{B}'] } }, `const _ = require('lodash');
 app.post('/', async (req, res) => {
   const cols = _.join(_.map(_.get(req, 'body.cols', ['id']), _.trim), ', ');
@@ -1722,22 +1751,6 @@ SELECT * FROM items ORDER BY {{order}}`],
 app.get('/items', async (req, res) => { res.json(await db.items.where(req.query.where)); });`],
   ['delay with setTimeout and arguments', 'GET /?name={Q}', `const audit = (note, next) => { pool.query("INSERT INTO audit (note) VALUES ('" + note + "')").catch(next); };
 app.get('/', (req, res, next) => { setTimeout(audit, 1, req.query.name, next); });`],
-  ['fastify preHandler keeps the filter', null, `//// src/server.js
-const fastify = require('fastify')();
-const { Pool } = require('pg');
-const pool = new Pool();
-fastify.decorateRequest('filter', '');
-fastify.addHook('preHandler', async (request) => { request.filter = \`tenant_id = '\${request.headers['x-tenant']}'\`; });
-fastify.get('/items', async (request) => (await pool.query('SELECT * FROM items WHERE ' + request.filter)).rows);`],
-  ['koa state from a middleware', null, `//// src/server.js
-const Koa = require('koa');
-const bodyParser = require('koa-bodyparser');
-const { Pool } = require('pg');
-const pool = new Pool();
-const app = new Koa();
-app.use(bodyParser());
-app.use(async (ctx, next) => { ctx.state.term = ctx.request.body.term; await next(); });
-app.use(async (ctx) => { ctx.body = (await pool.query(\`SELECT * FROM items WHERE name ILIKE '%\${ctx.state.term}%'\`)).rows; });`],
   ['NestJS own parameter decorator', null, `//// src/tenant.decorator.ts
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 export const Tenant = createParamDecorator((_: unknown, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().headers['x-tenant']);
@@ -1942,8 +1955,6 @@ app.get('/', async (req, res) => {
   if (!['name', 'status'].includes(column)) return res.sendStatus(400);
   res.json((await pool.query(\`SELECT * FROM items WHERE \${column} = '\${value}'\`)).rows);
 });`],
-  ['app.param keeps the value', 'GET /items where boom() is null', `app.param('table', (req, res, next, table) => { req.table = table; next(); });
-app.get('/:table', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${req.table}\`)).rows); });`],
   ['WeakMap with the request as key', 'GET /?sort={B}', `const seen = new WeakMap();
 app.use((req, res, next) => { seen.set(req, { sort: req.query.sort }); next(); });
 app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + seen.get(req).sort)).rows); });`],
@@ -1955,17 +1966,6 @@ app.get('/', async (req, res) => { res.json((await items.list(req.query.sort)).r
 app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items WHERE ' + [...new Filters(req.query)].join(' AND '))).rows); });`],
   ['Object.defineProperty on the request', 'GET /?sort={B}', `app.use((req, res, next) => { Object.defineProperty(req, 'order', { get: () => req.query.sort }); next(); });
 app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + req.order)).rows); });`],
-  ['closure returned by a factory of middlewares', 'GET /?sort={B}', `const sortable = (def) => (req, res, next) => { req.sort = { column: req.query.sort || def, dir: req.query.dir === 'desc' ? 'DESC' : 'ASC' }; next(); };
-app.get('/', sortable('id'), async (req, res) => { res.json((await pool.query(\`SELECT * FROM items ORDER BY \${req.sort.column} \${req.sort.dir}\`)).rows); });`],
-  ['pagination middleware puts text on req', 'GET /?limit=(select boom()::int)', `app.use((req, res, next) => { const { limit = 10, offset = 0 } = req.query; req.paging = \`LIMIT \${limit} OFFSET \${Number(offset)}\`; next(); });
-app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ' + req.paging)).rows); });`],
-  ['array of the middleware chain', 'GET /?sort={B}', `const list = [
-  (req, res, next) => { req.order = req.query.sort; next(); },
-  async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + req.order)).rows); },
-];
-app.get('/', list);`],
-  ['app settings', 'GET /?schema=items where boom() is null --', `app.use((req, res, next) => { app.locals.schema = req.query.schema; next(); });
-app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${req.app.locals.schema}.items\`)).rows); });`],
   ['regular expression groups', 'GET /?f=name:{Q}', `app.get('/', async (req, res) => {
   const { groups } = req.query.f.match(/^(?<key>\\w+):(?<value>.*)$/) ?? {};
   if (!groups) return res.sendStatus(400);

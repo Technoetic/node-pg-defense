@@ -2129,17 +2129,11 @@ const OPEN = new Set([
   'a list of names: the names that are not allowed are counted',
   'enums, switch and comparisons: switch that keeps the value in its cases',
   'functions and middleware that refuse: a function that returns an error text',
-  'functions and middleware that refuse: a middleware that answers 400',
-  'functions and middleware that refuse: a middleware with else',
-  'functions and middleware that refuse: a middleware made by a function',
-  'functions and middleware that refuse: a middleware passes the checked value on',
-  'functions and middleware that refuse: app.param checks the parameter',
   'functions and middleware that refuse: assert from node',
   'dates, UUIDs and generated names: dayjs format',
   'dates, UUIDs and generated names: moment format',
   'dates, UUIDs and generated names: date-fns format',
   'validation libraries: zod safeParse',
-  'validation libraries: zod in a middleware',
   'validation libraries: joi valid',
   'validation libraries: yup oneOf',
   'validation libraries: express-validator',
@@ -2165,7 +2159,6 @@ const OPEN = new Set([
   'shapes from public apps: zod coerce.number',
   'shapes from public apps: zod refine with a list',
   'shapes from public apps: a request helper returns the parsed query or an error',
-  'shapes from public apps: a middleware keeps the parsed query',
   'shapes from public apps: the default import of crypto',
   'shapes from public apps: the digits of an ISO time',
   'shapes from public apps: lower case after the other characters are gone',
@@ -2180,7 +2173,6 @@ const OPEN = new Set([
   'the same checks, written in other ways: the zod object is loose',
   'the same checks, written in other ways: zod catchall keeps the names that a sender adds',
   'shapes from public apps: the request helper returns the query as it came',
-  'shapes from public apps: the middleware passes the value on without a check',
 ]);
 
 const show = (sites) => sites.map((s) => `${s.level} ${s.file}:${s.line} ${s.value} (${s.source ?? s.origin}): ${s.reason}${s.note ? '; ' + s.note : ''}`).join('\n');

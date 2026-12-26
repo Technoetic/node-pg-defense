@@ -1,0 +1,390 @@
+=== a check in a factory of another file, a router with its own check
+--- src/mw.ts
+import type { Request, Response, NextFunction } from 'express';
+export const oneOf = (key: string, names: string[]) => (req: Request, res: Response, next: NextFunction) => {
+  const value = req.query[key];
+  if (typeof value !== 'string' || !names.includes(value)) { res.status(400).json({ error: key }); return; }
+  next();
+};
+--- src/items.ts
+import { Router } from 'express';
+import { Pool } from 'pg';
+import { oneOf } from './mw';
+const pool = new Pool();
+export const items = Router();
+items.get('/', oneOf('sort', ['id', 'name']), async (req, res) => {
+  res.json((await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)).rows); //> low | req.query.sort | ORDER BY
+});
+items.get('/raw', oneOf('order', ['id', 'name']), async (req, res) => {
+  res.json((await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)).rows); //> first | req.query.sort | ORDER BY
+});
+items.get('/dir', async (req, res) => {
+  res.json((await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)).rows); //> first | req.query.sort | ORDER BY
+});
+
+=== the parent router checks before it mounts the child
+--- app.js
+const express = require('express');
+const app = express();
+app.use('/a', (req, res, next) => (['id', 'name'].includes(req.query.sort) ? next() : res.sendStatus(400)), require('./child'));
+app.listen(3000);
+--- child.js
+const router = require('express').Router();
+const pool = new (require('pg').Pool)();
+router.get('/', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); }); //> low | req.query.sort | ORDER BY
+module.exports = router;
+
+=== the child is mounted a second time without the check
+--- app.js
+const express = require('express');
+const app = express();
+const child = require('./child');
+app.use('/a', (req, res, next) => (['id', 'name'].includes(req.query.sort) ? next() : res.sendStatus(400)), child);
+app.use('/b', child);
+app.listen(3000);
+--- child.js
+const router = require('express').Router();
+const pool = new (require('pg').Pool)();
+router.get('/', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); }); //> first | req.query.sort | ORDER BY
+module.exports = router;
+
+=== the check of the parent stands behind the mount
+--- app.js
+const express = require('express');
+const app = express();
+app.use('/a', require('./child'));
+app.use((req, res, next) => (['id', 'name'].includes(req.query.sort) ? next() : res.sendStatus(400)));
+--- child.js
+const router = require('express').Router();
+const pool = new (require('pg').Pool)();
+router.get('/', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); }); //> first | req.query.sort | ORDER BY
+module.exports = router;
+
+=== the path of the check covers the route or not
+--- a.js
+%app
+const check = (req, res, next) => { if (!/^[a-z]+$/.test(String(req.query.sort))) return res.sendStatus(400); return next(); };
+app.use('/api', check);
+app.get('/api/items', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); }); //> low | req.query.sort | ORDER BY
+app.get('/other', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); }); //> first | req.query.sort | ORDER BY
+
+=== app.all with a star, and a check on another verb
+--- a.js
+%app
+const check = (req, res, next) => { if (!['a', 'b'].includes(req.params.kind)) return res.sendStatus(400); next(); };
+const list = async (req, res) => { res.json(await pool.query('SELECT * FROM ' + req.params.kind)); }; //> low | req.params.kind | a table or schema name
+const list2 = async (req, res) => { res.json(await pool.query('SELECT * FROM ' + req.params.kind)); }; //> first | req.params.kind | a table or schema name
+const user = (req, res, next) => { if (!['a', 'b'].includes(req.query.who)) return res.sendStatus(400); next(); };
+app.all('/api/*', user);
+app.get('/k/:kind', check, list);
+app.post('/z/:kind', check);
+app.get('/z/:kind', list2);
+app.get('/api/x', async (req, res) => { res.json(await pool.query('SELECT * FROM ' + req.query.who)); }); //> low | req.query.who | a table or schema name
+
+=== a check that is only sometimes there
+--- a.js
+%app
+if (process.env.STRICT) app.use((req, res, next) => (['id', 'name'].includes(req.query.sort) ? next() : res.sendStatus(400)));
+app.get('/', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); }); //> first | req.query.sort | ORDER BY
+
+=== the return is missing behind the answer 400
+--- a.js
+%app
+app.get('/', (req, res, next) => { if (!['id', 'name'].includes(req.query.sort)) res.sendStatus(400); next(); }, async (req, res) => {
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); //> first | req.query.sort | ORDER BY
+});
+
+=== the ways to end a request with next()
+--- a.js
+%app
+const bad = (m) => Object.assign(new Error(m), { status: 400 });
+app.get('/a', (req, res, next) => { if (!['id', 'name'].includes(req.query.sort)) return next(new Error('sort')); next(); }, async (req, res) => {
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); //> low | req.query.sort | ORDER BY
+});
+app.get('/b', (req, res, next) => { if (!['id', 'name'].includes(req.query.sort)) next(bad('sort')); else next(); }, async (req, res) => {
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); //> low | req.query.sort | ORDER BY
+});
+app.get('/c', (req, res, next) => { try { if (!['id', 'name'].includes(req.query.sort)) throw new Error('sort'); next(); } catch (e) { next(e); } }, async (req, res) => {
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); //> low | req.query.sort | ORDER BY
+});
+app.get('/d', (req, res, next) => { next(['id', 'name'].includes(req.query.sort) ? undefined : 'route'); }, async (req, res) => {
+  res.json(await pool.query('SELECT * FROM t WHERE a = $1', [req.query.sort]));
+});
+app.get('/e', (req, res, next) => { const err = ['id', 'name'].includes(req.query.sort) ? null : new Error('sort'); if (err) return next(err); return next(); }, async (req, res) => {
+  res.json(await pool.query('SELECT * FROM t LIMIT 1'));
+});
+
+=== app.param checks the parameter, and only the one of this router
+--- a.js
+%app
+app.param('kind', (req, res, next, kind) => { if (!['a', 'b'].includes(kind)) return res.sendStatus(404); next(); });
+app.get('/k/:kind', async (req, res) => { res.json(await pool.query('SELECT * FROM ' + req.params.kind)); }); //> low | req.params.kind | a table or schema name
+app.get('/n/:name', async (req, res) => { res.json(await pool.query('SELECT * FROM ' + req.params.name)); }); //> first | req.params.name | a table or schema name
+const other = require('express').Router();
+other.get('/o/:kind', async (req, res) => { res.json(await pool.query('SELECT * FROM ' + req.params.kind)); }); //> first | req.params.kind | a table or schema name
+app.use('/other', other);
+
+=== a checked query is written back: Express 5 reads it again
+--- a.js
+%app
+app.use((req, res, next) => { if (!['id', 'name'].includes(req.query.sort)) req.query.sort = 'id'; next(); });
+app.get('/', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); }); //> first | req.query.sort | ORDER BY
+app.post('/', (req, res, next) => { req.body = { sort: ['id', 'name'].includes(req.body.sort) ? req.body.sort : 'id' }; next(); }, async (req, res) => {
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.body.sort)); //> low | req.body.sort | ORDER BY
+});
+
+=== a wrapper of another package around the handler
+--- a.js
+%app
+const asyncHandler = require('express-async-handler');
+const check = (req, res, next) => { if (!['id', 'name'].includes(req.query.sort)) return res.sendStatus(400); next(); };
+app.get('/', check, asyncHandler(async (req, res) => {
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); //> low | req.query.sort | ORDER BY
+}));
+app.get('/b', asyncHandler(async (req, res) => {
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); //> first | req.query.sort | ORDER BY
+}));
+module.exports.later = asyncHandler(async (req, res) => {
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); //> first | req.query.sort | ORDER BY
+});
+
+=== an own wrapper that catches errors
+--- wrap.js
+module.exports = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+--- a.js
+%app
+const wrap = require('./wrap');
+app.use(wrap(async (req, res, next) => { const row = await pool.query('SELECT 1 AS n'); if (!['id', 'name'].includes(req.query.sort)) return res.sendStatus(400); next(); }));
+app.get('/', wrap(async (req, res) => {
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); //> low | req.query.sort | ORDER BY
+}));
+
+=== values of a header in different places
+--- a.js
+%app
+const KEY = Symbol.for('tenant');
+app.use((req, res, next) => {
+  req.tenant = req.get('x-tenant');
+  res.locals.role = req.headers['x-role'];
+  req[KEY] = req.headers['x-key'];
+  req.ctx = { schema: req.headers['x-schema'], fixed: 'a' };
+  next();
+});
+app.get('/', async (req, res) => {
+  await pool.query(`SET search_path TO "${req.tenant}"`); //> first | req.tenant | a quoted name
+  await pool.query(`SET ROLE ${res.locals.role}`); //> first | res.locals.role | a SET list
+  await pool.query(`SELECT * FROM ${req[Symbol.for('tenant')]}.t`); //> first | req[Symbol.for("tenant")] | a table or schema name
+  await pool.query(`SELECT * FROM ${req.ctx.schema}.t`); //> first | req.ctx.schema | a table or schema name
+  await pool.query(`SELECT * FROM ${req.ctx.fixed}.t`);
+  await pool.query(`SELECT * FROM ${req.user.schema}.t`); //> check | req.user.schema | a table or schema name
+});
+
+=== a second middleware replaces the value of the first one
+--- a.js
+%app
+app.use((req, res, next) => { req.order = req.query.sort; next(); });
+app.use((req, res, next) => { req.order = ['id', 'name'].includes(req.order) ? req.order : 'id'; next(); });
+app.get('/', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.order)); }); //> low | req.order | ORDER BY
+
+=== the value is only sometimes set by the middleware
+--- a.js
+%app
+app.use((req, res, next) => { if (req.query.sort) { req.order = req.query.sort; return next(); } req.order = 'id'; next(); });
+app.get('/', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.order)); }); //> first | req.order | ORDER BY
+
+=== a verified token and a decoded one
+--- a.js
+%app
+const jwt = require('jsonwebtoken');
+app.get('/a', (req, res, next) => { req.user = jwt.verify(req.headers.authorization, process.env.SECRET); next(); }, async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM "${req.user.tenant}".t`)); //> check | req.user.tenant | a quoted name
+});
+
+=== koa with a check and a value in the state
+--- a.js
+const Koa = require('koa');
+const Router = require('@koa/router');
+const pool = new (require('pg').Pool)();
+const app = new Koa();
+const router = new Router();
+const check = async (ctx, next) => { if (!['id', 'name'].includes(ctx.query.sort)) { ctx.status = 400; return; } await next(); };
+router.use(async (ctx, next) => { ctx.state.schema = ctx.get('x-schema'); await next(); });
+router.get('/a', check, async (ctx) => { ctx.body = await pool.query('SELECT * FROM t ORDER BY ' + ctx.query.sort); }); //> low | ctx.query.sort | ORDER BY
+router.get('/b', async (ctx) => { ctx.body = await pool.query('SELECT * FROM t ORDER BY ' + ctx.query.sort); }); //> first | ctx.query.sort | ORDER BY
+router.get('/c', async (ctx) => { ctx.body = await pool.query(`SELECT * FROM ${ctx.state.schema}.t`); }); //> first | ctx.state.schema | a table or schema name
+app.use(router.routes());
+
+=== hono with a check, c.set and c.var
+--- a.ts
+import { Hono } from 'hono';
+import { Pool } from 'pg';
+const pool = new Pool();
+const app = new Hono();
+app.use('/a/*', async (c, next) => { if (!['id', 'name'].includes(c.req.query('sort') ?? '')) return c.text('no', 400); await next(); });
+app.use(async (c, next) => { c.set('schema', c.req.header('x-schema')); await next(); });
+app.get('/a/x', async (c) => c.json(await pool.query('SELECT * FROM t ORDER BY ' + c.req.query('sort')))); //> low | c.req.query("sort") | ORDER BY
+app.get('/b', async (c) => c.json(await pool.query('SELECT * FROM t ORDER BY ' + c.req.query('sort')))); //> first | c.req.query("sort") | ORDER BY
+app.get('/c', async (c) => c.json(await pool.query(`SELECT * FROM ${c.get('schema')}.t`))); //> first | c.get("schema") | a table or schema name
+app.get('/d', async (c) => c.json(await pool.query(`SELECT * FROM ${c.var.schema}.t`))); //> first | c.var.schema | a table or schema name
+export default app;
+
+=== a fastify hook checks, in its own context only
+--- a.js
+const fastify = require('fastify')();
+const pool = new (require('pg').Pool)();
+fastify.register(async (inner) => {
+  inner.addHook('preHandler', async (request, reply) => { if (!['id', 'name'].includes(request.query.sort)) return reply.code(400).send({ error: 'sort' }); });
+  inner.get('/in', async (request) => (await pool.query('SELECT * FROM t ORDER BY ' + request.query.sort)).rows); //> low | request.query.sort | ORDER BY
+});
+fastify.get('/out', async (request) => (await pool.query('SELECT * FROM t ORDER BY ' + request.query.sort)).rows); //> first | request.query.sort | ORDER BY
+
+=== fastify: a hook of the route, done() and an answer without a return
+--- a.js
+const fastify = require('fastify')();
+const pool = new (require('pg').Pool)();
+const check = (request, reply, done) => { if (!['id', 'name'].includes(request.query.sort)) { reply.code(400).send(); return; } done(); };
+const open = async (request, reply) => { if (!['id', 'name'].includes(request.query.sort)) request.log.warn('odd'); };
+const send = async (request, reply) => { if (!['id', 'name'].includes(request.query.sort)) { reply.code(400).send(); return; } };
+fastify.get('/a', { preHandler: check }, async (request) => (await pool.query('SELECT * FROM t ORDER BY ' + request.query.sort)).rows); //> low | request.query.sort | ORDER BY
+fastify.get('/b', { preHandler: [open] }, async (request) => (await pool.query('SELECT * FROM t ORDER BY ' + request.query.sort)).rows); //> first | request.query.sort | ORDER BY
+fastify.route({ method: 'GET', url: '/c', preHandler: [open, send], handler: async (request) => (await pool.query('SELECT * FROM t ORDER BY ' + request.query.sort)).rows }); //> low | request.query.sort | ORDER BY
+
+=== an application that is put together in a function, routers at the top of files
+--- app.js
+const express = require('express');
+const pool = new (require('pg').Pool)();
+const items = require('./items');
+function createApp() {
+  const app = express();
+  app.use((req, res, next) => { if (!['id', 'name'].includes(req.query.sort)) return res.sendStatus(400); next(); });
+  app.use('/items', items);
+  return app;
+}
+module.exports = { createApp };
+--- items.js
+const router = require('express').Router();
+const pool = new (require('pg').Pool)();
+router.get('/', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); }); //> low | req.query.sort | ORDER BY
+module.exports = router;
+
+=== a function that adds routes to the application it gets
+--- app.js
+const express = require('express');
+const app = express();
+app.use((req, res, next) => { req.order = req.query.sort; next(); });
+require('./routes')(app);
+app.listen(1);
+--- routes.js
+const pool = new (require('pg').Pool)();
+module.exports = (app) => {
+  app.get('/', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.order)); }); //> first | req.order | ORDER BY
+};
+
+=== the middleware reads SQL itself and is behind another one
+--- a.js
+%app
+app.use((req, res, next) => { req.token = req.headers['x-token']; next(); });
+app.use(async (req, res, next) => {
+  const { rows } = await pool.query(`SELECT * FROM users WHERE token = '${req.token}'`); //> first | req.token | a value between quotes
+  if (!rows.length) return res.sendStatus(401);
+  req.user = rows[0];
+  next();
+});
+app.get('/', async (req, res) => { res.json(await pool.query(`SELECT * FROM t WHERE owner = '${req.user.name}'`)); }); //> first | req.user.name | a value between quotes
+
+=== a class with middleware methods
+--- app.ts
+import express, { Express, Request, Response, NextFunction } from 'express';
+import { Pool } from 'pg';
+export class Server {
+  private readonly app: Express = express();
+  private readonly pool = new Pool();
+  constructor() { this.app.use(this.check); this.app.get('/', this.list.bind(this)); this.app.post('/', (req, res) => this.list(req, res)); }
+  private check(req: Request, res: Response, next: NextFunction) { if (!['id', 'name'].includes(String(req.query.sort))) { res.status(400).end(); return; } next(); }
+  private async list(req: Request, res: Response) { res.json(await this.pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); } //> low | req.query.sort | ORDER BY
+}
+new Server();
+
+=== the check of the parameter in app.use does not see the parameter
+--- a.js
+%app
+app.use((req, res, next) => { if (req.params.kind && !['a', 'b'].includes(req.params.kind)) return res.sendStatus(400); next(); });
+app.get('/:kind', async (req, res) => { res.json(await pool.query('SELECT * FROM ' + req.params.kind)); }); //> first | req.params.kind | a table or schema name
+app.use('/t/:tenant', (req, res, next) => { if (!['a', 'b'].includes(req.params.tenant)) return res.sendStatus(400); next(); });
+app.get('/t/:tenant/x', async (req, res) => { res.json(await pool.query('SELECT * FROM ' + req.params.tenant)); }); //> low | req.params.tenant | a table or schema name
+
+=== two handlers of one route and next in a callback
+--- a.js
+%app
+app.get('/', (req, res, next) => {
+  pool.query('SELECT 1', (err) => { if (err) return next(err); if (!['id', 'name'].includes(req.query.sort)) return res.sendStatus(400); req.order = req.query.sort; next(); });
+}, async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.order)); }); //> low | req.order | ORDER BY
+
+=== passport style: next goes to code of another package
+--- a.js
+%app
+const passport = require('passport');
+app.use((req, res, next) => { req.order = req.query.sort; passport.authenticate('jwt', { session: false })(req, res, next); });
+app.get('/', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.order)); }); //> first | req.order | ORDER BY
+
+=== a plugin of fastify-plugin adds its hook to the whole application
+--- plugins/tenant.js
+const fp = require('fastify-plugin');
+module.exports = fp(async function (fastify, opts) {
+  fastify.decorateRequest('schema', '');
+  fastify.addHook('onRequest', async (request, reply) => { request.schema = request.headers['x-schema']; });
+}, { name: 'tenant' });
+--- app.js
+const fastify = require('fastify')();
+const pool = new (require('pg').Pool)();
+fastify.register(require('./plugins/tenant'));
+fastify.register(async (inner, opts) => {
+  inner.get('/a', async (request) => (await pool.query(`SELECT * FROM ${request.schema}.t`)).rows); //> first | request.schema | a table or schema name
+}, { prefix: '/v1' });
+fastify.listen({ port: 1 });
+
+=== the setting of the application, the same middleware twice, and a router that only holds middlewares
+--- a.js
+%app
+const express = require('express');
+app.set('schema', process.env.APP_SCHEMA);
+const pre = express.Router();
+const only = (key) => (req, res, next) => { if (!['id', 'name'].includes(req.query[key])) return res.sendStatus(400); next(); };
+pre.use(only('sort'));
+pre.use(only('order'));
+app.use(pre);
+app.get('/', async (req, res) => {
+  await pool.query(`SELECT * FROM ${req.app.get('schema')}.t ORDER BY ${req.query.sort}, ${req.query.order}, ${req.query.third}`); //> low | req.app.get("schema") | a table or schema name ;; low | req.query.sort | ORDER BY ;; low | req.query.order | ORDER BY ;; first | req.query.third | ORDER BY
+});
+
+=== NestJS style and own middleware objects stay as they were
+--- a.js
+%app
+const mw = { handle(req, res, next) { req.order = req.query.sort; next(); } };
+app.use(mw.handle);
+app.route('/x').all((req, res, next) => { if (!['id', 'name'].includes(req.query.sort)) return res.sendStatus(400); next(); }).get(async (req, res) => {
+  await pool.query('SELECT * FROM t ORDER BY ' + req.order); //> low | req.order | ORDER BY
+}).post(async (req, res) => { await pool.query('SELECT * FROM t ORDER BY ' + req.query.dir); }); //> first | req.query.dir | ORDER BY
+
+=== many middlewares that go on in two places each
+--- a.js
+%app
+const m = (key) => (req, res, next) => { if (req.query[key]) { req[key] = req.query[key]; return next(); } next(); };
+app.use(m('a'), m('b'), m('c'), m('d'), m('e'), m('f'), m('g'), m('h'), m('i'), m('j'));
+app.get('/', async (req, res) => { await pool.query('SELECT * FROM t ORDER BY ' + req.j); }); //> first | req.j | ORDER BY
+
+=== the last of many middlewares checks
+--- a.js
+%app
+const m = (key) => (req, res, next) => { if (req.query[key]) { req[key] = req.query[key]; return next(); } next(); };
+app.use(m('a'), m('b'), m('c'), m('d'), m('e'), m('f'), m('g'), m('h'), m('i'), m('j'));
+app.use((req, res, next) => { if (!['id', 'name'].includes(req.query.sort)) return res.sendStatus(400); next(); });
+app.get('/', async (req, res) => { await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort + req.query.dir); }); //> low | req.query.sort | ORDER BY ;; first | req.query.dir | ORDER BY
+
+=== many middlewares, and the last way of the first one leaves a value of the request
+--- a.js
+%app
+const m = (key) => (req, res, next) => { if (!req.query[key]) return next(); if (key === 'a') req.pick = 'x'; next(); };
+app.use(m('a'), m('b'), m('c'), m('d'), m('e'), m('f'), m('g'), m('h'), m('i'), m('j'));
+app.use((req, res, next) => { if (req.query.k) return next(); if (req.query.l) return next(); if (req.query.m) return next(); if (req.query.n) return next(); if (req.query.o) return next(); req.pick = req.query.p; next(); });
+app.get('/', async (req, res) => { await pool.query('SELECT * FROM t ORDER BY ' + req.pick); }); //> first | req.pick | ORDER BY
