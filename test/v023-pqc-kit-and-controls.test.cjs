@@ -211,6 +211,7 @@ test('v0.23.0: lib/pqc-kit.cjs native PQC operations (or graceful unsupported-ru
   const okDir = await pqcKit.verifyKeyDirectoryEntry(dirSigner.publicKey, signedEntry, {
     tenantId: 'tenant-42',
     keyId: 'key-2026-12',
+    publicKey: kpA.publicBundle,
     publicKeyFingerprint: kpA.publicBundle.publicKeyFingerprint,
     nowMs: Date.parse('2026-12-16T00:00:00Z'),
   });
@@ -218,10 +219,14 @@ test('v0.23.0: lib/pqc-kit.cjs native PQC operations (or graceful unsupported-ru
   const badTenant = await pqcKit.verifyKeyDirectoryEntry(
     dirSigner.publicKey,
     { ...signedEntry, tenantId: 'attacker' },
-    { tenantId: 'attacker', nowMs: Date.parse('2026-12-16T00:00:00Z') },
+    { tenantId: 'attacker', keyId: 'key-2026-12', publicKey: kpA.publicBundle, nowMs: Date.parse('2026-12-16T00:00:00Z') },
   );
   assert.equal(badTenant.ok, false);
+  assert.equal(badTenant.reason, 'invalid_signature');
   const expiredDir = await pqcKit.verifyKeyDirectoryEntry(dirSigner.publicKey, signedEntry, {
+    tenantId: 'tenant-42',
+    keyId: 'key-2026-12',
+    publicKey: kpA.publicBundle,
     nowMs: Date.parse('2028-01-01T00:00:00Z'),
   });
   assert.equal(expiredDir.ok, false);
@@ -650,6 +655,8 @@ test('v0.23.0: independent audit regressions (MAJOR-1..4, MINOR-1..6)', async (t
     });
     const nanCheck = await pqcKit.verifyKeyDirectoryEntry(dirSigner.publicKey, expiredEntry, {
       tenantId: 't1',
+      keyId: 'k1',
+      publicKey: kp.publicBundle,
       nowMs: Number.NaN,
     });
     assert.equal(nanCheck.ok, false);

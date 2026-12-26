@@ -857,11 +857,15 @@ async function verifyPqcKitRuntime() {
     variant: 'X25519MLKEM768',
     publicKeyFingerprint: kp768.publicBundle.publicKeyFingerprint,
   });
-  const dirOk = (await pqcKit.verifyKeyDirectoryEntry(dirKey.publicKey, signedDir, { tenantId: 't1', keyId: 'k1' })).ok;
-  const dirForgedRejected = !(
-    await pqcKit.verifyKeyDirectoryEntry(dirKey.publicKey, { ...signedDir, tenantId: 'evil' }, { tenantId: 'evil' })
-  ).ok;
-  const control72Ok = pairMatchOk && pairMismatchRejected && dirOk && dirForgedRejected;
+  const dirExpected = { tenantId: 't1', keyId: 'k1', publicKey: kp768.publicBundle };
+  const dirReason = async (entry, extra) =>
+    (await pqcKit.verifyKeyDirectoryEntry(dirKey.publicKey, entry, { ...dirExpected, ...extra })).reason;
+  const dirOk = (await pqcKit.verifyKeyDirectoryEntry(dirKey.publicKey, signedDir, dirExpected)).ok;
+  // The exact reasons matter: a missing option would also give ok:false and prove nothing.
+  const dirForgedRejected = (await dirReason({ ...signedDir, tenantId: 'evil' }, { tenantId: 'evil' })) === 'invalid_signature';
+  const swappedKeys = { ...kp768.publicBundle, mlkemPublicKey: kpOther.publicKey };
+  const dirSwappedKeyRejected = (await dirReason(signedDir, { publicKey: swappedKeys })) === 'fingerprint_mismatch';
+  const control72Ok = pairMatchOk && pairMismatchRejected && dirOk && dirForgedRejected && dirSwappedKeyRejected;
 
   // 5. Control 73: Hedged ML-DSA (ePrint 2025/904) + deterministic mode rejection + sign-then-verify.
   const hedgeMsg = Buffer.from('node-pg-defense-hedged-probe', 'utf8');

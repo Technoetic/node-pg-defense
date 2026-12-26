@@ -166,3 +166,137 @@ test('a backup dated with a Date object still opens after JSON storage', needsNa
 function fromJson(text) {
   return JSON.parse(text, (key, value) => (value && value.type === 'Buffer' && Array.isArray(value.data) ? Buffer.from(value.data) : value));
 }
+
+const DIRECTORY_CONTEXT = 'node-pg-defense/key-directory/v1';
+
+async function directorySetup() {
+  const signer = crypto.generateKeyPairSync('ml-dsa-65');
+  const kp = await kit.generateHybridKemKeyPair();
+  const entry = (extra) => kit.signKeyDirectoryEntry(signer.privateKey, {
+    tenantId: 'acme', keyId: 'kek-1', variant: kp.variant, publicKeyFingerprint: kit.keyFingerprintSha256(kp.publicBundle), ...extra,
+  });
+  const check = (signed, extra) => kit.verifyKeyDirectoryEntry(signer.publicKey, signed, {
+    tenantId: 'acme', keyId: 'kek-1', publicKey: kp.publicBundle, ...extra,
+  });
+  return { signer, kp, entry, check };
+}
+
+test('a directory entry is only accepted for the key that will really be used', needsNative, async () => {
+  const { signer, kp, entry, check } = await directorySetup();
+  const signed = await entry();
+  assert.deepEqual(await check(signed), { ok: true, reason: null });
+
+  const reasonOf = async (...args) => {
+    const result = await check(...args);
+    assert.equal(result.ok, false);
+    return result.reason;
+  };
+  // Each of these three was optional, and an entry for any tenant and any key was accepted without them.
+  for (const none of [undefined, null, '', '  ', {}]) {
+    assert.equal(await reasonOf(signed, { tenantId: none }), 'expected_tenant_required');
+    assert.equal(await reasonOf(signed, { keyId: none }), 'expected_key_id_required');
+    assert.equal(await reasonOf(signed, { publicKey: none }), 'public_key_required');
+  }
+  assert.equal((await kit.verifyKeyDirectoryEntry(signer.publicKey, signed)).reason, 'expected_tenant_required');
+  assert.equal((await kit.verifyKeyDirectoryEntry(signer.publicKey, signed, null)).reason, 'expected_tenant_required');
+  assert.equal(await reasonOf(signed, { publicKey: kp.mlkem.privateKey }), 'public_key_required');
+
+  // An attacker who swaps the keys also swaps the fingerprint text that travels with them.
+  const attacker = await kit.generateHybridKemKeyPair();
+  const swapped = { ...attacker.publicBundle, publicKeyFingerprint: kp.publicBundle.publicKeyFingerprint };
+  assert.equal(await reasonOf(signed, { publicKey: swapped }), 'fingerprint_mismatch');
+  assert.equal(await reasonOf(signed, { publicKey: swapped, publicKeyFingerprint: kp.publicBundle.publicKeyFingerprint }), 'fingerprint_mismatch');
+  const halfSwapped = { ...kp.publicBundle, x25519PublicKey: attacker.x25519.publicKey };
+  assert.equal(await reasonOf(signed, { publicKey: halfSwapped }), 'fingerprint_mismatch');
+  assert.equal(await reasonOf(signed, { publicKeyFingerprint: 'ff' }), 'fingerprint_mismatch');
+
+  assert.equal(await reasonOf(signed, { tenantId: 'other' }), 'tenant_mismatch');
+  assert.equal(await reasonOf(signed, { keyId: 'other' }), 'key_id_mismatch');
+  assert.equal(await reasonOf(signed, { variant: 'X25519MLKEM1024' }), 'variant_mismatch');
+  assert.equal(await reasonOf(await entry({ variant: 'X25519MLKEM1024' })), 'variant_mismatch');
+  assert.equal(await reasonOf({ ...signed, tenantId: 'other' }, { tenantId: 'other' }), 'invalid_signature');
+  assert.equal(await reasonOf({ ...signed, signatureB64: undefined }), 'missing_signature');
+  const stranger = crypto.generateKeyPairSync('ml-dsa-65');
+  const foreign = await kit.verifyKeyDirectoryEntry(stranger.publicKey, signed, { tenantId: 'acme', keyId: 'kek-1', publicKey: kp.publicBundle });
+  assert.equal(foreign.reason, 'invalid_signature');
+});
+
+test('directory entries work for a single KEM key, number ids and stored dates', needsNative, async () => {
+  const { signer, kp, entry, check } = await directorySetup();
+  const mlkem = kp.mlkem.publicKey;
+  const single = await entry({ variant: 'ML-KEM-768', publicKeyFingerprint: kit.keyFingerprintSha256(mlkem), tenantId: 7 });
+  assert.deepEqual(await check(single, { publicKey: mlkem, tenantId: 7 }), { ok: true, reason: null });
+  assert.deepEqual(await check(single, { publicKey: mlkem, tenantId: '7' }), { ok: true, reason: null });
+  // The same raw bytes under another key type are another key.
+  const wrongType = await entry({ variant: 'ML-KEM-1024', publicKeyFingerprint: kit.keyFingerprintSha256(mlkem) });
+  assert.equal((await check(wrongType, { publicKey: mlkem })).reason, 'variant_mismatch');
+
+  const issuedAt = new Date('2026-12-01T00:00:00.000Z');
+  const expiresAt = new Date('2027-03-01T00:00:00.000Z');
+  const nowMs = Date.parse('2026-12-16T00:00:00Z');
+  const dated = await entry({ issuedAt, expiresAt });
+  assert.equal((await check(JSON.parse(JSON.stringify(dated)), { nowMs })).ok, true, 'Date objects survive JSON storage');
+  await assert.rejects(entry({ issuedAt: 'not a date' }), hasCode('PQC_INVALID_INPUT', /^issuedAt /));
+  await assert.rejects(entry({ expiresAt: new Date(Number.NaN) }), hasCode('PQC_INVALID_INPUT', /^expiresAt /));
+
+  // Entries that v0.31.0 signed: the signed bytes are this exact JSON text.
+  const fingerprint = kp.publicBundle.publicKeyFingerprint;
+  const oldText = '{"schema":"node-pg-defense/recipient-key-dir/v1","tenantId":"acme","keyId":"kek-1","variant":"X25519MLKEM768",' +
+    `"publicKeyFingerprint":"${fingerprint}","issuedAt":"2026-12-01T00:00:00Z","expiresAt":"2027-03-01T00:00:00Z"}`;
+  const oldSignature = await kit.signPqAsync(signer.privateKey, oldText, { context: DIRECTORY_CONTEXT });
+  const { schema, ...oldFields } = JSON.parse(oldText);
+  assert.equal(schema, 'node-pg-defense/recipient-key-dir/v1');
+  assert.equal((await check({ ...oldFields, signatureB64: oldSignature.toString('base64') }, { nowMs })).ok, true);
+});
+
+test('directory entries from the future are refused beyond five minutes of clock skew', needsNative, async () => {
+  const { entry, check } = await directorySetup();
+  const nowMs = Date.parse('2026-12-16T00:00:00Z');
+  const issuedIn = async (minutes) => check(
+    await entry({ issuedAt: new Date(nowMs + minutes * 60_000), expiresAt: new Date(nowMs + 86_400_000) }), { nowMs },
+  );
+  assert.equal((await issuedIn(-1)).ok, true);
+  assert.equal((await issuedIn(5)).ok, true);
+  assert.equal((await issuedIn(6)).reason, 'issued_in_future');
+  const farFuture = await entry({ issuedAt: '2099-01-01T00:00:00Z', expiresAt: '2099-02-01T00:00:00Z' });
+  assert.equal((await check(farFuture)).reason, 'issued_in_future');
+  assert.equal((await check(await entry(), { nowMs: null })).ok, false);
+  assert.equal((await check(await entry(), { nowMs: Number.NaN })).reason, 'expired_entry');
+});
+
+test('wrapTenantDekForDirectoryEntry names a missing field on every runtime', async () => {
+  for (const [field, options] of [
+    ['tenantId', undefined], ['tenantId', { epoch: 1, keyId: 'k' }], ['epoch', { tenantId: 'a', keyId: 'k' }], ['keyId', { tenantId: 'a', epoch: 1 }],
+  ]) {
+    await assert.rejects(kit.wrapTenantDekForDirectoryEntry(options), hasCode('PQC_INVALID_INPUT', new RegExp('^' + field + ' ')));
+  }
+});
+
+test('wrapTenantDekForDirectoryEntry encrypts to the key it checked', needsNative, async () => {
+  const { signer, kp, entry } = await directorySetup();
+  const attacker = await kit.generateHybridKemKeyPair();
+  const dek = crypto.randomBytes(32);
+  const binding = { tenantId: 'acme', epoch: '2026-12', keyId: 'kek-1' };
+  const call = async (extra) => kit.wrapTenantDekForDirectoryEntry({
+    directoryVerifyPublicKey: signer.publicKey, signedEntry: await entry(), recipientPublicBundle: kp.publicBundle, dek, ...binding, ...extra,
+  });
+  const wrapped = await call();
+  assert.deepEqual(Object.keys(wrapped), ['encapsulation', 'wrapped']);
+  assert.ok(kit.unwrapTenantDek(kp.privateBundle, wrapped, binding).equals(dek));
+
+  const refused = (reason) => (e) => hasCode('PQC_DIRECTORY_REJECTED', new RegExp(reason))(e) && e.reason === reason;
+  await assert.rejects(call({ recipientPublicBundle: attacker.publicBundle }), refused('fingerprint_mismatch'));
+  await assert.rejects(call({ recipientPublicBundle: undefined }), refused('public_key_required'));
+  await assert.rejects(call({ tenantId: 'other' }), refused('tenant_mismatch'));
+  await assert.rejects(call({ signedEntry: undefined }), refused('missing_signature'));
+  await assert.rejects(call({ directoryVerifyPublicKey: undefined }), refused('invalid_signature'));
+  await assert.rejects(call({ nowMs: Date.parse('2099-01-01T00:00:00Z') }), refused('expired_entry'));
+
+  // The caller's object changes while the signature check is still running.
+  const moving = { ...kp.publicBundle };
+  const pending = kit.wrapTenantDekForDirectoryEntry({
+    directoryVerifyPublicKey: signer.publicKey, signedEntry: await entry(), recipientPublicBundle: moving, dek, ...binding,
+  });
+  Object.assign(moving, attacker.publicBundle);
+  assert.ok(kit.unwrapTenantDek(kp.privateBundle, await pending, binding).equals(dek));
+});
