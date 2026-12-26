@@ -15,17 +15,22 @@ const { runParityChecks } = require('../scripts/check-doc-parity.cjs');
 
 const root = path.resolve(__dirname, '..');
 
-test('vendored acorn.cjs matches the SHA-256 recorded in vendor/README.md', () => {
+test('the vendored parsers match the SHA-256 recorded in vendor/README.md', () => {
   const readme = fs.readFileSync(path.join(root, 'vendor', 'README.md'), 'utf8');
-  const match = readme.match(/Bundled file SHA-256 `([a-f0-9]{64})`/);
-  assert.ok(match, 'vendor/README.md must declare a 64-hex SHA-256 digest');
-  const actual = crypto
-    .createHash('sha256')
-    .update(fs.readFileSync(path.join(root, 'vendor', 'acorn.cjs')))
-    .digest('hex');
-  assert.equal(actual, match[1]);
-  const license = fs.readFileSync(path.join(root, 'vendor', 'ACORN-LICENSE'), 'utf8');
-  assert.ok(license.length > 100 && /MIT/i.test(license));
+  const bundled = { 'acorn.cjs': 'ACORN-LICENSE', 'babel-parser.cjs': 'BABEL-PARSER-LICENSE' };
+  for (const [file, licenseFile] of Object.entries(bundled)) {
+    const section = readme.slice(readme.indexOf('`' + file + '` is the unmodified'));
+    const match = section.match(/Bundled file SHA-256 `([a-f0-9]{64})`/);
+    assert.ok(match, 'vendor/README.md must declare a 64-hex SHA-256 digest of ' + file);
+    const actual = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(path.join(root, 'vendor', file)))
+      .digest('hex');
+    assert.equal(actual, match[1], file);
+    const license = fs.readFileSync(path.join(root, 'vendor', licenseFile), 'utf8');
+    assert.ok(license.length > 100 && /MIT/i.test(license), licenseFile);
+  }
+  assert.deepEqual(fs.readdirSync(path.join(root, 'vendor')).sort(), ['README.md', ...Object.entries(bundled).flat()].sort());
 });
 
 test('repository text files contain zero Trojan Source Bidi or dangerous invisible Unicode controls', () => {
@@ -42,10 +47,9 @@ test('repository text files contain zero Trojan Source Bidi or dangerous invisib
         continue;
       }
       if (!entry.isFile()) continue;
-      if (!textExt.test(entry.name) && entry.name !== 'LICENSE' && entry.name !== 'ACORN-LICENSE')
-        continue;
+      if (!textExt.test(entry.name) && !/(?:^|-)LICENSE$/.test(entry.name)) continue;
       const rel = path.relative(root, full).replace(/\\/g, '/');
-      if (rel === 'vendor/acorn.cjs') continue;
+      if (rel === 'vendor/acorn.cjs' || rel === 'vendor/babel-parser.cjs') continue;
       const content = fs.readFileSync(full, 'utf8');
       const found = scanInvisibleUnicode(content);
       if (found.length) hits.push({ file: rel, lines: found.map((h) => h.line) });

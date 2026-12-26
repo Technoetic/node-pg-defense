@@ -179,13 +179,16 @@ test('check loads only this repository and the listed built-ins, and nothing fro
   }
 });
 
-test('the bundled parser is loaded by lib/js-parse.cjs and by nothing else', (t) => {
+test('each bundled parser is loaded by one module and by nothing else', (t) => {
   const project = inspectedProject(t);
   const run = runRecorded(t, [cli, 'check', '--project', project, '--json']);
   assert.equal(run.child.status, 0, run.child.stderr);
-  const acorn = path.join(root, 'vendor', 'acorn.cjs');
-  assert.ok(run.files.has(acorn), 'the parser was not loaded, so this run shows nothing about it');
-  assert.deepEqual([...run.parents.get(acorn)].map(repoPath), ['lib/js-parse.cjs']);
+  // The automatic edit rests on acorn alone, so the parser that repairs errors stays out of its way.
+  for (const [parser, loader] of [['acorn.cjs', 'lib/js-parse.cjs'], ['babel-parser.cjs', 'lib/sites/parse.cjs']]) {
+    const file = path.join(root, 'vendor', parser);
+    assert.ok(run.files.has(file), parser + ' was not loaded, so this run shows nothing about it');
+    assert.deepEqual([...run.parents.get(file)].map(repoPath), [loader]);
+  }
 });
 
 test('the record shows the loads and calls that reading package.json cannot', (t) => {
