@@ -40,6 +40,13 @@ const ALLOWED_BUILTINS = new Set([
   'node:vm',
 ]);
 
+// The modules that make the list of SQL places.
+const SITE_MODULES = [
+  'lib/sql-sites.cjs', 'lib/site-findings.cjs', 'lib/test-file.cjs',
+  'lib/sites/project.cjs', 'lib/sites/parse.cjs', 'lib/sites/values.cjs', 'lib/sites/interp.cjs',
+  'lib/sites/library.cjs', 'lib/sites/text-safety.cjs', 'lib/sites/judge.cjs', 'lib/sites/plpgsql.cjs',
+];
+
 // Runs inside the child before the command. The tests write it to a temporary directory,
 // because node --test runs every .cjs file under test/ as a test.
 const RECORDER = `'use strict';
@@ -174,9 +181,13 @@ test('check loads only this repository and the listed built-ins, and nothing fro
   assert.deepEqual(violations(run, project), []);
 
   const loaded = [...run.files].map(repoPath);
-  for (const expected of ['scripts/pg-defense.cjs', 'lib/controls.cjs', 'lib/workspace.cjs']) {
+  for (const expected of ['scripts/pg-defense.cjs', 'lib/controls.cjs', 'lib/workspace.cjs', ...SITE_MODULES]) {
     assert.ok(loaded.includes(expected), 'the record is missing ' + expected);
   }
+  // A reader of SECURITY.md has to find every module that reads the inspected files.
+  const policy = fs.readFileSync(path.join(root, 'SECURITY.md'), 'utf8');
+  assert.deepEqual(loaded.filter((file) => /^(?:lib|vendor)\//.test(file) && !policy.includes('`' + file + '`')), []);
+  assert.deepEqual(loaded.filter((file) => file.startsWith('lib/sites/')).sort(), SITE_MODULES.filter((file) => file.startsWith('lib/sites/')).sort());
 });
 
 test('each bundled parser is loaded by one module and by nothing else', (t) => {
