@@ -419,3 +419,96 @@ app.get('/', async (req, res) => {
   if (error) return res.end(error);
   await pool.query('SELECT * FROM t ORDER BY ' + column); //> low | column | ORDER BY
 });
+
+=== two parts of one split value, one of them checked
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const [col, dir] = req.query.sort.split(':');
+  if (!['a', 'b'].includes(col)) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${col} ${dir}`); //> low | col | ORDER BY ;; first | dir | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort.replace(':', ' ')}`); //> first | req.query.sort.replace(...) | ORDER BY
+});
+
+=== two items of one list, one of them checked
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const p = req.query.sort.split(' ');
+  if (!['a', 'b'].includes(p[0])) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + p[0] + ' ' + p[1]); //> low | p[0] | ORDER BY ;; first | p[1] | ORDER BY
+});
+
+=== two objects of one list, one of them checked
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const [first, second] = req.body.items;
+  if (!/^\w+$/.test(first.name)) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + second.name); //> first | second.name | ORDER BY
+});
+
+=== two results of find(), one of them checked
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const a = req.body.find((x) => x.k === 1), b = req.body.find((x) => x.k === 2);
+  if (!/^\w+$/.test(a.name)) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + b.name); //> first | b.name | ORDER BY
+});
+
+=== the first item is checked and all are used
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const parts = req.query.s.split(',').map((x) => x.trim());
+  if (!['a', 'b'].includes(parts[0])) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + parts.join(', ')); //> first | parts | ORDER BY
+});
+
+=== every element is checked, or only some of them
+--- a.js
+%app
+const LIST = ['name', 'id'];
+app.get('/', async (req, res) => {
+  const all = req.query.a.split(',');
+  if (!all.every((x) => LIST.includes(x))) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + all[1] + ', ' + all.join(', ')); //> low | all[1] | ORDER BY ;; low | all | ORDER BY
+  const [first, ...more] = req.query.b.split(',');
+  if (more.some((x) => !LIST.includes(x))) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + first + ', ' + more.join(', ')); //> first | first | ORDER BY ;; low | more | ORDER BY
+  const queue = req.query.c.split(':');
+  const column = queue.shift();
+  const direction = queue.shift();
+  if (!LIST.includes(column)) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + column + ' ' + direction); //> low | column | ORDER BY ;; first | direction | ORDER BY
+});
+
+=== a field of every object is checked, or a field of the one that was found
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const { items, others } = req.body;
+  if (!items.every((x) => /^\w+$/.test(x.name))) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + items[0].name + ' ' + items[0].dir); //> low | items[0].name | ORDER BY ;; first | items[0].dir | ORDER BY
+  const hit = others.find((x) => x.id === 1 && /^\w+$/.test(x.name));
+  if (!hit) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + hit.name + ', ' + others[0].name); //> low | hit.name | ORDER BY ;; first | others[0].name | ORDER BY
+});
+
+=== the parts of a value come from a helper in another file
+--- order.ts
+const SORTS = ['name', 'price'] as const;
+export function parseSort(raw: string): { column: string; direction: string; safe: string } {
+  const [column, direction] = raw.split('.') as [string, string];
+  if (!SORTS.includes(column as any)) throw new Error('bad sort');
+  return { column, direction, safe: direction === 'desc' ? 'DESC' : 'ASC' };
+}
+--- a.ts
+%app
+import { parseSort } from './order';
+app.get('/', async (req, res) => {
+  const { column, direction, safe } = parseSort(req.query.sort as string);
+  await pool.query('SELECT * FROM t ORDER BY ' + column + ' ' + safe); //> low | column | ORDER BY
+  await pool.query('SELECT * FROM t ORDER BY ' + column + ' ' + direction); //> low | column | ORDER BY ;; first | direction | ORDER BY
+});

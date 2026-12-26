@@ -1574,6 +1574,48 @@ app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM ite
   const { currency } = await r.json();
   res.json((await pool.query(\`SELECT * FROM rates WHERE currency = '\${currency}'\`)).rows);
 });`, 'check'],
+  ['checks the first of several', 'GET /?sort=id&sort=(select boom())', `const ALLOWED = ['id', 'name'];
+app.get('/', async (req, res) => {
+  const list = [].concat(req.query.sort);
+  if (!ALLOWED.includes(list[0])) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${list.join(', ')}\`)).rows);
+});`],
+  ['first element is checked and the list is used', 'GET /?ids=1&ids=2) or (boom() is null', `app.get('/', async (req, res) => {
+  const ids = [req.query.ids].flat();
+  if (!/^\\d+$/.test(ids[0])) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items WHERE id IN (\${ids.join(',')})\`)).rows);
+});`],
+  ['the last of the parts is checked', 'GET /?order=(select boom()),name', `app.get('/', async (req, res) => {
+  const parts = req.query.order.split(',');
+  const last = parts.at(-1);
+  if (last !== 'name') return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${parts.join(', ')}\`)).rows);
+});`],
+  ['column of a lookup with the direction left open', 'GET /?sort=name:asc,{B}', `const COLS = { name: 'name', price: 'price' };
+app.get('/', async (req, res) => {
+  const [key, dir] = req.query.sort.split(':');
+  const col = COLS[key];
+  if (!col) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${col} \${dir}\`)).rows);
+});`],
+  ['field and direction from one split', 'GET /?sort=name_(select boom())', `const FIELDS = ['id', 'name'];
+app.get('/', async (req, res) => {
+  const [field, dir = 'asc'] = req.query.sort.split('_');
+  if (!FIELDS.includes(field)) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${field}, \${dir}\`)).rows);
+});`],
+  ['field, operator and value from one split', "GET /?filter=name:=:'||boom()||'", `const FIELDS = new Set(['id', 'name']);
+const OPS = new Set(['=', '<', '>']);
+app.get('/', async (req, res) => {
+  const [field, op, value] = req.query.filter.split(':');
+  if (!FIELDS.has(field) || !OPS.has(op)) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items WHERE \${field} \${op} '\${value}'\`)).rows);
+});`],
+  ['tuple of the body', { m: 'POST', u: '/', b: ['name', '{Q}'] }, `app.post('/', async (req, res) => {
+  const [column, value] = req.body;
+  if (!['name', 'status'].includes(column)) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items WHERE \${column} = '\${value}'\`)).rows);
+});`],
 ];
 
 const OPEN = [
@@ -1652,12 +1694,6 @@ app.get('/', async (req, res) => {
   const { sort } = req.query;
   if (!isColumn(sort)) return res.sendStatus(400);
   res.json((await pool.query(\`SELECT * FROM items ORDER BY \${sort}\`)).rows);
-});`],
-  ['checks the first of several', 'GET /?sort=id&sort=(select boom())', `const ALLOWED = ['id', 'name'];
-app.get('/', async (req, res) => {
-  const list = [].concat(req.query.sort);
-  if (!ALLOWED.includes(list[0])) return res.sendStatus(400);
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${list.join(', ')}\`)).rows);
 });`],
   ['knex raw inside where of a modifier', 'GET /?name={Q}', KNEX + `const byName = (qb, name) => { if (name) qb.whereRaw(\`lower(name) = lower('\${name}')\`); };
 app.get('/', async (req, res) => { res.json(await knex('items').modify(byName, req.query.name)); });`],
@@ -1847,24 +1883,6 @@ app.get('/', async (req, res) => {
   const cols = req.query.cols.split(',').filter(async (c) => await known(c));
   res.json((await pool.query(\`SELECT \${cols.join(', ')} FROM items\`)).rows);
 });`],
-  ['first element is checked and the list is used', 'GET /?ids=1&ids=2) or (boom() is null', `app.get('/', async (req, res) => {
-  const ids = [req.query.ids].flat();
-  if (!/^\\d+$/.test(ids[0])) return res.sendStatus(400);
-  res.json((await pool.query(\`SELECT * FROM items WHERE id IN (\${ids.join(',')})\`)).rows);
-});`],
-  ['the last of the parts is checked', 'GET /?order=(select boom()),name', `app.get('/', async (req, res) => {
-  const parts = req.query.order.split(',');
-  const last = parts.at(-1);
-  if (last !== 'name') return res.sendStatus(400);
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${parts.join(', ')}\`)).rows);
-});`],
-  ['column of a lookup with the direction left open', 'GET /?sort=name:asc,{B}', `const COLS = { name: 'name', price: 'price' };
-app.get('/', async (req, res) => {
-  const [key, dir] = req.query.sort.split(':');
-  const col = COLS[key];
-  if (!col) return res.sendStatus(400);
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${col} \${dir}\`)).rows);
-});`],
   ['toPrimitive of an own class', 'GET /?sort={B}', `class Sql { constructor(s) { this.s = s; } [Symbol.toPrimitive]() { return this.s; } }
 app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ' + new Sql('ORDER BY ' + req.query.sort))).rows); });`],
   ['text decoder', { m: 'POST', u: '/', b: { data: [39, 124, 124, 98, 111, 111, 109, 40, 41, 124, 124, 39] } }, `app.post('/', async (req, res) => {
@@ -1907,24 +1925,6 @@ app.get('/', async (req, res) => { res.json(await db.any('SELECT * FROM items OR
   const { size, name } = req.body;
   await pool.query(\`UPDATE items SET status = '\${size}' WHERE name = $1\`, [name]);
   res.end();
-});`],
-  ['field and direction from one split', 'GET /?sort=name_(select boom())', `const FIELDS = ['id', 'name'];
-app.get('/', async (req, res) => {
-  const [field, dir = 'asc'] = req.query.sort.split('_');
-  if (!FIELDS.includes(field)) return res.sendStatus(400);
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${field}, \${dir}\`)).rows);
-});`],
-  ['field, operator and value from one split', "GET /?filter=name:=:'||boom()||'", `const FIELDS = new Set(['id', 'name']);
-const OPS = new Set(['=', '<', '>']);
-app.get('/', async (req, res) => {
-  const [field, op, value] = req.query.filter.split(':');
-  if (!FIELDS.has(field) || !OPS.has(op)) return res.sendStatus(400);
-  res.json((await pool.query(\`SELECT * FROM items WHERE \${field} \${op} '\${value}'\`)).rows);
-});`],
-  ['tuple of the body', { m: 'POST', u: '/', b: ['name', '{Q}'] }, `app.post('/', async (req, res) => {
-  const [column, value] = req.body;
-  if (!['name', 'status'].includes(column)) return res.sendStatus(400);
-  res.json((await pool.query(\`SELECT * FROM items WHERE \${column} = '\${value}'\`)).rows);
 });`],
   ['app.param keeps the value', 'GET /items where boom() is null', `app.param('table', (req, res, next, table) => { req.table = table; next(); });
 app.get('/:table', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${req.table}\`)).rows); });`],
@@ -2270,6 +2270,17 @@ let bad; if (!['i'].includes(s)) bad = null; if (bad) return;
 let bad = false; if (t) { if (!['i'].includes(s)) bad = true; } if (bad) return;
 const ok = (v) => { if (!['i'].includes(v)) return undefined; return true; }; if (ok(s) === false) return;
 const u = typeof s === 'string' ? s : 'i'; if (!['i'].includes(u)) return;
+const [a, b] = s.split(' '); if (!/^\w+$/.test(a)) return; s = a + ' ' + b;
+const [a, b] = s.split('.'); if (!['i'].includes(a)) return; s = a + '.' + b;
+const a = s.split('.'); if (a.length !== 2 || a[0] !== 'i') return; s = a.join('.');
+const [a, ...b] = s.split(','); if (!b.every((x) => ['i'].includes(x))) return; s = a;
+const a = s.split(':'); if (!['i'].includes(a.shift())) return; s = a.shift();
+const a = s.split(','); if (!a.some((x) => ['i'].includes(x))) return; s = a.join();
+const a = s.split(','); const b = a.find((x) => ['i'].includes(x)); if (!b) return; s = a[0];
+const a = s.split(','); let last; for (const x of a) last = x; if (!['i'].includes(last)) return; s = a.join();
+const a = []; if (t) a.push('i'); a.push(s); s = a[0];
+const a = [...s.split(','), 'i']; s = a[0];
+const a = []; for (const x of s.split(',')) a.push(x); s = a[2];
 `.trim().split('\n');
 
 const OPEN_LINES = String.raw`
@@ -2281,9 +2292,6 @@ s = ['id', s].toReversed()[0];
 s = 'a?b'.split('?').join(s);
 s = ['id', 'name'].join(s);
 s = 'id'.padEnd(20, s);
-const [a, b] = s.split(' '); if (!/^\w+$/.test(a)) return; s = a + ' ' + b;
-const [a, b] = s.split('.'); if (!['i'].includes(a)) return; s = a + '.' + b;
-const a = s.split('.'); if (a.length !== 2 || a[0] !== 'i') return; s = a.join('.');
 const o = { s: 'id' }; const k = req.query.k; o[k] = s; s = o.s;
 const o = { s: 'id', ...req.query }; s = o.s;
 const o = Object.assign({}, { s: 'id' }, req.query); s = o.s;
