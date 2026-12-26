@@ -177,6 +177,39 @@ test('text that is composed and not seen in a call stays in the list', () => {
   assert.match(sites[0].note, /was not found/);
 });
 
+const RUNS = "CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE p; END $$;\n";
+// name, SQL, the text of the calls and their values, places: [level, line, value]
+const CALLS = [
+  ['fixed text', RUNS, ["'SELECT f($1)', ['a']"], [['low', 1, 'p']]],
+  ['a value of the request', RUNS, ["'SELECT f($1)', [req.query.a]"], [['first', 2, 'req.query.a']]],
+  ['a value inside of other functions', RUNS, ['"SELECT * FROM f(lower(coalesce($2, \'x\')))", [1, req.query.a]'], [['first', 2, 'req.query.a']]],
+  ['a value with a cast', RUNS, ["'SELECT f($1::int::text)', [req.query.a]", "'SELECT f($1::text)', [req.query.b]"], [['first', 3, 'req.query.b']]],
+  ['a name with a schema, quotes and capital letters', RUNS, ["'SELECT public.F(p => $1)', [req.query.a]", `'SELECT "f"($1)', [req.query.b]`], [['first', 2, 'req.query.a'], ['first', 3, 'req.query.b']]],
+  // What the call passes is not known: fixed text at another call says nothing about it.
+  ['a column', RUNS, ["'SELECT f(u.name) FROM users u'", "'SELECT f($1)', ['a']"], [['check', 1, 'p']]],
+  ['a call that does not end in the text that was read', RUNS, ["'SELECT f(' + inner(1), []"], [['check', 2, 'inner(1)'], ['check', 1, 'p']]],
+  // These name the function and do not call it.
+  ['definitions, grants and text', RUNS, ["'DROP FUNCTION IF EXISTS f(text)'", "'GRANT EXECUTE ON FUNCTION f(text) TO app'", `"SELECT 'f(1)' AS a -- f(2)"`], [['check', 1, 'p']]],
+  ['the version for another type', RUNS + 'CREATE FUNCTION f(p int, q int) RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM 1; END $$;', ["'SELECT f($1, $2)', [req.query.a, req.query.b]"], [['check', 1, 'p']]],
+  ['another function that passes a stored value on', RUNS + 'CREATE FUNCTION g() RETURNS void LANGUAGE sql AS $$ SELECT f(name) FROM users $$;', ["'SELECT f($1)', ['a']"], [['check', 1, 'p']]],
+  ['a function around it', RUNS + 'CREATE FUNCTION g(n int, q text) RETURNS void LANGUAGE sql AS $$ SELECT f(q) $$;', ["'SELECT g(1, $1)', [req.query.a]"], [['first', 2, 'req.query.a'], ['check', 1, 'p']]],
+];
+test('the calls of a database function decide what its argument means', async (t) => {
+  for (const [name, text, calls, expected] of CALLS) {
+    await t.test(name, () => {
+      const { sites } = run({ path: 'f.sql', text }, js('a.js', "const app = require('express')(); const pool = new (require('pg').Pool)(); app.get('/', async (req, res) => {", ...calls.map((c) => `  await pool.query(${c});`), '});'));
+      assert.deepEqual(sites.map((s) => [s.level, s.line, s.value]), expected);
+    });
+  }
+});
+
+test('the note of a call names every line of the function that runs the argument', () => {
+  const text = "CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$\nBEGIN\n  EXECUTE p;\n  EXECUTE 'SELECT ' || p;\nEND $$;\n";
+  const { sites } = run({ path: 'f.sql', text }, js('a.js', APP, "app.get('/', (req) => pool.query('SELECT f($1)', [req.query.a]));"));
+  assert.deepEqual(sites.map((s) => [s.file, s.line, s.level]), [['a.js', 2, 'first']]);
+  assert.match(sites[0].note, /\(f\.sql:3, 4\)/);
+});
+
 test('an argument that a database function puts into SQL text', () => {
   const sql = { path: 'db/find.sql', text: "CREATE FUNCTION find_items(p_id int, p_sort text) RETURNS SETOF items LANGUAGE plpgsql AS $$\nBEGIN\n  RETURN QUERY EXECUTE 'SELECT * FROM items ORDER BY ' || p_sort;\nEND $$;\n" };
   const call = (second) => run(sql, js('a.js', APP, "app.get('/', (req) => pool.query('SELECT * FROM find_items($1, $2)', [req.query.id, " + second + ']));'));
