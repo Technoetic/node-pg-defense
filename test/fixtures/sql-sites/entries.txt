@@ -458,3 +458,415 @@ export async function create(formData: FormData) {
 --- lib/pool.ts
 import { Pool } from 'pg';
 export const pool = new Pool();
+
+=== procedures of tRPC with a schema
+--- src/trpc.ts
+import { initTRPC, TRPCError } from '@trpc/server';
+import type { Context } from './context';
+const t = initTRPC.context<Context>().create();
+const signedIn = t.middleware(({ ctx, next }) => {
+  if (!ctx.user) throw new TRPCError({ code: 'UNAUTHORIZED' });
+  return next({ ctx: { user: ctx.user } });
+});
+export const router = t.router;
+export const publicProcedure = t.procedure;
+export const protectedProcedure = t.procedure.use(signedIn);
+--- src/items.ts
+import { z } from 'zod';
+import { pool } from './db';
+import { router, publicProcedure, protectedProcedure } from './trpc';
+export const items = router({
+  list: publicProcedure.input(z.object({ sort: z.enum(['a', 'b']), search: z.string() })).query(async ({ input }) => (await pool.query(`SELECT * FROM t
+    WHERE name LIKE '%${input.search}%' //> first | input.search | a LIKE pattern between quotes
+    ORDER BY ${input.sort}`)).rows), //> low | input.sort | ORDER BY
+  one: publicProcedure.input(z.string()).query(({ input, ctx }) => pool.query(`SELECT * FROM t WHERE id = ${input}`)), //> first | input | a condition
+  count: publicProcedure.input(z.number()).output(z.any()).query((opts) => pool.query('SELECT * FROM t WHERE id = ' + opts.input)), //> low | opts.input | a condition
+  rename: protectedProcedure
+    .input(z.object({ id: z.number().int() }))
+    .input(z.object({ name: z.string() }))
+    .mutation(async (opts) => {
+      const { input, ctx } = opts;
+      await pool.query(`UPDATE t SET name = '${input.name}' //> first | input.name | a value between quotes
+        WHERE id = ${input.id} //> low | input.id | a condition
+        AND owner = '${ctx.user.id}'`); //> check | ctx.user.id | a value between quotes
+    }),
+});
+--- src/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== procedures with a check that is not known, and with one of the package
+--- src/items.ts
+import { initTRPC } from '@trpc/server';
+import { object, string } from 'some-validator';
+import { pool } from './db';
+const { procedure, router } = initTRPC.create();
+export const items = router({
+  a: procedure.input(object({ sort: string() })).query(async ({ input }) => pool.query(`SELECT * FROM t ORDER BY ${input.sort}`)), //> check | input.sort | ORDER BY
+  b: procedure.input((value) => value as { sort: string }).query(async ({ input }) => pool.query(`SELECT * FROM t ORDER BY ${input.sort}`)), //> first | input.sort | ORDER BY
+  c: procedure.input((value) => { if (typeof value !== 'string' || !['a', 'b'].includes(value)) throw new Error('sort'); return value; }).query(async ({ input }) => pool.query(`SELECT * FROM t ORDER BY ${input}`)), //> low | input | ORDER BY
+});
+--- src/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== actions with a schema and server functions
+--- app/actions.ts
+'use server';
+import { createSafeActionClient } from 'next-safe-action';
+import { z } from 'zod';
+import { pool } from '../lib/pool';
+const client = createSafeActionClient();
+export const rename = client.schema(z.object({ id: z.number(), name: z.string() })).action(async ({ parsedInput: { id, name } }) => {
+  await pool.query(`UPDATE t SET name = '${name}' //> first | name | a value between quotes
+    WHERE id = ${id}`); //> low | id | a condition
+});
+--- src/get.ts
+import { createServerFn } from '@tanstack/react-start';
+import { z } from 'zod';
+import { pool } from '../lib/pool';
+export const getItem = createServerFn({ method: 'GET' }).validator(z.object({ slug: z.string(), page: z.number() })).handler(async ({ data }) => (await pool.query(`SELECT * FROM t
+  WHERE slug = '${data.slug}' //> first | data.slug | a value between quotes
+  LIMIT ${data.page}`)).rows); //> low | data.page | LIMIT
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== other things with a method called input or query
+--- src/a.js
+const { prompt } = require('some-forms');
+const pool = new (require('pg').Pool)();
+const builder = prompt().input('name');
+module.exports = async (db, name) => {
+  const rows = await db.input('id', name).query('SELECT * FROM t WHERE id = @id');
+  await pool.query(`SELECT * FROM t WHERE name = '${builder.value()}'`); //> check | builder.value() | a value between quotes
+  return rows;
+};
+
+=== decorators of the package that read the request
+--- src/decorators.ts
+import { createParamDecorator, ExecutionContext } from '@nestjs/common';
+import { GqlExecutionContext } from '@nestjs/graphql';
+export const Tenant = createParamDecorator((_: unknown, ctx: ExecutionContext) => {
+  const request = ctx.switchToHttp().getRequest();
+  return request.headers['x-tenant'];
+});
+export const User = createParamDecorator((key: string | undefined, ctx: ExecutionContext) => {
+  const request = ctx.switchToHttp().getRequest();
+  return key ? request.user?.[key] : request.user;
+});
+export const Field = createParamDecorator((name: string, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().query[name]);
+export const Page = createParamDecorator((_data, ctx: ExecutionContext) => Number(ctx.switchToHttp().getRequest().query.page) || 1);
+export const GqlHeader = createParamDecorator((_data, ctx: ExecutionContext) => GqlExecutionContext.create(ctx).getContext().req.headers['x-shop']);
+--- src/items.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Pool } from 'pg';
+import { Tenant, User, Field, Page, GqlHeader } from './decorators';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get()
+  async list(@Tenant() tenant: string, @User('id') owner: string, @Field('sort') sort: string, @Page() page: number, @GqlHeader() shop: string) {
+    return (await this.pool.query(`SELECT * FROM ${tenant}.items //> first | tenant | a table or schema name
+      WHERE owner = '${owner}' //> check | owner | a value between quotes
+      AND shop = '${shop}' //> first | shop | a value between quotes
+      ORDER BY ${sort} //> first | sort | ORDER BY
+      LIMIT ${page}`)).rows; //> low | page | LIMIT
+  }
+}
+
+=== a decorator that checks what it returns, and one from outside
+--- src/sort.decorator.ts
+import { BadRequestException, createParamDecorator, ExecutionContext } from '@nestjs/common';
+const FIELDS = ['name', 'price'];
+export const Sort = createParamDecorator((data: string[], ctx: ExecutionContext): string => {
+  const sort = ctx.switchToHttp().getRequest<Request>().query.sort;
+  if (!FIELDS.includes(sort)) throw new BadRequestException('sort');
+  return sort;
+});
+--- src/items.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Shop } from 'some-auth-package';
+import { Pool } from 'pg';
+import { Sort } from './sort.decorator';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get()
+  async list(@Sort(['a']) sort: string, @Shop() shop: string) {
+    return (await this.pool.query(`SELECT * FROM items
+      WHERE shop = '${shop}' //> check | shop | a value between quotes
+      ORDER BY ${sort}`)).rows; //> low | sort | ORDER BY
+  }
+}
+
+=== a guard that reads the request through the context
+--- src/tenant.guard.ts
+import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import { Pool } from 'pg';
+@Injectable()
+export class TenantGuard implements CanActivate {
+  constructor(private readonly pool: Pool) {}
+  async canActivate(context: ExecutionContext) {
+    const req = context.switchToHttp().getRequest();
+    const { rows } = await this.pool.query(`SELECT 1 FROM tenants WHERE slug = '${req.headers['x-tenant']}'`); //> first | req.headers["x-tenant"] | a value between quotes
+    return rows.length > 0;
+  }
+}
+
+=== a filter and an interceptor that get the context under another name
+--- src/audit.ts
+import { ArgumentsHost, CallHandler, Catch, ExceptionFilter, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
+import { Pool } from 'pg';
+const pool = new Pool();
+@Catch()
+export class AuditFilter implements ExceptionFilter {
+  catch(exception: unknown, host: ArgumentsHost) {
+    const http = host.switchToHttp();
+    const request = http.getRequest();
+    pool.query(`INSERT INTO log (path) VALUES ('${request.url}')`); //> first | request.url | a value between quotes
+    http.getResponse().status(500).end();
+  }
+}
+@Injectable()
+export class AuditInterceptor implements NestInterceptor {
+  async intercept(executionContext: ExecutionContext, next: CallHandler) {
+    const [req] = executionContext.getArgs();
+    const same = executionContext.getArgByIndex(0);
+    await pool.query(`INSERT INTO log (agent) VALUES ('${same.headers['user-agent']}')`); //> first | same.headers["user-agent"] | a value between quotes
+    await pool.query(`INSERT INTO log (who) VALUES (${same.user.id})`); //> check | same.user.id | a VALUES list
+    return next.handle();
+  }
+}
+
+=== decorators with data, a default and a helper
+--- src/decorators.ts
+import { createParamDecorator } from '@nestjs/common';
+import type { ExecutionContext } from '@nestjs/common';
+import { read } from './read';
+export const Param2 = createParamDecorator((name: string, ctx: ExecutionContext) => read(ctx, name));
+export const Sorting = createParamDecorator((data: { default: string; allowed: string[] }, ctx: ExecutionContext) => {
+  const { query } = ctx.switchToHttp().getRequest();
+  return data.allowed.includes(query.sort) ? query.sort : data.default;
+});
+export const Paging = createParamDecorator((_: unknown, ctx: ExecutionContext) => {
+  const { query } = ctx.switchToHttp().getRequest();
+  return { limit: parseInt(query.limit, 10) || 20, search: query.search };
+});
+export const Everything = createParamDecorator((key: string | undefined, ctx: ExecutionContext) => {
+  const { body } = ctx.switchToHttp().getRequest();
+  return key ? body[key] : body;
+});
+--- src/read.ts
+export function read(ctx, name) {
+  const request = ctx.switchToHttp().getRequest();
+  return request.query[name] ?? request.headers[`x-${name}`];
+}
+--- src/items.controller.ts
+import { Controller, Get, Post } from '@nestjs/common';
+import { Pool } from 'pg';
+import { Everything, Paging, Param2, Sorting } from './decorators';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get()
+  async list(@Sorting({ default: 'id', allowed: ['id', 'name'] }) sort: string, @Paging() { limit, search }: { limit: number; search: string }, @Param2('shop') shop: string) {
+    return this.pool.query(`SELECT * FROM ${shop}.items //> first | shop | a table or schema name
+      WHERE name LIKE '%${search}%' //> first | search | a LIKE pattern between quotes
+      ORDER BY ${sort} //> low | sort | ORDER BY
+      LIMIT ${limit}`); //> low | limit | LIMIT
+  }
+  @Post()
+  async add(@Everything('name') name: string, @Everything() all: { price: number; note: string }) {
+    await this.pool.query(`INSERT INTO items VALUES ('${name}', //> first | name | a value between quotes
+      '${all.note}')`); //> first | all.note | a value between quotes
+  }
+}
+
+=== a check of one decorated parameter says nothing about another one
+--- src/field.ts
+import { createParamDecorator } from '@nestjs/common';
+export const Field = createParamDecorator((name, ctx) => ctx.switchToHttp().getRequest().query[name]);
+--- src/items.controller.ts
+import { BadRequestException, Controller, Get } from '@nestjs/common';
+import { Pool } from 'pg';
+import { Field } from './field';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get()
+  async list(@Field('sort') sort: string, @Field('dir') dir: string) {
+    if (!/^[a-z]+$/.test(sort)) throw new BadRequestException();
+    return this.pool.query(`SELECT * FROM items ORDER BY ${sort} //> low | sort | ORDER BY
+      ${dir}`); //> first | dir | ORDER BY
+  }
+}
+
+=== decorators that say nothing about the value
+--- src/items.controller.ts
+import { Controller, Get, Inject, Optional, ParseIntPipe, Query, createParamDecorator } from '@nestjs/common';
+import { ApiQuery } from '@nestjs/swagger';
+import { Pool } from 'pg';
+const Page = createParamDecorator((data, ctx) => ctx.switchToHttp().getRequest().query.page);
+@Controller('items')
+export class ItemsController {
+  constructor(@Inject('POOL') private readonly pool: Pool, @Optional() private readonly table: string) {}
+  @Get()
+  async list(@Query('id', ParseIntPipe) id: number, @Page() page: string) {
+    return this.pool.query(`SELECT * FROM ${this.table} //> check | this.table | a table or schema name
+      WHERE id = ${id} //> low | id | a condition
+      OFFSET ${page}`); //> first | page | OFFSET
+  }
+}
+
+=== a pipe behind a decorator of the package
+--- src/items.controller.ts
+import { Controller, Get, ParseIntPipe, ParseUUIDPipe, createParamDecorator } from '@nestjs/common';
+import { Pool } from 'pg';
+const FromQuery = createParamDecorator((name: string, ctx) => ctx.switchToHttp().getRequest().query[name ?? 'page']);
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get()
+  async list(@FromQuery(ParseIntPipe) page: number, @FromQuery('id', new ParseUUIDPipe()) id: string, @FromQuery('q') q: string) {
+    return this.pool.query(`SELECT * FROM t WHERE id = '${id}' //> low | id | a value between quotes
+      AND name = '${q}' //> first | q | a value between quotes
+      OFFSET ${page}`); //> low | page | OFFSET
+  }
+}
+
+=== a decorator whose function gives nothing back
+--- src/decorators.ts
+import { createParamDecorator } from '@nestjs/common';
+export const Empty = createParamDecorator((data, ctx) => { ctx.switchToHttp(); });
+export const Odd = createParamDecorator((data) => data?.unknown);
+--- src/items.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Pool } from 'pg';
+import { Empty, Odd } from './decorators';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get()
+  async list(@Empty() a: string, @Odd() b: string) {
+    return this.pool.query(`SELECT * FROM items ORDER BY ${a}, //> check | a | ORDER BY
+      ${b}`); //> check | b | ORDER BY
+  }
+}
+
+=== a decorator of routing-controllers
+--- src/decorators.ts
+import { createParamDecorator } from 'routing-controllers';
+export function Sorting() {
+  return createParamDecorator({ required: false, value: (action) => action.request.query.sort });
+}
+--- src/items.controller.ts
+import { Controller, Get } from 'routing-controllers';
+import { Pool } from 'pg';
+import { Sorting } from './decorators';
+const pool = new Pool();
+@Controller()
+export class ItemsController {
+  @Get('/items')
+  async list(@Sorting() sort: string) {
+    return pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> first | sort | ORDER BY
+  }
+}
+
+=== decorators that are made anew, wait, or carry a name of NestJS
+--- src/decorators.ts
+import { createParamDecorator, ExecutionContext } from '@nestjs/common';
+import { z } from 'zod';
+export const Field = (...names: string[]) => createParamDecorator((data: string, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().query[data])(...names);
+export const Params = createParamDecorator((_: unknown, ctx: ExecutionContext) => z.object({ dir: z.enum(['asc', 'desc']) }).parse(ctx.switchToHttp().getRequest().params));
+export const Cookies = createParamDecorator((name: string, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().cookies?.[name]);
+export const Fixed = createParamDecorator(() => 'items');
+export const Late = createParamDecorator(async (_: unknown, ctx: ExecutionContext) => {
+  const request = ctx.switchToHttp().getRequest();
+  return request.body.note;
+});
+--- src/items.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Pool } from 'pg';
+import { Cookies, Field, Fixed, Late, Params } from './decorators';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get()
+  async list(@Field('sort') sort: string, @Params() { dir }: { dir: string }, @Cookies('shop') shop: string, @Fixed() table: string, @Late() note: string) {
+    return this.pool.query(`SELECT * FROM ${shop}.${table} //> first | shop | a table or schema name
+      WHERE note = '${note}' //> first | note | a value between quotes
+      ORDER BY ${sort} //> first | sort | ORDER BY
+      ${dir}`); //> low | dir | ORDER BY
+  }
+}
+
+=== a parameter decorator written by hand
+--- src/decorators.ts
+export function Sorting(name: string) {
+  return (target: object, key: string, index: number) => {
+    Reflect.defineMetadata(`param:${index}`, name, target, key);
+  };
+}
+--- src/items.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Pool } from 'pg';
+import { Sorting } from './decorators';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get()
+  async list(@Sorting('sort') sort: string) {
+    return this.pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> check | sort | ORDER BY
+  }
+}
+
+=== the input of a request in AdonisJS
+--- app/controllers/items_controller.ts
+import type { HttpContext } from '@adonisjs/core/http';
+import { Pool } from 'pg';
+const pool = new Pool();
+const SORTS = ['name', 'price'];
+export default class ItemsController {
+  async index({ request, response }: HttpContext) {
+    const { sort, dir } = request.qs();
+    if (!SORTS.includes(sort)) return response.badRequest();
+    const page = request.input('page', 1);
+    const { search } = request.only(['search']);
+    return pool.query(`SELECT * FROM items WHERE name LIKE '%${search}%' //> first | search | a LIKE pattern between quotes
+      ORDER BY ${sort} //> low | sort | ORDER BY
+      ${dir} //> first | dir | ORDER BY
+      OFFSET ${page}`); //> first | page | OFFSET
+  }
+  async store({ request, auth }: HttpContext) {
+    const data = request.all();
+    await pool.query(`INSERT INTO items VALUES ('${data.name}', //> first | data.name | a value between quotes
+      ${auth.user!.id})`); //> check | auth.user.id | a VALUES list
+  }
+}
+
+=== hooks of SvelteKit that run one after the other
+--- src/hooks.server.ts
+import { sequence } from '@sveltejs/kit/hooks';
+import type { Handle } from '@sveltejs/kit';
+import { pool } from '$lib/server/db';
+const tenant: Handle = async ({ event, resolve }) => {
+  const { rows } = await pool.query(`SELECT * FROM tenants WHERE host = '${event.url.hostname}'`); //> first | event.url.hostname | a value between quotes
+  event.locals.tenant = rows[0];
+  return resolve(event);
+};
+const user: Handle = async ({ event, resolve }) => {
+  const id = Number(event.cookies.get('id'));
+  const { rows } = await pool.query(`SELECT * FROM users WHERE id = ${id}`); //> low | id | a condition
+  event.locals.user = rows[0];
+  return resolve(event);
+};
+export const handle = sequence(tenant, user);
+--- src/lib/server/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== a database object with the short name of a context
+--- src/list.js
+const { Pool } = require('pg');
+exports.names = async (c, table) => c.all(`SELECT name FROM ${table}`); //> check | table | a table or schema name

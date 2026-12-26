@@ -44,7 +44,7 @@ const ALLOWED_BUILTINS = new Set([
 const SITE_MODULES = [
   'lib/sql-sites.cjs', 'lib/site-findings.cjs', 'lib/test-file.cjs',
   'lib/sites/project.cjs', 'lib/sites/parse.cjs', 'lib/sites/values.cjs', 'lib/sites/interp.cjs',
-  'lib/sites/library.cjs', 'lib/sites/validators.cjs', 'lib/sites/guards.cjs', 'lib/sites/entries.cjs', 'lib/sites/events.cjs', 'lib/sites/lodash.cjs', 'lib/sites/replace.cjs', 'lib/sites/pg-promise.cjs', 'lib/sites/marks.cjs', 'lib/sites/text-safety.cjs', 'lib/sites/judge.cjs', 'lib/sites/plpgsql.cjs',
+  'lib/sites/library.cjs', 'lib/sites/validators.cjs', 'lib/sites/guards.cjs', 'lib/sites/entries.cjs', 'lib/sites/events.cjs', 'lib/sites/graphql.cjs', 'lib/sites/lodash.cjs', 'lib/sites/replace.cjs', 'lib/sites/pg-promise.cjs', 'lib/sites/marks.cjs', 'lib/sites/text-safety.cjs', 'lib/sites/judge.cjs', 'lib/sites/plpgsql.cjs',
 ];
 
 // Runs inside the child before the command. The tests write it to a temporary directory,

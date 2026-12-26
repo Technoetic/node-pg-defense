@@ -2011,9 +2011,6 @@ app.get('/', async (req, res) => {
   if (!['name', 'status'].includes(column)) return res.sendStatus(400);
   res.json((await pool.query(\`SELECT * FROM items WHERE \${column} = '\${value}'\`)).rows);
 });`],
-];
-
-const OPEN = [
   ['NestJS own parameter decorator', null, `//// src/tenant.decorator.ts
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 export const Tenant = createParamDecorator((_: unknown, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().headers['x-tenant']);
@@ -2041,6 +2038,9 @@ const pool = new Pool();
 const schema = buildSchema('type Query { items(name: String!): [String] }');
 const rootValue = { items: async ({ name }) => (await pool.query("SELECT * FROM items WHERE name = '" + name + "'")).rows };
 module.exports = createHandler({ schema, rootValue });`],
+];
+
+const OPEN = [
 ];
 
 // One line between the reading of the query and its use in ORDER BY. s is req.query.s and t is req.query.t.
