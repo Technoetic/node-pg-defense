@@ -112,7 +112,7 @@ test('only affected paths lose absence evidence, including TypeScript, parsing a
     'js_parse_incomplete', 'unchecked_pnpm_or_yarn_lockfile', 'typescript_token_fallback_only',
   ]);
   const text = format(partial);
-  assert.match(text, /^Not parsed: 1 JavaScript file\. Review them by hand\.$/m);
+  assert.match(text, /^Not parsed: 1 JavaScript file \(another\.js\)\. Review them by hand\.$/m);
   assert.match(text, /^Not followed: .*SQL text in TypeScript \(1 file\)/m);
   assert.match(text, /^Versions inside pnpm-lock\.yaml or yarn\.lock were not checked\.$/m);
   const names = ['app.js', 'another.js', 'typed.ts', 'yarn.lock'];

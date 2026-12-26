@@ -11,12 +11,14 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json
 
 `--json`을 붙이지 않으면 새로 나온 것부터 차례로 보여 주고 10KB에서 멈춘다. `--all`을 붙이면 모든 줄이 나온다.
 
+Windows PowerShell 5.1에서 `>`로 저장하면 파일이 UTF-16이 된다. v0.32.0부터 `diff`는 그런 파일도 읽는다.
+
 ## 앞 보고서에 없던 경고
 
 `warnings that the earlier report does not have` 줄(JSON에서는 `diff.newWarnings`)은 뒤 보고서에만 있는 경고의 수다. 파일, 항목, 문구가 같으면 같은 경고로 보므로 줄이 밀린 것은 새 경고가 아니다. 같은 경고가 한 파일에 두 번 있던 것이 세 번이 되면 1건으로 센다.
 
-- 자동 수정 후보도 경고로 센다.
-- 양자내성암호 항목은 `postQuantum`에 따로 센다.
+- 자동으로 고칠 수 있는 곳도 01번 경고로 센다. v0.32.0부터는 아래 표의 모든 수에도 들어간다.
+- 양자내성암호로 접은 경고는 `postQuantum`에 따로 센다. 종료 코드에도 넣으려면 `--pqc`를 붙인다.
 - "TypeScript는 분석하지 않았다"처럼 도구의 한계를 알리는 문장은 세지 않는다.
 - 앞에서는 읽지 못했다가 뒤에서 읽게 된 파일의 경고도 새 경고다.
 - 두 보고서를 만든 이 도구의 버전이 다르면 그 사실을 알린다. 규칙이나 문구가 바뀌어서 새로 나온 경고일 수 있다.
@@ -56,8 +58,8 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json --fail-
 | --- | --- |
 | `1` | 실행 또는 입력 오류. 명령이 쓰지 않는 옵션을 붙여도 변경 전에 거부한다. |
 | `3` | `check --fail-on-incomplete`가 켜져 있고 `coverageFingerprint.complete`가 거짓이다. `4`와 `2`보다 우선한다. |
-| `4` | `check --fail-on-warning`이 켜져 있고 경고나 자동 수정 후보가 있다. 또는 `diff --fail-on-new-warning`이 켜져 있고 앞 보고서에 없던 경고가 있다. 양자내성암호 항목은 `check`에 `--pqc`를 함께 붙였을 때만 센다. |
-| `2` | `check --fail-on-candidate`가 켜져 있고 자동 수정 후보가 있다. |
+| `4` | `check --fail-on-warning`이 켜져 있고 경고가 있다. 또는 `diff --fail-on-new-warning`이 켜져 있고 앞 보고서에 없던 경고가 있다. 양자내성암호로 접은 경고는 `--pqc`를 함께 붙였을 때만 센다. |
+| `2` | `check --fail-on-candidate`가 켜져 있고 자동으로 고칠 수 있는 곳이 있다. |
 | `0` | 위 조건에 해당하지 않는다. 경고가 남았을 수 있고, 안전하다는 뜻이 아니다. |
 
 종료 코드 `2`, `3`, `4`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`와 `skipped`를 확인한다. TypeScript를 포함한 패키지에서는 토큰 기반 검사 한계로 `3`이 발생할 수 있다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
@@ -99,7 +101,7 @@ jobs:
 
 ### SARIF로 내보내기
 
-`--sarif`는 경고를 SARIF 2.1.0으로 쓴다. 규칙 번호는 `NPD01`처럼 항목 번호에서 온다. 파일 경로는 Git 저장소의 루트를 기준으로 적고, 이 PC의 절대 경로는 넣지 않는다.
+`--sarif`는 경고를 SARIF 2.1.0으로 쓴다. 규칙 번호는 `NPD01`처럼 항목 번호에서 온다. 양자내성암호 항목이 찾은 보통 암호화와 TLS의 실수에는 `NPD42/encryption`처럼 따로 된 규칙을 쓴다. 파일 경로는 Git 저장소의 루트를 기준으로 적고, 이 PC의 절대 경로는 넣지 않는다.
 
 ```sh
 node scripts/pg-defense.cjs check --project "../my-service" --sarif > pg-defense.sarif

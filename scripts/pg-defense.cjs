@@ -35,6 +35,7 @@ const {
 } = require('../lib/contracts.cjs');
 const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
 const { buildOverview, formatReport, formatDiff } = require('../lib/report-text.cjs');
+const { kindOf } = require('../lib/warning-kind.cjs');
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
 const { scanProject, atomicApply, editBlocker, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
 
@@ -46,8 +47,8 @@ check --project <package-directory>    read the package and report; changes noth
   --pqc                   include the post-quantum checks
   --json                  full data
   --sarif                 warnings in SARIF 2.1.0 for code-scanning pages and editors
-  --fail-on-warning       exit 4 when there is a warning or a possible edit (post-quantum only with --pqc)
-  --fail-on-candidate     exit 2 when an automatic edit is possible
+  --fail-on-warning       exit 4 when there is a warning (post-quantum only with --pqc)
+  --fail-on-candidate     exit 2 when a warning can be edited automatically
   --fail-on-incomplete    exit 3 when a selected file was skipped or not analysed
   --timing-series <file>  timing data for the periodic-signal block of --json
 apply --project <package-directory>    make the automatic edits; commit your work first
@@ -57,6 +58,7 @@ restore --project <package-directory>  undo the last apply
 diff --before <before.json> --after <after.json>   compare two check --json reports
   --all, --json
   --fail-on-new-warning   exit 4 when the later report has a warning that the earlier one does not have
+  --pqc                   count post-quantum warnings for that exit code as well
 
 Exit codes: 0 done, 1 error, 2 possible edit, 3 incomplete, 4 warning. Of 2, 3 and 4 the first match of 3, 4, 2 counts.`;
 const MAX_TIMING_SERIES_BYTES = 4 * 1024 * 1024;
@@ -257,6 +259,13 @@ function buildHndlInventory(files) {
   };
 }
 
+// check --json writes ASCII only, but the redirection of Windows PowerShell 5.1 stores it as UTF-16 with a
+// byte order mark, and some editors add a mark to UTF-8.
+function decodeJsonFile(raw) {
+  if (raw[0] === 0xff && raw[1] === 0xfe) return raw.toString('utf16le', 2);
+  return raw.toString('utf8').replace(/^\ufeff/, '');
+}
+
 function loadDefenseReportFile(filePath, flagName) {
   if (typeof filePath !== 'string' || !filePath || filePath.includes('\0')) {
     const err = new Error(`${flagName} path is invalid`);
@@ -280,7 +289,7 @@ function loadDefenseReportFile(filePath, flagName) {
       err.code = 'INVALID_REPORT';
       throw err;
     }
-    raw = fs.readFileSync(fd, 'utf8');
+    raw = decodeJsonFile(fs.readFileSync(fd));
   } catch (e) {
     if (e && e.code === 'INVALID_REPORT') throw e;
     const err = new Error(`Unable to read ${flagName} report file`);
@@ -502,6 +511,8 @@ function runDefense(command, project, opts = {}) {
       })),
     );
   }
+  // The short report folds these warnings. The mark tells readers of the JSON report which ones they are.
+  for (const f of findings) if (kindOf(f) === 'post_quantum') f.kind = 'post_quantum';
   const warnings = findings.filter((f) => f.kind !== 'notice');
   const controls = assessControls(files, { changes: locations, findings: controlFindings });
   const hndlInventory = buildHndlInventory(files);
@@ -652,11 +663,11 @@ function format(report, options) {
   return formatReport(report, options);
 }
 
-// Text from the scanned project can hold characters that are invisible or that turn the reading direction.
-// Inside JSON they are written as escapes: the value stays the same and the reader sees that they are there.
-function toJson(value) {
-  return JSON.stringify(value, null, 2).replace(
-    /[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g,
+// JSON in ASCII. The values stay the same, and neither the code page of a console nor a character that is
+// invisible or turns the reading direction can change what a reader or a later diff gets.
+function toJson(value, indent = 2) {
+  return JSON.stringify(value, null, indent).replace(
+    /[\u007f-\uffff]/g,
     (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'),
   );
 }
@@ -673,7 +684,7 @@ const COMMAND_OPTIONS = Object.freeze({
   check: ['--project', '--timing-series', '--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-candidate', '--fail-on-incomplete'],
   apply: ['--project', '--json', '--all', '--pqc'],
   restore: ['--project', '--json'],
-  diff: ['--before', '--after', '--json', '--all', '--fail-on-new-warning'],
+  diff: ['--before', '--after', '--json', '--all', '--pqc', '--fail-on-new-warning'],
 });
 
 function requireAllowed(command, opts) {
@@ -688,12 +699,11 @@ function requireAllowed(command, opts) {
 }
 
 function exitCodeFor(report, opts) {
-  if (report.command === 'diff') return opts['--fail-on-new-warning'] && report.diff.newWarnings.total ? 4 : 0;
+  const count = ({ total, postQuantum }) => total + (opts['--pqc'] ? postQuantum : 0);
+  if (report.command === 'diff') return opts['--fail-on-new-warning'] && count(report.diff.newWarnings) ? 4 : 0;
   if (report.command === 'restore') return 0;
   if (opts['--fail-on-incomplete'] && !report.coverageFingerprint.complete) return 3;
-  const { total, postQuantum } = report.overview.warnings;
-  const places = total + report.candidates.length + (opts['--pqc'] ? postQuantum : 0);
-  if (opts['--fail-on-warning'] && places) return 4;
+  if (opts['--fail-on-warning'] && count(report.overview.warnings)) return 4;
   return opts['--fail-on-candidate'] && report.candidates.length ? 2 : 0;
 }
 
@@ -729,7 +739,7 @@ function main(argv) {
     const nextLegalSteps = nextLegalStepsFor(errorCode);
     console.error(
       argv.includes('--json')
-        ? JSON.stringify({ error: e.message, errorCode, ...(Array.isArray(e.files) ? { files: e.files } : {}), nextLegalSteps })
+        ? toJson({ error: e.message, errorCode, ...(Array.isArray(e.files) ? { files: e.files } : {}), nextLegalSteps }, 0)
         : e.message + '\nNext legal steps: ' + nextLegalSteps.join(' '),
     );
     process.exitCode = 1;

@@ -48,6 +48,7 @@ const REQUIRED_SECURITY_MODULES = Object.freeze([
   'scripts/verify-evidence.cjs',
   'scripts/accept-evidence.cjs',
   'lib/report-coverage.cjs',
+  'lib/warning-kind.cjs',
   'lib/report-text.cjs',
   'lib/sarif.cjs',
   'lib/tls-groups.cjs',
