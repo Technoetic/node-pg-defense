@@ -243,11 +243,29 @@ test('apply names every place that it edited and how to undo it, before the warn
   assert.ok(listed > 200);
   assert.ok(cut.includes(`  and ${900 - listed} more. git diff shows every edit.`));
   assert.equal((format(long, { all: true }).match(/^ {2}src\/file-\d+\.js:3$/gm) || []).length, 900);
+
+  // The other lines can need much of the page. Then the list gets what they leave, and never nothing.
+  const names = (key, reasons) => reasons.flatMap((reason) => Array.from({ length: 9 }, (_, i) => ({ [key]: `src/${i}-${'가'.repeat(60)}.js`, reason, reasonCode: reason })));
+  const crowded = {
+    ...long,
+    skipped: names('file', ['symlink', 'missing', 'not_regular_file', 'oversized', 'binary', 'invalid_utf8', 'unreadable']),
+    notRead: names('path', ['nested_package', 'submodule', 'nested_repository', 'dot_folder', 'build_folder', 'dot_file', 'linked', 'unsafe_name']),
+  };
+  crowded.overview = { ...long.overview, filesSkipped: crowded.skipped.length, notRead: { total: crowded.notRead.length } };
+  const full = format(crowded, { project: dir });
+  const named = (full.match(/^ {2}src\/file-\d+\.js:3$/gm) || []).length;
+  assert.ok(size(full) <= DEFAULT_REPORT_BYTES, String(size(full)));
+  assert.ok(named >= 20 && named < listed, String(named));
+  assert.ok(full.includes(`  and ${900 - named} more. git diff shows every edit.`));
+  assert.match(full, /^Change set tx\. Undo all of it: /m);
 });
 
 test('printed paths are safe to paste: quotes that keep $ and backticks inactive, or a placeholder', () => {
   assert.equal(quotedPath('D:\\work\\주문 앱', 'win32'), '"D:/work/주문 앱"');
-  for (const name of ['a$b', 'a`b', 'a%PATH%', 'a!b']) assert.equal(quotedPath('D:\\' + name, 'win32'), null);
+  // PowerShell ends a quoted text at the typographic quotes of a word processor too.
+  for (const name of ['a$b', 'a`b', 'a%PATH%', 'a!b', '\u201c신규\u201d 앱', 'x\u201d;exit', 'a\u201eb'])
+    assert.equal(quotedPath('D:\\' + name, 'win32'), null);
+  assert.equal(quotedPath('/srv/\u201cx\u201d', 'linux'), "'/srv/\u201cx\u201d'");
   assert.equal(quotedPath('/srv/my app', 'linux'), '"/srv/my app"');
   assert.equal(quotedPath("/srv/$(touch x)/it's", 'linux'), "'/srv/$(touch x)/it'\\''s'");
   assert.equal(quotedPath('/srv/a\\b', 'linux'), "'/srv/a\\b'");
@@ -381,6 +399,21 @@ test('SARIF carries the same warnings with paths from the repository root and no
   assert.ok(toSarif(report, { postQuantum: true }).runs[0].results.some((r) => r.ruleId === 'NPD39'));
 });
 
+test('no SARIF result stands on line 0, because a reader then refuses the whole file', (t) => {
+  const report = runDefense('check', project(t, {
+    'src/db.js': "const tls = require('node:tls');\nconst ssl = {\n  ca,\n  checkServerIdentity: () => undefined,\n  ecdhCurve: 'X25519MLKEM768',\n};\n",
+    'src/kem.js': "const pair = generateKeyPairSync('ml-kem-768');\nconst sig = 'XMSS';\n",
+  }));
+  const starts = (r) => toSarif(r, { postQuantum: true }).runs[0].results.map((x) => x.locations[0].physicalLocation.region.startLine);
+  assert.ok(starts(report).length > 1);
+  assert.ok(report.findings.every((f) => f.line >= 1), JSON.stringify(report.findings.filter((f) => !(f.line >= 1))));
+  const identity = report.findings.find((f) => /host name is not verified/.test(f.message));
+  assert.equal(identity.line, 4);
+  // A rule that forgets the line still does not make the file unreadable.
+  const forgotten = { ...report, findings: [{ ...identity, line: 0 }] };
+  assert.deepEqual(starts(forgotten), [1]);
+});
+
 test('nothing in the full data calls a project proven, passed or ready without a reason', (t) => {
   const clean = runDefense('check', project(t, { 'src/a.js': 'exports.a = 1;\n', 'Dockerfile': 'FROM node:26\nFROM postgres:18\n' }));
   assert.equal(clean.absenceProof.absentEverywhereIsProven, false);
@@ -492,7 +525,7 @@ test('reports of v0.31 stay comparable, and a report of this version cannot clai
   warning.message = 'Dynamic query text on an unverified receiver; inspect the driver and data flow.';
   const result = diff(old, report);
   assert.deepEqual(result.newWarnings, { total: 0, postQuantum: 0 });
-  assert.match(format({ command: 'diff', diff: result }), /different versions of this tool \(0\.31\.0 and /);
+  assert.match(format({ command: 'diff', diff: result }), /different versions of this tool \(0\.31\.0 and .+ in the same line is not counted\. /);
   // ... but it is one in another line or under another control, and between two reports of one version.
   const changed = (edit) => {
     const copy = JSON.parse(JSON.stringify(old));
