@@ -207,7 +207,7 @@ assert.equal(cache.get('acme/1'), null);
 
 ### 3.5 PostgreSQL에 저장하고 읽기
 
-`buildPg18PqcDdl()`은 표 세 개와 트리거 하나를 만드는 SQL을 돌려줍니다. 감싼 DEK는 `pqc_key_lifecycle`, 받는 쪽 공개키와 디렉터리 서명은 `pqc_recipient_keys`, 암호화한 값은 `pqc_envelopes`에 넣습니다. 아래 예는 `pg` 드라이버와 환경 변수 `DATABASE_URL`이 필요합니다.
+`buildPg18PqcDdl()`은 표 세 개와 트리거 하나를 만드는 SQL을 돌려줍니다. 감싼 DEK는 `pqc_key_lifecycle`, 받는 쪽 공개키와 디렉터리 서명은 `pqc_recipient_keys`, 암호화한 값은 `pqc_envelopes`에 넣습니다. SQL은 한 트랜잭션으로 실행하십시오. 아래 예처럼 `query()` 한 번에 넘기거나, 파일로 저장했다면 `psql -1 -v ON_ERROR_STOP=1 -f 파일`을 씁니다. `psql -f`만 쓰면 오류가 난 뒤에도 다음 문장으로 넘어가 일부만 만들어질 수 있습니다. 아래 예는 `pg` 드라이버와 환경 변수 `DATABASE_URL`이 필요합니다.
 
 ```js
 const assert = require('node:assert/strict');
@@ -344,7 +344,7 @@ v0.31.0에서 값을 바르게 주고 만든 DEK, 백업, 디렉터리 항목은
 | `createdAt: new Date()`로 만든 백업 | 이제 ISO 문자열로 저장합니다. | v0.31.0이 만들고 JSON에 저장해 열리지 않던 묶음은 `bundle.createdAt = bundle.payload.keyVersion`으로 바꾸면 열립니다. |
 | 2 GiB에 가까운 자료 | `PQC_INPUT_TOO_LARGE`. `verifyPqAsync`도 `false` 대신 이 오류를 냅니다. | 파일을 나눕니다. |
 | `importSeededKeyPair`에 1씩 커지는 시드나 같은 묶음을 되풀이한 시드 | `PQC_DEGENERATE_SEED` | `crypto.randomBytes()`로 새 키를 만듭니다. |
-| `buildPg18PqcDdl()`을 v0.31.0 표가 있는 스키마에 실행 | 없는 열 오류로 멈추고 아무것도 바꾸지 않습니다. | 다른 `schema`나 `tablePrefix`로 새 표를 만들고 자료를 옮깁니다. |
+| `buildPg18PqcDdl()`을 v0.31.0 표가 있는 스키마에 실행 | 없는 열 오류가 납니다. 한 트랜잭션으로 실행했다면 아무것도 바뀌지 않습니다. | 다른 `schema`나 `tablePrefix`로 새 표를 만들고 자료를 옮깁니다. |
 | `ZeroizingDekCache` | 호출 방법은 같습니다. 시간이 지난 키를 스스로 지웁니다. | 끝낼 때 `dispose()`를 부릅니다. |
 
 ### 테넌트 없이 감싼 DEK 옮기기
