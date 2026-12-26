@@ -734,3 +734,139 @@ export class ItemsController {
       OFFSET ${page}`); //> low | page | OFFSET
   }
 }
+
+=== a decorator whose function gives nothing back
+--- src/decorators.ts
+import { createParamDecorator } from '@nestjs/common';
+export const Empty = createParamDecorator((data, ctx) => { ctx.switchToHttp(); });
+export const Odd = createParamDecorator((data) => data?.unknown);
+--- src/items.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Pool } from 'pg';
+import { Empty, Odd } from './decorators';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get()
+  async list(@Empty() a: string, @Odd() b: string) {
+    return this.pool.query(`SELECT * FROM items ORDER BY ${a}, //> check | a | ORDER BY
+      ${b}`); //> check | b | ORDER BY
+  }
+}
+
+=== a decorator of routing-controllers
+--- src/decorators.ts
+import { createParamDecorator } from 'routing-controllers';
+export function Sorting() {
+  return createParamDecorator({ required: false, value: (action) => action.request.query.sort });
+}
+--- src/items.controller.ts
+import { Controller, Get } from 'routing-controllers';
+import { Pool } from 'pg';
+import { Sorting } from './decorators';
+const pool = new Pool();
+@Controller()
+export class ItemsController {
+  @Get('/items')
+  async list(@Sorting() sort: string) {
+    return pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> first | sort | ORDER BY
+  }
+}
+
+=== decorators that are made anew, wait, or carry a name of NestJS
+--- src/decorators.ts
+import { createParamDecorator, ExecutionContext } from '@nestjs/common';
+import { z } from 'zod';
+export const Field = (...names: string[]) => createParamDecorator((data: string, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().query[data])(...names);
+export const Params = createParamDecorator((_: unknown, ctx: ExecutionContext) => z.object({ dir: z.enum(['asc', 'desc']) }).parse(ctx.switchToHttp().getRequest().params));
+export const Cookies = createParamDecorator((name: string, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().cookies?.[name]);
+export const Fixed = createParamDecorator(() => 'items');
+export const Late = createParamDecorator(async (_: unknown, ctx: ExecutionContext) => {
+  const request = ctx.switchToHttp().getRequest();
+  return request.body.note;
+});
+--- src/items.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Pool } from 'pg';
+import { Cookies, Field, Fixed, Late, Params } from './decorators';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get()
+  async list(@Field('sort') sort: string, @Params() { dir }: { dir: string }, @Cookies('shop') shop: string, @Fixed() table: string, @Late() note: string) {
+    return this.pool.query(`SELECT * FROM ${shop}.${table} //> first | shop | a table or schema name
+      WHERE note = '${note}' //> first | note | a value between quotes
+      ORDER BY ${sort} //> first | sort | ORDER BY
+      ${dir}`); //> low | dir | ORDER BY
+  }
+}
+
+=== a parameter decorator written by hand
+--- src/decorators.ts
+export function Sorting(name: string) {
+  return (target: object, key: string, index: number) => {
+    Reflect.defineMetadata(`param:${index}`, name, target, key);
+  };
+}
+--- src/items.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Pool } from 'pg';
+import { Sorting } from './decorators';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get()
+  async list(@Sorting('sort') sort: string) {
+    return this.pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> check | sort | ORDER BY
+  }
+}
+
+=== the input of a request in AdonisJS
+--- app/controllers/items_controller.ts
+import type { HttpContext } from '@adonisjs/core/http';
+import { Pool } from 'pg';
+const pool = new Pool();
+const SORTS = ['name', 'price'];
+export default class ItemsController {
+  async index({ request, response }: HttpContext) {
+    const { sort, dir } = request.qs();
+    if (!SORTS.includes(sort)) return response.badRequest();
+    const page = request.input('page', 1);
+    const { search } = request.only(['search']);
+    return pool.query(`SELECT * FROM items WHERE name LIKE '%${search}%' //> first | search | a LIKE pattern between quotes
+      ORDER BY ${sort} //> low | sort | ORDER BY
+      ${dir} //> first | dir | ORDER BY
+      OFFSET ${page}`); //> first | page | OFFSET
+  }
+  async store({ request, auth }: HttpContext) {
+    const data = request.all();
+    await pool.query(`INSERT INTO items VALUES ('${data.name}', //> first | data.name | a value between quotes
+      ${auth.user!.id})`); //> check | auth.user.id | a VALUES list
+  }
+}
+
+=== hooks of SvelteKit that run one after the other
+--- src/hooks.server.ts
+import { sequence } from '@sveltejs/kit/hooks';
+import type { Handle } from '@sveltejs/kit';
+import { pool } from '$lib/server/db';
+const tenant: Handle = async ({ event, resolve }) => {
+  const { rows } = await pool.query(`SELECT * FROM tenants WHERE host = '${event.url.hostname}'`); //> first | event.url.hostname | a value between quotes
+  event.locals.tenant = rows[0];
+  return resolve(event);
+};
+const user: Handle = async ({ event, resolve }) => {
+  const id = Number(event.cookies.get('id'));
+  const { rows } = await pool.query(`SELECT * FROM users WHERE id = ${id}`); //> low | id | a condition
+  event.locals.user = rows[0];
+  return resolve(event);
+};
+export const handle = sequence(tenant, user);
+--- src/lib/server/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== a database object with the short name of a context
+--- src/list.js
+const { Pool } = require('pg');
+exports.names = async (c, table) => c.all(`SELECT name FROM ${table}`); //> check | table | a table or schema name

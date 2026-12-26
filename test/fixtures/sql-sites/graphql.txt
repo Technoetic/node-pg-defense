@@ -342,3 +342,58 @@ const resolvers = { Query: {
   c: async (_, { sort }) => pool.query('SELECT * FROM t WHERE a = $1', [sort]),
 } };
 module.exports = new ApolloServer({ typeDefs: 'type Query { a(sort: String): String b(sort: String): String c(sort: String): String }', resolvers });
+
+=== parameter decorators of type-graphql
+--- src/decorators.ts
+import { createParamDecorator } from 'type-graphql';
+export function Sorting() {
+  return createParamDecorator(({ context }) => context.req.query.sort);
+}
+export const Direction = () => createParamDecorator(({ args }) => args.dir);
+export const Limit = createParamDecorator(({ args }) => Number(args.limit));
+export const Shop = createParamDecorator((data) => data.context.req.headers['x-shop']);
+--- src/items.resolver.ts
+import { Arg, Int, Query, Resolver } from 'type-graphql';
+import { Pool } from 'pg';
+import { Direction, Limit, Shop, Sorting } from './decorators';
+const pool = new Pool();
+@Resolver()
+export class ItemResolver {
+  @Query(() => [String])
+  async items(@Sorting() sort: string, @Direction() dir: string, @Limit limit: number, @Shop shop: string, @Arg('id', () => Int) id: number) {
+    const { rows } = await pool.query(`SELECT name FROM ${shop}.items //> first | shop | a table or schema name
+      WHERE id = ${id} //> low | id | a condition
+      ORDER BY ${sort} //> first | sort | ORDER BY
+      ${dir} //> first | dir | ORDER BY
+      LIMIT ${limit}`); //> low | limit | LIMIT
+    return rows;
+  }
+}
+
+=== parameter decorators that check, or that read what the server put into the context
+--- src/decorators.ts
+import { createParameterDecorator } from 'type-graphql';
+import type { ResolverData } from 'type-graphql';
+import type { Ctx } from './context';
+export const Tenant = () => createParameterDecorator<Ctx>(({ context }) => context.tenant);
+export const Sort = () => createParameterDecorator((data: ResolverData<Ctx>) => {
+  const { args } = data;
+  if (!['name', 'price'].includes(args.sort)) throw new Error('sort');
+  return args.sort;
+});
+export const Raw = () => createParameterDecorator((data: ResolverData<Ctx>) => data.args.filter);
+--- src/items.resolver.ts
+import { Query, Resolver } from 'type-graphql';
+import { Pool } from 'pg';
+import { Raw, Sort, Tenant } from './decorators';
+const pool = new Pool();
+@Resolver()
+export class ItemResolver {
+  @Query(() => [String])
+  async items(@Tenant() tenant: string, @Sort() sort: string, @Raw() filter: string) {
+    const { rows } = await pool.query(`SELECT name FROM ${tenant}.items //> check | tenant | a table or schema name
+      WHERE ${filter} //> first | filter | a condition
+      ORDER BY ${sort}`); //> low | sort | ORDER BY
+    return rows;
+  }
+}
