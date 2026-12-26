@@ -113,7 +113,7 @@ Claude Code에서 `claude plugin update` 줄을 빼면 `claude plugin list`에�
 ## 지운 뒤에 남는 것
 
 - **앱**: 고친 코드와 `.node-pg-defense/` 폴더는 그대로입니다. 고친 코드를 되돌리려면 플러그인 폴더를 지우기 전에 `restore`를 실행하세요. `.node-pg-defense/`를 지우면 `restore`로 되돌릴 수 없습니다. 이때는 앱의 Git 기록으로 되돌립니다.
-- **Claude Code**: `~/.claude/plugins/cache/node-pg-defense-local` 아래에 `.orphaned_at` 파일이 붙은 복사본이 남습니다.
+- **Claude Code**: `~/.claude/plugins/cache/node-pg-defense-local` 아래에 `.orphaned_at` 파일이 붙은 복사본이 남습니다. Claude Code의 설정 파일 `.claude.json`에도 `declinedPlugins` 목록에 플러그인 이름이 남습니다.
 - **Codex**: `~/.codex/plugins/cache/node-pg-defense-local` 빈 폴더가 남습니다.
 - **Antigravity CLI**: 남은 파일을 찾지 못했습니다.
 - 내려받은 플러그인 폴더는 직접 지웁니다.

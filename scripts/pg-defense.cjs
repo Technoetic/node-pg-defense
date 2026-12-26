@@ -187,7 +187,8 @@ const NEXT_LEGAL_STEPS = Object.freeze(
       'Ensure append-only event log lines are non-empty UTF-8 without embedded newlines, CR, or NUL bytes.',
     ],
     INVALID_REPORT: [
-      'Pass valid, readable UTF-8 JSON report files produced by pg-defense check --json to --before and --after.',
+      'Pass the files that check --json wrote to --before and --after. UTF-8 and UTF-16 both work.',
+      'If a file was changed or cut off, write it again with check --json.',
     ],
   }),
 );
