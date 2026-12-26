@@ -93,6 +93,12 @@ const CRAFTED = [
   ['yarn.lock', 40000, '', 'npm:a', '\n'],
   ['pnpm-lock.yaml', 40000, '', 'npm:a', '\n'],
 
+  // Every start of a pattern ran to the end of the line.
+  ['src/a.js', 20000, '// ', 'psql<', '\n'],
+  ['db/q.sql', 20000, '-- ', 'psql<', '\n'],
+  ['src/a.js', 9000, 'x = ', 'serverinfoa', ';\n'],
+  ['src/a.ts', 9000, 'const a: string = "', 'serverinfoa', '";\n'],
+
   // The whole file was searched again for each of these lines.
   ['src/types.ts', 32000, '', 'export type A = { b: number };\n', ''],
   ['src/a.ts', 12000, 'const a: number = 1;\n', 'const ech = ech_grease;\n', ''],
@@ -143,6 +149,20 @@ test('the patterns that were made linear still read the ordinary spellings', () 
   }
   for (const line of ['host all all 0.0.0.0/0 trust', '  hostssl\tall\tall\t10.0.0.0/8\tmd5  ']) {
     assert.ok(inspectConfigSecurity(line + '\n', 'pg_hba.conf').length > 0, line);
+  }
+  const restores = (command) => inspectConfigSecurity(command + '\n', 'restore.sh').some((f) => /psql -f restore\.sql/.test(f.message));
+  for (const command of [
+    'psql -d app -f dump/restore.sql',
+    'psql -f restore.sql -d app',
+    'psql --file=/tmp/x/restore.sql',
+    'psql app < /tmp/restore.sql',
+    'psql app </tmp/restore.sql',
+    'tar -xf d.tar && psql -v ON_ERROR_STOP=1 -h db -f restore.sql app',
+  ]) {
+    assert.equal(restores(command), true, command);
+  }
+  for (const command of ['psql -f schema.sql', 'psql app < seed.sql', 'cat restore.sql', 'psql -c "SELECT 1" # restore.sqlx']) {
+    assert.equal(restores(command), false, command);
   }
 });
 
