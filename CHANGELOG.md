@@ -1,0 +1,229 @@
+# 변경 기록
+
+판마다 쓰는 사람에게 달라진 점과 할 일만 짧게 적었습니다. 자세한 내용은 판 번호에 걸린 릴리스 글에 있습니다. 날짜는 GitHub 릴리스를 공개한 날(UTC)입니다. 올리는 방법은 [설치, 새 판으로 올리기, 지우기](docs/upgrade.md)에 있습니다.
+
+## 지금까지 번호를 붙인 방식
+
+- 모든 판이 0.x입니다. 1.0은 아직 없습니다.
+- 가운데 번호는 검사 항목, 명령, 보고서 형식이 늘거나 바뀔 때 올렸습니다. 이전 형식과 호환되지 않는 변경도 가운데 번호를 올려 냈습니다(0.28.0).
+- 끝 번호는 고침과 표기 정리에 썼습니다(0.12.1, 0.15.1, 0.15.2, 0.30.1, 0.30.2). 그래도 0.15.2를 뺀 네 판은 검사 결과나 보고서 값이 달라질 수 있습니다.
+
+"경고가 늘 수 있습니다"는 코드를 바꾸지 않아도 새 판이 더 많은 곳을 알려 줄 수 있다는 뜻입니다. `check`는 `--fail-on-candidate`나 `--fail-on-incomplete`를 붙이지 않는 한 경고가 늘어도 종료 코드를 바꾸지 않습니다.
+
+## 0.32.0 (준비 중)
+
+내용은 릴리스 때 채운다.
+
+## [0.31.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.31.0) · 2026-12-25
+
+일회용 PostgreSQL 18에 실제로 연결해 양자내성 키 교환으로 TLS가 맺어졌는지 확인하는 명령 `scripts/verify-postgres-pqc.cjs`가 생겼습니다. 검사 항목 73개, 자동 수정 범위, 최소 패치 버전은 그대로입니다.
+
+할 일: 없습니다. 새 명령을 쓸 때만 Node.js 24 이상, OpenSSL 3.5 이상, 따로 설치한 `pg` 드라이버가 필요합니다.
+
+## [0.30.2](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.30.2) · 2026-12-25
+
+`postgres:18`, `pgbouncer:1.26`처럼 패치 번호가 없는 이미지 태그를 "실행 버전 미확인"(30번)으로 알려 줍니다. 양자내성 인증서 시험의 `fitsPathMtu`와 `exceedsSingleMtu`는 재지 않은 값이라 이제 항상 `null`입니다.
+
+할 일: 이 두 값을 읽는 스크립트가 있으면 `null`을 처리하세요. 경고가 늘 수 있습니다.
+
+## [0.30.1](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.30.1) · 2026-12-24
+
+Node.js 26의 최소 패치를 26.15.1로 올렸습니다(CVE-2026-143945). 양자내성 키트는 V1 암호화 레코드를 풀기 전에 버전, 알고리즘, 키 버전을 확인하고 맞지 않으면 거절합니다.
+
+할 일: Node.js 26을 쓰면 26.15.1 이상으로 올리세요. 형식에 맞는 레코드는 그대로 읽히며 다시 암호화할 필요가 없습니다.
+
+## [0.30.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.30.0) · 2026-12-23
+
+외부 시험 결과를 누가 서명했고 어떤 파일을 냈는지 확인하는 명령이 생겼습니다. 검토자는 요청 한 건을 한 번만 승인할 수 있고, 키를 바꾸거나 폐기하면 이전 키로 만든 미처리 요청은 거절됩니다. 기존 검사와 자동 수정 범위는 그대로입니다.
+
+할 일: 없습니다. 서명과 승인 명령을 쓸 때만 Node.js 24.8 이상이 필요합니다.
+
+## [0.29.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.29.0) · 2026-12-22
+
+받은 증거 파일이 미리 정한 기준과 같은 파일인지 인터넷 없이 대조하는 도구가 생겼습니다. 파일이 같은지만 알려 주며, 누가 만들었는지나 안전한지는 판정하지 않습니다.
+
+할 일: 없습니다.
+
+## [0.28.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.28.0) · 2026-12-21
+
+**호환되지 않는 변경.** 보고서의 `evidenceTriangulation` 형식이 v2로 바뀌었습니다. 확인하지 못했거나 실행하지 않았거나 서로 어긋나는 증거를 더는 일치로 세지 않습니다. `diff`는 v1 보고서도 읽지만 형식이 다르다고 표시합니다.
+
+할 일: JSON 보고서에서 이 부분을 읽는 스크립트가 있으면 v2에 맞게 고치세요. v1과 v2 보고서의 요약 차이를 보안이 좋아졌거나 나빠진 것으로 읽지 마세요.
+
+## [0.27.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.27.0) · 2026-12-19
+
+ML-KEM만 단독으로 쓴 TLS 설정, `channel_binding`과 `require_auth`의 약한 조합, 너무 큰 `scramMaxIterations`, 서버 파일을 읽게 만들 수 있는 연결 문자열을 새로 알려 줍니다. 보고서에 네 부분이 늘었고 `check --timing-series`가 생겼습니다.
+
+할 일: 없습니다. 경고가 늘 수 있습니다.
+
+## [0.26.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.26.0) · 2026-12-19
+
+`diff`가 사라진 경고와 이번에 검사하지 못한 경고를 나눠 보여 줍니다(`unassessed`, `ambiguous`). `check --fail-on-incomplete`를 붙이면 검사하지 못한 파일이 있을 때 종료 코드 3으로 끝납니다. 붙이지 않으면 종료 코드는 이전과 같습니다.
+
+할 일: `diff` 결과를 읽는 스크립트가 있으면 새 분류 두 개를 처리하세요.
+
+## [0.25.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.25.0) · 2026-12-18
+
+읽기 전용 연결에서 데이터를 바꾸는 `SELECT`(`SELECT … INTO` 등)와 허용 목록에 없는 서버 함수 호출을 알려 줍니다. PostgreSQL 보안 공지 4건과 같은 꼴의 코드, 0.8.0보다 낮은 `@noble/post-quantum`도 알려 줍니다.
+
+할 일: 없습니다. 경고가 늘 수 있습니다.
+
+## [0.24.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.24.0) · 2026-12-17
+
+8.21.0보다 낮은 `pg`와 2.13.0보다 낮은 `pg-connection-string`을 알려 줍니다. 트랜잭션 밖의 `SET LOCAL`과 `set_config(…, true)`, 한 번에 여러 문장을 보내는 `query()`도 알려 줍니다. 양자내성 키트는 시드나 키가 서로 맞지 않으면 거절합니다.
+
+할 일: `pg`를 8.21.0 이상으로 올리세요. 경고가 늘 수 있습니다.
+
+## [0.23.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.23.0) · 2026-12-16
+
+검사 항목이 71개에서 73개로 늘었습니다. 두 보고서를 비교하는 `pg-defense.cjs diff`와 앱에서 불러 쓰는 양자내성 암호 키트 `lib/pqc-kit.cjs`(Node.js 24.8 이상)가 생겼습니다. PgBouncer의 최소 버전을 1.26.2로 올렸습니다.
+
+할 일: PgBouncer를 쓰면 1.26.2 이상으로 올리세요. 경고가 늘 수 있습니다.
+
+## [0.22.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.22.0) · 2026-12-15
+
+검사 항목이 68개에서 71개로 늘었습니다. PostgreSQL 확장 설치 경로와 Node.js 권한 옵션을 새로 봅니다. pgAdmin 9.20, pgvector 0.8.7, OpenSSL 3.5.10·4.0.4·4.1.1보다 낮은 버전과, ORM의 `where`·`data`에 요청 객체를 그대로 넘기는 코드를 알려 줍니다.
+
+할 일: 이 프로그램을 쓰면 버전을 확인하세요. 경고가 늘 수 있습니다.
+
+## [0.21.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.21.0) · 2026-12-13
+
+검사 항목이 66개에서 68개로 늘었습니다. DNS 서버 설정 `named.conf`와 `unbound.conf`도 읽습니다. TLS를 켠 `postgresql.conf`에 `ssl_groups`가 없으면 알려 줍니다.
+
+할 일: 없습니다. 경고가 늘 수 있습니다.
+
+## [0.20.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.20.0) · 2026-12-13
+
+검사 항목이 61개에서 66개로 늘었습니다. TLS 세션 재사용, 서명 방식 협상, ECH 설정을 새로 봅니다. 패치 확인에 쓰는 국내 출처로 KISA KNVD를 더했습니다.
+
+할 일: 없습니다. 경고가 늘 수 있습니다.
+
+## [0.19.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.19.0) · 2026-12-12
+
+릴리스 파일에 서명과 빌드 출처 증명이 붙기 시작했습니다. 확인할 수 있는 것은 첨부한 ZIP이며, GitHub가 자동으로 만드는 소스 압축 파일은 아닙니다. 세 호스트의 실제 CLI로 설치와 복구를 시험하기 시작했습니다.
+
+할 일: 없습니다. 확인 방법은 [릴리스 파일과 서명 확인](docs/release-signing.md)에 있습니다.
+
+## [0.18.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.18.0) · 2026-12-11
+
+검사 항목이 56개에서 61개로 늘었습니다. 백업 암호화, 내려받은 파일의 서명 확인, QUIC와 DNS 암호화, VPN 설정을 새로 봅니다. `ipsec.conf`, `strongswan.conf`, `swanctl.conf`도 읽습니다. 오래 보관하는 자료 목록이 보고서에 추가됐습니다.
+
+할 일: 없습니다. 경고가 늘 수 있습니다.
+
+## [0.17.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.17.0) · 2026-12-11
+
+검사 항목 56번이 생겼고 Node.js의 최소 패치를 22.24.0, 24.24.0, 26.15.0으로 올렸습니다. 인증서의 서명 종류를 잘못 나누던 오류를 고쳤습니다.
+
+할 일: Node.js를 이 버전 이상으로 올리세요. 경고가 늘 수 있습니다.
+
+## [0.16.0](https://github.com/Technoetic/node-pg-defense/tree/v0.16.0) · 2026-12-10 · 태그만 있음
+
+검사 항목이 49개에서 55개로 늘었습니다. `sshd_config`와 `ssh_config`도 읽습니다. GitHub 릴리스와 첨부 파일은 없습니다.
+
+할 일: 이 판의 변경은 0.17.0부터 모두 들어 있습니다. 0.17.0 이상을 쓰세요.
+
+## [0.15.2](https://github.com/Technoetic/node-pg-defense/tree/v0.15.2) · 2026-12-10 · 태그만 있음
+
+문서와 플러그인 설명에 남아 있던 검사 항목 수를 49개로 맞췄습니다. 검사와 명령은 0.15.1과 같습니다. GitHub 릴리스와 첨부 파일은 없습니다.
+
+할 일: 없습니다.
+
+## [0.15.1](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.15.1) · 2026-12-09
+
+49번 검사를 고쳤습니다. 여러 줄에 걸친 암호 그룹 설정과 JSX·TSX 파일에서 놓치던 경우를 찾고, 해시 이름만 보고 잘못 알리던 경우를 없앴습니다.
+
+할 일: 없습니다. 40번과 49번 경고가 늘거나 줄 수 있습니다.
+
+## [0.15.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.15.0) · 2026-12-09
+
+검사 항목이 48개에서 49개로 늘었습니다. 코드 앞부분에서 검사가 멈춰 그 뒤의 함수 본문을 보지 못하던 결함, 소문자로 쓴 알고리즘 이름과 고정된 초기화 값을 놓치던 결함을 고쳤습니다.
+
+할 일: 없습니다. 그동안 놓치던 코드가 잡혀 경고가 늘 수 있습니다.
+
+## [0.14.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.14.0) · 2026-12-08
+
+`verify-pqc.cjs --runtime`이 47번과 48번을 실제로 실행해 확인합니다. 전에는 설명과 코드 검색만 있었습니다.
+
+할 일: 없습니다.
+
+## [0.13.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.13.0) · 2026-12-07
+
+검사 항목이 46개에서 48개로 늘었습니다. 첫 연결이 평문일 수 있는 `sslmode: 'prefer'`와 `'allow'`, `pg`가 읽지 않는 인증서 옵션 이름(`caFile`, `rootCa` 등)을 알려 줍니다.
+
+할 일: 없습니다. 경고가 늘 수 있습니다.
+
+## [0.12.1](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.12.1) · 2026-12-06
+
+양자내성 암호가 없는 Node.js 22에서 TLS 시험 전체가 멈추던 문제를 고쳤습니다. 이제 지원하지 않는다고 적고 나머지 시험을 계속합니다. 실행하지 않은 시험을 통과한 것처럼 적지 않습니다.
+
+할 일: 없습니다.
+
+## [0.12.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.12.0) · 2026-12-06
+
+`verify-pqc.cjs` 보고서가 확인하지 못한 항목을 따로 적습니다. 인증서까지 시험하는 `--pqc-cert`, 기준 날짜를 고정하는 `--baseline-as-of`, 서명한 보고서를 만들고 확인하는 `--attest`, `--verify`, `--consistency`, `--claim`이 생겼습니다. 기본 동작은 그대로입니다.
+
+할 일: 없습니다.
+
+## [0.11.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.11.0) · 2026-12-05
+
+양자내성 암호 시험에 쓰는 공개 정답이 15건에서 36건으로 늘었습니다. 42번이 짧은 인증 태그, 고정된 초기화 값, 빠진 `final()`과 `setAuthTag()`를 찾습니다. Node.js와 OpenSSL의 보안 공지 기준도 새로 맞췄습니다.
+
+할 일: 없습니다. 경고가 늘 수 있습니다.
+
+## [0.10.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.10.0) · 2026-12-04
+
+`verify-pqc.cjs --kat`이 이 PC의 양자내성 암호 결과를 공개 정답 15건과 대조합니다. AES-128-GCM과 CCM에 인증 기능이 없는 것처럼 적던 설명을 바로잡았습니다.
+
+할 일: 없습니다.
+
+## [0.9.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.9.0) · 2026-12-04
+
+양자내성 암호 분류가 생겨 검사 항목이 38개에서 46개로 늘었습니다. 이 PC의 암호 기능과 TLS를 시험하는 `scripts/verify-pqc.cjs`가 추가됐습니다. Nginx, HAProxy, Envoy, OpenSSL 설정 파일도 읽습니다.
+
+할 일: 없습니다. 경고가 늘 수 있습니다.
+
+## [0.8.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.8.0) · 2026-12-03
+
+TypeScript에서 `new Pool`과 `new Client`의 여러 줄 옵션에 적은 `ssl: false`를 찾습니다(36번). 테넌트 분리 시험에 연결을 번갈아 빌리는 순서를 더했습니다.
+
+할 일: 없습니다. TypeScript 프로젝트는 경고가 늘 수 있습니다.
+
+## [0.7.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.7.0) · 2026-12-02
+
+연결 하나를 번갈아 쓰는 두 테넌트가 자기 행만 읽고 쓰는지 일회용 DB에서 확인하는 시험이 생겼습니다. pnpm과 Yarn 잠금 파일은 OSV-Scanner의 검사 결과를 받아 확인할 수 있습니다. 기본 검사 항목 38개는 그대로입니다.
+
+할 일: 없습니다. 둘 다 따로 실행하는 명령입니다.
+
+## [0.6.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.6.0) · 2026-12-01
+
+큰 JavaScript 파일의 검사 시간을 줄였습니다. 4 MiB 시험 파일에서 2분쯤 걸리던 검사가 몇 초로 줄었습니다. 너무 깊게 겹친 코드는 파싱하지 않고 수동 검토로 표시합니다. 접속 암호, TLS, 행 수준 보안, Knex와 pg-promise 호출에서 찾는 것이 늘었고 PostgreSQL 14는 지원 종료로 알려 줍니다.
+
+할 일: 없습니다. 경고가 늘 수 있습니다.
+
+## [0.5.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.5.0) · 2026-11-30
+
+코드를 고치거나 되돌린 기록을 앱의 `.node-pg-defense/events.jsonl`에 남깁니다. 기록하는 도중에 멈춰도 파일이 깨지지 않게 했습니다. 문서와 코드가 어긋나면 CI가 실패합니다. 검사 항목 38개는 그대로입니다.
+
+할 일: 없습니다.
+
+## [0.4.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.4.0) · 2026-11-29
+
+검사 항목이 34개에서 38개로 늘었습니다. 소스에 적힌 DB 암호, 꺼진 TLS, `pg_hba.conf` 같은 접속 설정, 복제와 백업 파일을 봅니다. 잠금 파일과 이미지 태그를 보안 공지의 최소 버전과 대조합니다.
+
+할 일: 없습니다. 경고가 늘 수 있습니다.
+
+## [0.3.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.3.0) · 2026-11-28
+
+소스에 숨은 보이지 않는 문자를 찾고, 그런 파일은 `apply`가 고치지 않습니다. 원본 보관 파일을 디스크에 확실히 쓴 뒤에 코드를 고칩니다. 오류에 이유 코드와 다음에 할 수 있는 일이 함께 나옵니다.
+
+할 일: 없습니다. 보이지 않는 문자가 든 파일은 직접 고쳐야 합니다.
+
+## [0.2.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.2.0) · 2026-11-28
+
+검사 항목이 30개에서 34개로 늘었습니다. 서버 파일과 프로그램을 실행하는 SQL, 서버 밖에 닿는 확장, 권한이 큰 역할, `ALTER SYSTEM`을 봅니다. `CREATE USER MAPPING`을 역할로 잘못 알리던 문제를 고쳤습니다.
+
+할 일: 없습니다. 경고가 늘 수 있습니다.
+
+## [0.1.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.1.0) · 2026-11-27
+
+첫 공개판입니다. 7개 분류 30개 항목을 검사하고, 단순한 `pg` 조회를 값이 분리된 쿼리로 고칩니다. 미리보기와 되돌리기가 있고 Antigravity CLI, Claude Code, Codex에 설치할 수 있습니다.
