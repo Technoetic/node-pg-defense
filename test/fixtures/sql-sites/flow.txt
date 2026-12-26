@@ -1,0 +1,267 @@
+Async code, callbacks, transactions, request data of several frameworks, values from the database, and syntax.
+
+=== callback instead of a promise
+--- a.js
+%app
+app.get('/', function (req, res) {
+  pool.connect(function (err, client, release) {
+    if (err) throw err;
+    client.query("SELECT * FROM t WHERE a = '" + req.query.a + "'", function (e, result) { //> first | req.query.a | a value between quotes
+      release();
+      res.json(result.rows);
+    });
+  });
+});
+
+=== promise chain
+--- a.js
+%app
+app.get('/', (req, res, next) => {
+  Promise.resolve(req.query.a)
+    .then((a) => pool.query('SELECT * FROM t WHERE a = ' + a)) //> first | a | a condition
+    .then((r) => res.json(r.rows))
+    .catch(next);
+});
+
+=== transaction by hand
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('UPDATE a SET n = n - 1 WHERE id = $1', [req.body.from]);
+    await client.query(`UPDATE a SET n = n + ${req.body.amount} WHERE id = $1`, [req.body.to]); //> first | req.body.amount | a SET list
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+  res.end();
+});
+
+=== transaction helper that calls a function with the client
+--- tx.js
+const pool = new (require('pg').Pool)();
+module.exports = async function withTransaction(work) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const out = await work(client);
+    await client.query('COMMIT');
+    return out;
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+};
+--- a.js
+const app = require('express')();
+const withTransaction = require('./tx');
+app.post('/', async (req, res) => {
+  await withTransaction(async (tx) => {
+    await tx.query('DELETE FROM t WHERE id = $1', [req.body.id]);
+    await tx.query('DELETE FROM u WHERE id = ' + req.body.id); //> first | req.body.id | a condition
+  });
+  res.end();
+});
+
+=== retry with a function
+--- a.js
+%app
+async function retry(work, times = 3) {
+  for (let i = 0; ; i++) {
+    try {
+      return await work();
+    } catch (e) {
+      if (i >= times) throw e;
+      await new Promise((done) => setTimeout(done, 100 * i));
+    }
+  }
+}
+app.get('/', async (req, res) => {
+  const r = await retry(() => pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+  res.json(r.rows);
+});
+
+=== Promise.all over a list from the request
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  await Promise.all(req.body.tables.map((name) => pool.query('ANALYZE ' + name))); //> first | name | the statement text
+  for await (const id of req.body.ids) await pool.query("DELETE FROM t WHERE id = '" + id + "'"); //> first | id | a value between quotes
+  res.end();
+});
+
+=== middleware that puts a request value on the request
+--- a.js
+%app
+app.use((req, res, next) => { req.tenant = req.headers['x-tenant']; next(); });
+app.get('/', async (req, res) => {
+  const { tenant } = req;
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${req.query.a}'`)); //> first | req.query.a | a value between quotes
+});
+
+=== fastify
+--- a.js
+const fastify = require('fastify')();
+const pool = new (require('pg').Pool)();
+fastify.get('/', async (request, reply) => {
+  return (await pool.query(`SELECT * FROM t WHERE a = '${request.query.a}'`)).rows; //> first | request.query.a | a value between quotes
+});
+fastify.route({
+  method: 'POST',
+  url: '/',
+  handler: async (request) => pool.query('DELETE FROM t WHERE id = ' + request.body.id), //> first | request.body.id | a condition
+});
+
+=== koa
+--- a.js
+const Koa = require('koa');
+const Router = require('@koa/router');
+const pool = new (require('pg').Pool)();
+const router = new Router();
+router.get('/:id', async (ctx) => {
+  ctx.body = (await pool.query(`SELECT * FROM t WHERE id = ${ctx.params.id}`)).rows; //> first | ctx.params.id | a condition
+  await pool.query('SELECT * FROM t ORDER BY ' + ctx.query.sort); //> first | ctx.query.sort | ORDER BY
+  await pool.query("SELECT * FROM t WHERE a = '" + ctx.request.body.a + "'"); //> first | ctx.request.body.a | a value between quotes
+});
+new Koa().use(router.routes()).listen(3000);
+
+=== Next.js route handlers
+--- app/api/items/route.ts
+import { NextRequest, NextResponse } from 'next/server';
+import { pool } from '@/lib/pool';
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url);
+  const q = searchParams.get('q');
+  const { rows } = await pool.query(`SELECT * FROM t WHERE a ILIKE '%${q}%'`); //> first | q | a LIKE pattern between quotes
+  return NextResponse.json(rows);
+}
+export async function POST(request: Request) {
+  const { name } = await request.json();
+  await pool.query(`INSERT INTO t (name) VALUES ('${name}')`); //> first | name | a value between quotes
+  return new Response(null, { status: 201 });
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== NestJS controller and service
+--- src/items.controller.ts
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { ItemsService } from './items.service';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly items: ItemsService) {}
+  @Get()
+  list(@Query('sort') sort: string, @Query('limit') limit: string) {
+    return this.items.list(sort, parseInt(limit, 10));
+  }
+  @Get(':id')
+  one(@Param('id') id: string) { return this.items.one(id); }
+  @Post()
+  create(@Body() body: { name: string }) { return this.items.create(body); }
+}
+--- src/items.service.ts
+import { Injectable } from '@nestjs/common';
+import { Pool } from 'pg';
+@Injectable()
+export class ItemsService {
+  private readonly pool = new Pool();
+  list(sort: string, limit: number) {
+    return this.pool.query(`SELECT * FROM t ORDER BY ${sort} LIMIT ${limit}`); //> first | sort | ORDER BY ;; low | limit | LIMIT
+  }
+  one(id: string) { return this.pool.query('SELECT * FROM t WHERE id = $1', [id]); }
+  create(body: { name: string }) {
+    return this.pool.query(`INSERT INTO t (name) VALUES ('${body.name}')`); //> first | body.name | a value between quotes
+  }
+}
+
+=== a text column that is read back
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { rows } = await pool.query('SELECT name FROM users WHERE id = $1', [req.query.id]);
+  res.json(await pool.query("SELECT * FROM t WHERE owner = '" + rows[0].name + "'")); //> first | rows[0].name | a value between quotes
+});
+
+=== a text column that is read back and bound
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { rows: [user] } = await pool.query('SELECT name FROM users WHERE id = $1', [req.query.id]);
+  res.json(await pool.query('SELECT * FROM t WHERE owner = $1', [user.name]));
+});
+
+=== TypeScript syntax around a value
+--- a.ts
+import express from 'express';
+import { Pool, type QueryResult } from 'pg';
+const app = express();
+const pool = new Pool();
+enum Column { Id = 'id', Name = 'name' }
+interface Filter<T = string> { value: T }
+async function rows<T extends object>(text: string, values: readonly unknown[] = []): Promise<T[]> {
+  const result: QueryResult = await pool.query(text, values as unknown[]);
+  return result.rows satisfies T[];
+}
+app.get('/', async (req, res) => {
+  const filter = { value: req.query.q as string } satisfies Filter;
+  res.json(await rows<{ id: number }>(`SELECT ${Column.Id} FROM t WHERE a = '${filter.value!}'`)); //> first | filter.value | a value between quotes
+});
+
+=== a declared type is not a check
+--- a.ts
+import express from 'express';
+import { Pool } from 'pg';
+const app = express();
+const pool = new Pool();
+app.get('/', async (req, res) => {
+  const dir = req.query.dir as 'asc' | 'desc';
+  res.json(await pool.query(`SELECT * FROM t ORDER BY id ${dir}`)); //> first | dir | ORDER BY
+});
+
+=== server component with JSX
+--- app/page.tsx
+import { pool } from '../lib/pool';
+export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+  const { q = '' } = await searchParams;
+  const { rows } = await pool.query(`SELECT * FROM t WHERE a = '${q}'`); //> first | q | a value between quotes
+  return <ul className="list">{rows.map((r) => <li key={r.id}>{r.a}</li>)}<>&nbsp;</></ul>;
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== generator, optional chaining, nullish default and a tagged template of another kind
+--- a.js
+%app
+function* parts(q) { yield 'a = 1'; yield `b = '${q}'`; } //> first | q | a value between quotes
+app.get('/', async (req, res) => {
+  const sort = req.query?.sort ?? 'id';
+  await pool.query(`SELECT * FROM t WHERE ${[...parts(req.query.q)].join(' AND ')}`);
+  res.json(await pool.query?.('SELECT * FROM t ORDER BY ' + sort)); //> first | sort | ORDER BY
+});
+
+=== library that binds the values of a template, and its way around that
+--- a.js
+const app = require('express')();
+const sql = require('postgres')();
+app.get('/', async (req, res) => {
+  await sql`SELECT * FROM t WHERE a = ${req.query.a}`;
+  await sql.unsafe('SELECT * FROM t WHERE a = ' + req.query.a); //> first | req.query.a | a condition
+  res.end();
+});
+
+=== values from the settings of the server
+--- a.js
+%app
+const schema = process.env.DB_SCHEMA;
+app.get('/', async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM ${schema}.t WHERE a = $1`, [req.query.a])); //> low | schema | a table or schema name
+});

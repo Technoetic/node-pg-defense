@@ -1,0 +1,343 @@
+Checks on a value, each with a version that checks and then uses the value that was not checked.
+
+=== includes with an early return
+--- a.js
+%app
+const ALLOWED = ['id', 'name'];
+app.get('/', async (req, res) => {
+  const { sort } = req.query;
+  if (!ALLOWED.includes(sort)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${sort}`)); //> low | sort | ORDER BY
+});
+
+=== includes without a return
+--- a.js
+%app
+const ALLOWED = ['id', 'name'];
+app.get('/', async (req, res) => {
+  const { sort } = req.query;
+  if (!ALLOWED.includes(sort)) res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${sort}`)); //> first | sort | ORDER BY
+});
+
+=== includes picks a value that is then not used
+--- a.js
+%app
+const ALLOWED = ['id', 'name'];
+app.get('/', async (req, res) => {
+  const column = ALLOWED.includes(req.query.sort) ? req.query.sort : 'id';
+  await pool.query(`SELECT * FROM t ORDER BY ${column}`); //> low | column | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+  res.end();
+});
+
+=== includes the wrong way round
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  if (!req.query.sort.includes('name')) return res.end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+
+=== indexOf compared with -1, and indexOf read as true or false
+--- a.js
+%app
+const ALLOWED = ['id', 'name'];
+app.get('/a', async (req, res) => {
+  if (ALLOWED.indexOf(req.query.a) === -1) return res.end();
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.a)); //> low | req.query.a | ORDER BY
+});
+app.get('/b', async (req, res) => {
+  if (!ALLOWED.indexOf(req.query.b)) return res.end();
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.b)); //> first | req.query.b | ORDER BY
+});
+
+=== some with equality, and some with startsWith
+--- a.js
+%app
+const ALLOWED = ['id', 'name'];
+app.get('/a', async (req, res) => {
+  if (!ALLOWED.some((c) => c === req.query.a)) return res.end();
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.a)); //> low | req.query.a | ORDER BY
+});
+app.get('/b', async (req, res) => {
+  if (!ALLOWED.some((c) => req.query.b.startsWith(c))) return res.end();
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.b)); //> first | req.query.b | ORDER BY
+});
+
+=== Set.has
+--- a.js
+%app
+const COLUMNS = new Set(['id', 'name']);
+app.get('/a', async (req, res) => {
+  if (!COLUMNS.has(req.query.a)) throw new Error('bad');
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.a)); //> low | req.query.a | ORDER BY
+});
+app.get('/b', async (req, res) => {
+  if (!COLUMNS.has(req.query.a)) throw new Error('bad');
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.b)); //> first | req.query.b | ORDER BY
+});
+
+=== object lookup with a default that is the value itself
+--- a.js
+%app
+const COLUMNS = { name: 'u.name', date: 'u.created_at' };
+app.get('/', async (req, res) => {
+  const by = COLUMNS[req.query.sort] || req.query.sort;
+  res.json(await pool.query(`SELECT * FROM u ORDER BY ${by}`)); //> first | by | ORDER BY
+});
+
+=== a key that was looked up and is then used itself
+--- a.js
+%app
+const COLUMNS = { name: 1, date: 1 };
+app.get('/a', async (req, res) => {
+  if (!Object.hasOwn(COLUMNS, req.query.a)) return res.end();
+  res.json(await pool.query(`SELECT * FROM u ORDER BY ${req.query.a}`)); //> low | req.query.a | ORDER BY
+});
+app.get('/b', async (req, res) => {
+  if (!COLUMNS[req.query.b]) return res.end();
+  res.json(await pool.query(`SELECT * FROM u ORDER BY ${req.query.b}`)); //> low | req.query.b | ORDER BY
+});
+
+=== switch with fixed results
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  let by;
+  switch (req.query.sort) {
+    case 'name': by = 'u.name'; break;
+    case 'date': by = 'u.created_at'; break;
+    default: by = 'u.id';
+  }
+  res.json(await pool.query(`SELECT * FROM u ORDER BY ${by}`));
+});
+
+=== switch whose default lets the value through
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  let by;
+  switch (req.query.sort) {
+    case 'name': by = 'u.name'; break;
+    default: by = req.query.sort;
+  }
+  res.json(await pool.query(`SELECT * FROM u ORDER BY ${by}`)); //> first | by | ORDER BY
+});
+
+=== comparison chain
+--- a.js
+%app
+app.get('/a', async (req, res) => {
+  const dir = req.query.dir;
+  if (dir !== 'asc' && dir !== 'desc') return res.end();
+  res.json(await pool.query(`SELECT * FROM u ORDER BY id ${dir}`)); //> low | dir | ORDER BY
+});
+app.get('/b', async (req, res) => {
+  const dir = req.query.dir;
+  if (dir === 'asc' || dir === 'desc') console.log('fine');
+  res.json(await pool.query(`SELECT * FROM u ORDER BY id ${dir}`)); //> first | dir | ORDER BY
+});
+
+=== direction from a comparison is fixed text
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const dir = String(req.query.dir).toLowerCase() === 'desc' ? 'DESC' : 'ASC';
+  res.json(await pool.query(`SELECT * FROM u ORDER BY id ${dir}`));
+});
+
+=== a check in one branch does not count behind it
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { sort, strict } = req.query;
+  if (strict) {
+    if (!['id', 'name'].includes(sort)) return res.end();
+  }
+  res.json(await pool.query(`SELECT * FROM u ORDER BY ${sort}`)); //> first | sort | ORDER BY
+});
+
+=== a new value after the check
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  let { sort } = req.query;
+  if (!['id', 'name'].includes(sort)) return res.end();
+  sort = req.query.other;
+  res.json(await pool.query(`SELECT * FROM u ORDER BY ${sort}`)); //> first | sort | ORDER BY
+});
+
+=== a check whose error is caught and forgotten
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { sort } = req.query;
+  try {
+    if (!['id', 'name'].includes(sort)) throw new Error('bad');
+  } catch (e) {
+    console.error(e);
+  }
+  res.json(await pool.query(`SELECT * FROM u ORDER BY ${sort}`)); //> first | sort | ORDER BY
+});
+
+=== Number() with the result used, and with the first value used
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const id = Number(req.query.id);
+  await pool.query(`SELECT * FROM t WHERE id = ${id}`); //> low | id | a condition
+  await pool.query(`SELECT * FROM t WHERE id = ${req.query.id}`); //> first | req.query.id | a condition
+  res.end();
+});
+
+=== parseInt with the result used, and a parseInt check in front of the first value
+--- a.js
+%app
+app.get('/a', async (req, res) => {
+  const id = parseInt(req.query.id, 10) || 0;
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${id}`)); //> low | id | a condition
+});
+app.get('/b', async (req, res) => {
+  if (isNaN(parseInt(req.query.id, 10))) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id}`)); //> first | req.query.id | a condition
+});
+
+=== isNaN reads the whole value, Number.isNaN does not convert it
+--- a.js
+%app
+app.get('/a', async (req, res) => {
+  if (isNaN(req.query.id)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id}`)); //> low | req.query.id | a condition
+});
+app.get('/b', async (req, res) => {
+  if (Number.isNaN(req.query.id)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id}`)); //> first | req.query.id | a condition
+});
+
+=== greater than zero must hold, or smaller than one must not hold
+--- a.js
+%app
+app.get('/a', async (req, res) => {
+  if (!(req.query.id > 0)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id}`)); //> low | req.query.id | a condition
+});
+app.get('/b', async (req, res) => {
+  if (req.query.id < 1) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id}`)); //> first | req.query.id | a condition
+});
+
+=== regular expression with both anchors, with one, and with none
+--- a.js
+%app
+app.get('/a', async (req, res) => {
+  if (!/^[a-z_]+$/.test(req.query.a)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.a}`)); //> low | req.query.a | ORDER BY
+});
+app.get('/b', async (req, res) => {
+  if (!/^[a-z_]+/.test(req.query.b)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.b}`)); //> first | req.query.b | ORDER BY
+});
+app.get('/c', async (req, res) => {
+  if (!/\d+/.test(req.query.c)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.c}`)); //> first | req.query.c | a condition
+});
+
+=== regular expression whose alternatives have one anchor each, and one with the m flag
+--- a.js
+%app
+app.get('/a', async (req, res) => {
+  if (!/^asc|desc$/.test(req.query.a)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY id ${req.query.a}`)); //> first | req.query.a | ORDER BY
+});
+app.get('/b', async (req, res) => {
+  if (!/^\w+$/m.test(req.query.b)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.b}`)); //> first | req.query.b | ORDER BY
+});
+app.get('/c', async (req, res) => {
+  if (!/^(?:asc|desc)$/i.test(req.query.c)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY id ${req.query.c}`)); //> low | req.query.c | ORDER BY
+});
+
+=== a pattern that lets a sentence through
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  if (!/^[\w\s,]+$/.test(req.query.cols)) return res.end();
+  res.json(await pool.query(`SELECT ${req.query.cols} FROM t`)); //> first | req.query.cols | a select list
+});
+
+=== a pattern that lets a quote through
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  if (!/^[a-z' ]+$/i.test(req.query.name)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE name = '${req.query.name}'`)); //> first | req.query.name | a value between quotes
+});
+
+=== replace that doubles quotes, inside quotes and outside of them
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const a = req.query.a.replace(/'/g, "''");
+  await pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> low | a | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE a = ${a}`); //> first | a | a condition
+  await pool.query(`SELECT * FROM t WHERE a = E'${a}'`); //> first | a | a value between quotes
+  res.end();
+});
+
+=== replace that doubles only the first quote, and a cut behind the doubling
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const once = req.query.a.replace("'", "''");
+  await pool.query(`SELECT * FROM t WHERE a = '${once}'`); //> first | once | a value between quotes
+  const cut = req.query.b.replace(/'/g, "''").slice(0, 20);
+  await pool.query(`SELECT * FROM t WHERE a = '${cut}' AND b = ''`); //> first | cut | a value between quotes
+  res.end();
+});
+
+=== replace that removes everything but words, all of them or only the first
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const all = req.query.a.replace(/[^a-z0-9_]/gi, '');
+  await pool.query(`SELECT * FROM t ORDER BY ${all}`); //> low | all | ORDER BY
+  const one = req.query.a.replace(/[^a-z0-9_]/i, '');
+  await pool.query(`SELECT * FROM t ORDER BY ${one}`); //> first | one | ORDER BY
+  const some = req.query.a.replace(/;/g, '');
+  await pool.query(`SELECT * FROM t ORDER BY ${some}`); //> first | some | ORDER BY
+  res.end();
+});
+
+=== encodings
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const url = encodeURIComponent(req.query.a);
+  await pool.query(`SELECT * FROM t WHERE a = '${url}'`); //> first | url | a value between quotes
+  const json = JSON.stringify(req.query.a);
+  await pool.query(`SELECT * FROM t WHERE a = '${json}'`); //> first | json | a value between quotes
+  const b64 = Buffer.from(req.query.a).toString('base64');
+  await pool.query(`SELECT * FROM t WHERE a = '${b64}'`); //> low | b64 | a value between quotes
+  res.end();
+});
+
+=== functions that keep every character
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const a = String(req.query.a).trim().toLowerCase().slice(0, 40);
+  await pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> first | a | a value between quotes
+  const [head] = req.query.b.split(',');
+  await pool.query(`SELECT * FROM t WHERE b = '${head}'`); //> first | head | a value between quotes
+  res.end();
+});
+
+=== the length of a value says nothing about it
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  if (typeof req.query.a !== 'string' || req.query.a.length > 100) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${req.query.a}'`)); //> first | req.query.a | a value between quotes
+});

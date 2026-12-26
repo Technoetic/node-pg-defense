@@ -1,0 +1,287 @@
+Small packages for test/sql-sites.test.cjs. The comment behind a line names the places that belong to it:
+level | value | place, several of them with ;; between them. A package without such a comment has no place.
+A line "> file:line level | value | place" does the same for a line that cannot hold a comment.
+%app stands for a line with an express app and a pg pool.
+
+=== CommonJS helper in another file, called with a request value
+--- src/db.js
+const { Pool } = require('pg');
+const pool = new Pool();
+function listUsers(sort) {
+  return pool.query('SELECT * FROM users ORDER BY ' + sort); //> first | sort | ORDER BY
+}
+module.exports = { listUsers };
+--- src/app.js
+const app = require('express')();
+const db = require('./db');
+app.get('/users', async (req, res) => res.json(await db.listUsers(req.query.sort)));
+
+=== CommonJS helper whose only caller passes fixed text
+--- src/db.js
+const { Pool } = require('pg');
+const pool = new Pool();
+exports.listUsers = (sort) => pool.query('SELECT * FROM users ORDER BY ' + sort);
+--- src/app.js
+const app = require('express')();
+const { listUsers } = require('./db');
+app.get('/users', async (req, res) => res.json(await listUsers('created_at DESC')));
+
+=== one of two callers passes a request value
+--- src/db.js
+const { Pool } = require('pg');
+const pool = new Pool();
+exports.listUsers = (sort) => pool.query(`SELECT * FROM users ORDER BY ${sort}`); //> first | sort | ORDER BY
+--- src/app.js
+const app = require('express')();
+const { listUsers } = require('./db');
+app.get('/a', async (req, res) => res.json(await listUsers('id')));
+app.get('/b', async (req, res) => res.json(await listUsers(req.query.by)));
+
+=== a function whose callers are not in the package
+--- src/db.js
+const { Pool } = require('pg');
+const pool = new Pool();
+exports.listUsers = (sort) => pool.query('SELECT * FROM users ORDER BY ' + sort); //> check | sort | ORDER BY
+
+=== destructured require with a new name
+--- lib/repo.js
+const pool = new (require('pg').Pool)();
+async function byName(name) {
+  const { rows } = await pool.query("SELECT * FROM users WHERE name = '" + name + "'"); //> first | name | a value between quotes
+  return rows;
+}
+module.exports.byName = byName;
+--- app.js
+const app = require('express')();
+const { byName: findUser } = require('./lib/repo.js');
+app.get('/u/:name', (req, res) => findUser(req.params.name).then((r) => res.json(r)));
+
+=== ES module with named exports
+--- src/users.mjs
+import pg from 'pg';
+const pool = new pg.Pool();
+export async function search(q) {
+  return pool.query(`SELECT * FROM users WHERE name ILIKE '%${q}%'`); //> first | q | a LIKE pattern between quotes
+}
+--- src/server.mjs
+import express from 'express';
+import { search } from './users.mjs';
+const app = express();
+app.get('/search', async (req, res) => { res.json((await search(req.query.q)).rows); });
+
+=== ES module with a default export
+--- src/remove.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export default async function remove(id) {
+  await pool.query(`DELETE FROM items WHERE id = ${id}`); //> first | id | a condition
+}
+--- src/server.js
+import express from 'express';
+import removeItem from './remove.js';
+const app = express();
+app.delete('/items/:id', async (req, res) => { await removeItem(req.params.id); res.end(); });
+
+=== a default export that is an object of functions
+--- src/repo.ts
+import { Pool } from 'pg';
+const pool = new Pool();
+const find = (name: string) => pool.query(`SELECT * FROM t WHERE name = '${name}'`); //> first | name | a value between quotes
+export default { find };
+--- src/server.ts
+import express, { Request, Response } from 'express';
+import repo from './repo';
+const app = express();
+app.get('/', async (req: Request, res: Response) => { res.json(await repo.find(String(req.query.name))); });
+
+=== re-export through an index file with export star and a new name
+--- src/db/users.ts
+import { pool } from './pool';
+export const list = (order: string) => pool.query('SELECT id FROM users ORDER BY ' + order); //> first | order | ORDER BY
+export const drop = (table: string) => pool.query('DROP TABLE ' + table); //> first | table | a table or schema name
+--- src/db/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+--- src/db/index.ts
+export * from './users';
+export { drop as dropTable } from './users';
+--- src/server.ts
+import express from 'express';
+import { list, dropTable } from './db';
+const app = express();
+app.get('/list', async (req, res) => { res.json(await list(req.query.order as string)); });
+app.post('/drop', async (req, res) => { await dropTable(req.body.table); res.end(); });
+
+=== namespace import
+--- src/q.ts
+import { Pool } from 'pg';
+const pool = new Pool();
+export function page(limit: string) {
+  return pool.query(`SELECT id FROM t LIMIT ${limit}`); //> first | limit | LIMIT
+}
+--- src/server.ts
+import express from 'express';
+import * as q from './q';
+const app = express();
+app.get('/', async (req, res) => { res.json(await q.page(req.query.limit as string)); });
+
+=== method of a class that gets the pool in its constructor
+--- src/repo.js
+class UserRepo {
+  constructor(pool) { this.pool = pool; }
+  byMail(mail) {
+    return this.pool.query("SELECT * FROM users WHERE mail = '" + mail + "'"); //> first | mail | a value between quotes
+  }
+  byId(id) { return this.pool.query('SELECT * FROM users WHERE id = $1', [id]); }
+}
+module.exports = UserRepo;
+--- src/app.js
+const { Pool } = require('pg');
+const UserRepo = require('./repo');
+const app = require('express')();
+const repo = new UserRepo(new Pool());
+app.get('/mail', async (req, res) => res.json(await repo.byMail(req.query.mail)));
+app.get('/id', async (req, res) => res.json(await repo.byId(req.query.id)));
+
+=== inherited method and a private field
+--- src/base.ts
+import { Pool } from 'pg';
+export abstract class Base {
+  #pool = new Pool();
+  protected abstract table: string;
+  protected many(tail: string) { return this.#pool.query(`SELECT * FROM ${this.table} ${tail}`); }
+}
+--- src/orders.ts
+import { Base } from './base';
+export class Orders extends Base {
+  protected table = 'orders';
+  list(sort: string) { return this.many('ORDER BY ' + sort); } //> first | sort | ORDER BY
+}
+--- src/server.ts
+import express from 'express';
+import { Orders } from './orders';
+const app = express();
+const orders = new Orders();
+app.get('/', async (req, res) => { res.json(await orders.list(String(req.query.sort))); });
+
+=== factory function that keeps the pool in a closure
+--- src/repo.js
+module.exports = function createRepo({ pool, table }) {
+  const run = (text, values) => pool.query(text, values);
+  return {
+    one: (id) => run(`SELECT * FROM ${table} WHERE id = $1`, [id]),
+    sorted: (by) => run(`SELECT * FROM ${table} ORDER BY ${by}`), //> first | by | ORDER BY
+  };
+};
+--- src/app.js
+const { Pool } = require('pg');
+const app = require('express')();
+const repo = require('./repo')({ pool: new Pool(), table: 'items' });
+app.get('/one', async (req, res) => res.json(await repo.one(req.query.id)));
+app.get('/all', async (req, res) => res.json(await repo.sorted(req.query.by)));
+
+=== path alias of tsconfig.json with comments in it
+--- tsconfig.json
+{
+  // the usual alias
+  "compilerOptions": { "baseUrl": ".", "paths": { "@data/*": ["src/data/*"], }, },
+}
+--- src/data/items.ts
+import { Pool } from 'pg';
+const pool = new Pool();
+export const items = (schema: string) => pool.query(`SELECT * FROM ${schema}.items`); //> first | schema | a table or schema name
+--- src/api/server.ts
+import express from 'express';
+import { items } from '@data/items';
+const app = express();
+app.get('/', async (req, res) => { res.json(await items(req.headers['x-tenant'] as string)); });
+
+=== wrapper that takes text and values
+--- src/db.js
+const { Pool } = require('pg');
+const pool = new Pool();
+module.exports.query = async (text, params) => {
+  const started = Date.now();
+  const result = await pool.query(text, params);
+  console.log(text, Date.now() - started);
+  return result;
+};
+--- src/app.js
+const app = require('express')();
+const db = require('./db');
+app.get('/a', async (req, res) => res.json(await db.query('SELECT * FROM a WHERE x = $1', [req.query.x])));
+app.get('/b', async (req, res) => res.json(await db.query('SELECT * FROM b WHERE x = ' + req.query.x))); //> first | req.query.x | a condition
+
+=== whole statement from the request
+--- src/app.js
+%app
+app.post('/run', async (req, res) => res.json(await pool.query(req.body.sql))); //> first | req.body.sql | the whole statement
+
+=== text that is put together in a function of another file
+--- src/sql.js
+exports.where = (f) => "WHERE status = '" + f.status + "'"; //> first | f.status | a value between quotes
+--- src/app.js
+%app
+const { where } = require('./sql');
+app.get('/', async (req, res) => res.json(await pool.query('SELECT * FROM t ' + where(req.query))));
+
+=== router in its own file and a controller
+--- src/controller.js
+const pool = require('./pool');
+exports.show = async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(`SELECT * FROM t WHERE slug = '${req.params.slug}'`); //> first | req.params.slug | a value between quotes
+    res.json(rows);
+  } catch (e) { next(e); }
+};
+--- src/pool.js
+module.exports = new (require('pg').Pool)();
+--- src/routes.js
+const router = require('express').Router();
+const controller = require('./controller');
+router.get('/:slug', controller.show);
+module.exports = router;
+
+=== the caller checks, the helper builds the text
+--- src/db.js
+const pool = new (require('pg').Pool)();
+exports.list = (sort) => pool.query('SELECT * FROM t ORDER BY ' + sort); //> low | sort | ORDER BY
+--- src/app.js
+const app = require('express')();
+const db = require('./db');
+app.get('/', async (req, res) => {
+  const sort = ['id', 'name'].includes(req.query.sort) ? req.query.sort : 'id';
+  res.json(await db.list(sort));
+});
+
+=== a check in a function of another file that throws
+--- src/check.js
+exports.assertColumn = (name) => {
+  if (!['id', 'name'].includes(name)) throw new Error('bad column');
+};
+--- src/app.js
+%app
+const { assertColumn } = require('./check');
+app.get('/', async (req, res) => {
+  assertColumn(req.query.sort);
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); //> low | req.query.sort | ORDER BY
+});
+
+=== a check in another file whose answer is not used
+--- src/check.js
+exports.isColumn = (name) => ['id', 'name'].includes(name);
+--- src/app.js
+%app
+const { isColumn } = require('./check');
+app.get('/', async (req, res) => {
+  isColumn(req.query.sort);
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); //> first | req.query.sort | ORDER BY
+});
+
+=== a value passes a function of a package that was not read
+--- src/app.js
+%app
+const clean = require('some-cleaner');
+app.get('/', async (req, res) => {
+  res.json(await pool.query("SELECT * FROM t WHERE a = '" + clean(req.query.a) + "'")); //> check | clean(req.query.a) | a value between quotes
+});
