@@ -2500,7 +2500,6 @@ async function read(type, input) {
 // Samples whose answer is not right yet. The expectation is the right one.
 const OPEN = new Set([
   // Safe, and shown as 'first' or 'check'.
-  'shapes from public apps: the first part of a path with a known start',
   'shapes from public apps: a recursive builder that counts its places',
   // Not protected, and shown as 'check' or not at all.
 ]);

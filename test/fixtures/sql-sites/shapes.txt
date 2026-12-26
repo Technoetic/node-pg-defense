@@ -642,6 +642,222 @@ app.get('/', async (req, res) => {
   for (const [kind] of Object.entries(Object.groupBy(req.body.rows, (r) => r.kind))) await pool.query(`TRUNCATE ${kind}`); //> first | kind | a table or schema name
 });
 
+=== the chunks of a request body
+--- a.js
+%app
+const { readJson, collect } = require('./body');
+app.post('/', async (req, res) => {
+  const { sort } = await readJson(req);
+  await pool.query(`SELECT * FROM t ORDER BY ${sort}`); //> first | sort | ORDER BY
+});
+app.post('/raw', async (req, res) => {
+  const note = await collect(req);
+  await pool.query(`INSERT INTO notes (body) VALUES ('${note}')`);
+});
+app.post('/late', (req, res) => {
+  const parts = [];
+  req.on('end', () => {
+    pool.query('SELECT ' + Buffer.concat(parts)); //> first | Buffer.concat(parts) | a select list
+  });
+  req.on('data', (part) => { parts.push(part); });
+});
+--- body.js
+exports.readJson = async (stream) => {
+  const all = [];
+  for await (const part of stream) all.push(part);
+  return JSON.parse(Buffer.concat(all));
+};
+exports.collect = (stream) => new Promise((resolve, reject) => {
+  let all = '';
+  stream.setEncoding('utf8').on('error', reject);
+  stream.on('data', (part) => { all += part; }); //> first | part | a value between quotes
+  stream.on('end', () => resolve(all));
+});
+
+=== events of an own emitter
+--- a.js
+%app
+const { bus, EVENTS } = require('./bus');
+require('./report');
+app.get('/', (req, res) => {
+  bus.emit(EVENTS.listed, { sort: req.query.sort });
+  bus.emit(EVENTS.opened, Number(req.query.id));
+  res.end();
+});
+--- bus.js
+const { EventEmitter } = require('node:events');
+class Bus extends EventEmitter {}
+module.exports = { bus: new Bus(), EVENTS: { listed: 'list.shown', opened: 'item.opened' } };
+--- report.js
+const { Pool } = require('pg');
+const { bus, EVENTS } = require('./bus');
+const pool = new Pool();
+bus.on(EVENTS.listed, async ({ sort }) => {
+  await pool.query(`SELECT * FROM t ORDER BY ${sort}`); //> first | sort | ORDER BY
+});
+bus.once(EVENTS.opened, async (id) => {
+  await pool.query(`UPDATE t SET seen = true WHERE id = ${id}`); //> low | id | a condition
+});
+
+=== functions that run later or never
+--- a.js
+%app
+app.get('/', (req, res) => {
+  const { a, b, c } = req.query;
+  setTimeout(() => { if (!/^\w+$/.test(a)) throw new Error('a'); }, 0);
+  pool.query(`SELECT * FROM t ORDER BY ${a}`); //> first | a | ORDER BY
+  let order = 'id';
+  setImmediate(() => { order = b; });
+  setTimeout((name) => {
+    pool.query(`SELECT * FROM u ORDER BY ${order}`); //> first | order | ORDER BY
+    pool.query(`SELECT * FROM v ORDER BY ${name}`); //> first | name | ORDER BY
+  }, 10, c);
+});
+
+=== what AsyncLocalStorage keeps for a request
+--- a.js
+%app
+const { store, order } = require('./context');
+app.use((req, res, next) => {
+  store.enterWith(new Map([['sort', req.query.sort]]));
+  next();
+});
+app.get('/', async (req, res) => {
+  await pool.query(`SELECT * FROM t ${order()}`);
+});
+--- context.js
+const { AsyncLocalStorage } = require('node:async_hooks');
+const store = new AsyncLocalStorage();
+module.exports = { store, order: () => `ORDER BY ${store.getStore().get('sort')}` }; //> first | store.getStore().get("sort") | ORDER BY
+
+=== names and values of an object with lodash
+--- a.js
+%app
+const _ = require('lodash');
+app.post('/', async (req, res) => {
+  const set = _.map(req.body, (value, name) => `${name} = ${Number(value)}`); //> first | name | a column name in a SET list ;; low | Number(value) | a SET list
+  await pool.query(`UPDATE t SET ${set.join(', ')}`);
+  const known = _.pickBy(req.body, (value, name) => ['a', 'b'].includes(name));
+  await pool.query(`SELECT ${_.keys(known).join(', ')} FROM t`); //> low | _.keys(known) | a select list
+  const snake = _.mapKeys(req.body, (value, name) => _.snakeCase(name));
+  await pool.query(`SELECT ${Object.keys(snake).join(', ')} FROM t`); //> low | Object.keys(snake) | a select list
+  const numbers = _.mapValues(req.body, Number);
+  await pool.query(`SELECT ${_.keys(numbers).join(', ')} FROM t`); //> first | _.keys(numbers) | a select list
+});
+
+=== chains and templates of lodash
+--- a.js
+%app
+const _ = require('lodash');
+const list = _.template('SELECT <%= cols %> FROM t LIMIT ${ limit }');
+app.post('/', async (req, res) => {
+  const { names, limit } = req.body;
+  const cols = _.chain(names).map(_.trim).compact().uniq().value();
+  await pool.query(list({ cols, limit: Number(limit) })); //> first | {...} | a select list
+  const known = _(names).intersection(['a', 'b']).join(', '); //> low | _(names).intersection([...]).join(", ") | a select list
+  await pool.query(`SELECT ${known} FROM t`);
+});
+
+=== a replacement in a composed text
+--- a.js
+%app
+const { escapeIdentifier } = require('pg');
+app.get('/', async (req, res) => {
+  const { a, b } = req.query;
+  const table = `${a}.${b}`.replace(/[^\w.]/g, ''); //> low | a | a table or schema name ;; low | b | a table or schema name
+  await pool.query(`SELECT * FROM ${table}`);
+  const like = ('%' + a + '%').replace(/'/g, "''"); //> low | a | a LIKE pattern between quotes
+  await pool.query(`SELECT * FROM t WHERE x LIKE '${like}'`);
+  const some = `${a}.${b}`.replace(/['"]/g, ''); //> first | a | a table or schema name ;; first | b | a table or schema name
+  await pool.query(`SELECT * FROM ${some}`);
+  let n = 0;
+  const where = `${escapeIdentifier(a)} = ?`.replace(/\?/g, () => `$${++n}`); //> low | escapeIdentifier(a) | a column name in a condition
+  await pool.query(`SELECT * FROM t WHERE ${where}`, [b]);
+});
+
+=== values that an iterator or a class gives
+--- a.js
+%app
+class Order {
+  constructor(sort) { this.sort = sort; }
+  [Symbol.toPrimitive]() { return `ORDER BY ${this.sort}`; } //> first | this.sort | ORDER BY
+}
+class Filters {
+  constructor(query) { this.query = query; }
+  * [Symbol.iterator]() { for (const name of ['a', 'b']) if (this.query[name]) yield `${name} = '${this.query[name]}'`; } //> first | this.query[name] | a value between quotes
+}
+function* columns(text) { yield 'id'; yield text; }
+app.get('/', async (req, res) => {
+  await pool.query('SELECT * FROM t ' + new Order(req.query.sort));
+  await pool.query('SELECT * FROM t WHERE ' + [...new Filters(req.query)].join(' AND '));
+  const all = columns(req.query.c);
+  all.next();
+  await pool.query(`SELECT ${all.next().value} FROM t`); //> first | all.next().value | a select list
+});
+
+=== the first part of a text with a known start
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { path } = req.query;
+  if (!path.startsWith('data.') && !path.startsWith('meta.')) return res.sendStatus(400);
+  const [column, key] = path.split('.');
+  await pool.query(`SELECT ${column} FROM t`); //> low | column | a select list
+  await pool.query(`SELECT ${key} FROM t`); //> first | key | a select list
+  await pool.query(`SELECT ${path.split('a')[0]} FROM t`); //> low | path.split("a")[0] | a select list
+  await pool.query(`SELECT ${path.split('t')[0]} FROM t`); //> low | path.split("t")[0] | a select list
+  await pool.query(`SELECT ${path.split('d')[0]} FROM t`); //> first | path.split("d")[0] | a select list
+});
+
+=== bytes and codes of characters
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const { codes, data } = req.body;
+  const name = String.fromCharCode(...codes.map(Number));
+  await pool.query(`SELECT * FROM t WHERE x = '${name}'`); //> first | name | a value between quotes
+  const text = new TextDecoder().decode(Uint8Array.from(data));
+  await pool.query(`SELECT * FROM t WHERE x = '${text}'`); //> first | text | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE x = '${Buffer.from(data).toString('hex')}'`); //> low | Buffer.from(data).toString("hex") | a value between quotes
+});
+
+=== lists in a Map that a helper fills
+--- a.js
+%app
+const lists = new Map();
+function add(name, text) {
+  if (!lists.has(name)) lists.set(name, []);
+  lists.get(name).push(text);
+}
+for (const name of ['a', 'b', 'c', 'd', 'e', 'f']) add(name, `${name}_id`);
+add('g', 'x'); add('h', 'y'); add('i', 'z');
+const fixed = new Map([['h', ['y']]]);
+app.get('/', async (req, res) => {
+  await pool.query(`SELECT ${fixed.get('h').join(', ')} FROM t`);
+  await pool.query(`SELECT ${lists.get('h').join(', ')} FROM t`); //> first | lists.get("h") | a select list
+  add(req.query.name, req.query.text);
+  await pool.query(`SELECT ${lists.get(req.query.name)[0]} FROM t`); //> first | lists.get(req.query.name)[0] | a select list
+  const own = new Map([['sort', req.query.sort]]);
+  await pool.query(`SELECT * FROM t ORDER BY ${own.get('sort')}`); //> first | own.get("sort") | ORDER BY
+  own.set('sort', 'id');
+  await pool.query(`SELECT * FROM t ORDER BY ${own.get('sort')}`);
+});
+
+=== a proxy that makes the methods
+--- a.js
+%app
+const tables = new Proxy({}, {
+  get: (made, name) => made[name] ?? { where: (text) => pool.query(`SELECT * FROM ${String(name)} WHERE ${text}`) }, //> first | String(name) | a table or schema name
+});
+const counted = new Proxy(pool, {
+  get(target, name) { const value = Reflect.get(target, name); return typeof value === 'function' ? value.bind(target) : value; },
+});
+app.get('/:table', async (req, res) => {
+  await tables.items.where('id = 1');
+  await tables[req.params.table].where(`a = ${req.query.a}`); //> first | req.query.a | a condition
+  await counted.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+
 === a function that always throws
 --- a.js
 %app
