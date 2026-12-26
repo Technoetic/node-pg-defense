@@ -26,26 +26,26 @@
 | 하는 일 | 함수 (†는 `await` 필수) | 설명 |
 | --- | --- | --- |
 | 실행 환경 확인 | `isNativePqcSupported`, `requirePqSignatureApi` | 앞의 것은 KEM까지 쓸 수 있는지 `true`/`false`로 답합니다. 뒤의 것은 서명 API가 없으면 오류를 냅니다. |
-| 받는 쪽 키 | `generateHybridKemKeyPair`†, `importSeededKeyPair`, `verifyKeyPairConsistency` | X25519와 ML-KEM 키 쌍을 만들고, 시드에서 키를 만들고, 개인키와 공개키가 한 쌍인지 봅니다. 만든 키를 저장하는 방법은 [3.3](#33-키-쌍을-한-번-만들어-저장하기)에 있습니다. |
+| 받는 쪽 키 | `generateHybridKemKeyPair`†, `importSeededKeyPair`, `verifyKeyPairConsistency` | X25519와 ML-KEM 키 쌍을 만들고, 시드에서 키를 만듭니다. 마지막 함수는 개인키와 공개키가 한 쌍이면 `true`, 아니면 `false`를 돌려줍니다. 만든 키를 저장하는 방법은 [3.3](#33-키-쌍을-한-번-만들어-저장하기)에 있습니다. |
 | 키 지문 | `keyFingerprintSha256` | 공개키 하나 또는 공개키 묶음에서 지문을 직접 계산합니다. 묶음에 적힌 지문은 읽지 않습니다. |
 | 시드 검사 | `assertSeedEntropy` | 눈에 띄게 망가진 시드만 걸러 냅니다. 이름과 달리 엔트로피를 재지 않습니다. |
-| 공유 비밀 만들기 | `hybridEncapsulate`†, `hybridDecapsulate`, `assertValidX25519Point` | 아래 함수들이 쓰는 부품입니다. 보통은 직접 부르지 않습니다. |
-| 키 디렉터리 | `signKeyDirectoryEntry`†, `verifyKeyDirectoryEntry`† | "이 공개키는 이 테넌트의 이 키"라는 항목에 서명하고 확인합니다. |
+| 공유 비밀 만들기 | `hybridEncapsulate`†, `hybridDecapsulate`, `assertValidX25519Point` | 아래 함수들이 쓰는 부품입니다. 보통은 직접 부르지 않습니다. `hybridDecapsulate`는 암호문이 바뀌어도 오류 없이 다른 비밀을 돌려줍니다. |
+| 키 디렉터리 | `signKeyDirectoryEntry`†, `verifyKeyDirectoryEntry`† | "이 공개키는 이 테넌트의 이 키"라는 항목에 서명하고 확인합니다. 확인 함수는 `{ ok, reason }`을 돌려줍니다. |
 | 테넌트 키 감싸기 | `wrapTenantDekForDirectoryEntry`†, `wrapTenantDek`†, `unwrapTenantDek` | 데이터 암호화 키(DEK) 32바이트를 받는 쪽 공개키로 감싸고 엽니다. 첫 번째 함수는 디렉터리 확인과 감싸기를 한 번에 합니다. |
 | 값 암호화 | `encryptEnvelope`, `decryptEnvelope`, `ctxCommitTag` | DEK로 값을 암호화하고 표·행·열·키 버전에 묶습니다. 마지막 함수는 앞의 둘이 쓰는 확인 태그입니다. |
 | 메시지 한 건 암호화 | `hpkeSeal`, `hpkeOpen` | ML-KEM을 쓰는 HPKE 기본 모드입니다. 보낸 사람은 확인하지 않습니다. |
-| 서명 | `signPqAsync`†, `verifyPqAsync`† | ML-DSA·SLH-DSA 서명입니다. 난수를 섞는 방식만 쓰고, 서명한 뒤 스스로 확인합니다. |
+| 서명 | `signPqAsync`†, `verifyPqAsync`† | ML-DSA·SLH-DSA 서명입니다. 난수를 섞는 방식만 쓰고, 서명한 뒤 스스로 확인합니다. `verifyPqAsync`는 서명이 맞으면 `true`, 틀리면 `false`를 돌려줍니다. |
 | JWT | `signPqJwt`†, `verifyPqJwt`†, `exportAkpJwk` | ML-DSA JWT를 만들고 확인하며, 공개키를 JWK로 내보냅니다. |
-| 세션 쿠키 | `generateOpaqueSessionToken`, `hashOpaqueSessionToken`, `verifyOpaqueSessionToken` | ML-DSA 토큰은 쿠키 한도(4,096바이트)를 넘을 수 있어, 쿠키에는 짧은 난수 토큰을 둡니다. |
+| 세션 쿠키 | `generateOpaqueSessionToken`, `hashOpaqueSessionToken`, `verifyOpaqueSessionToken` | ML-DSA 토큰은 쿠키 한도(4,096바이트)를 넘을 수 있어, 쿠키에는 짧은 난수 토큰을 둡니다. 마지막 함수는 쿠키의 토큰이 저장해 둔 해시와 맞으면 `true`, 틀리면 `false`를 돌려줍니다. |
 | 백업 | `wrapBackupArtifact`†, `signBackupArtifact`†, `openVerifiedBackupArtifact`† | 암호화하고, 서명하고, 서명을 확인한 뒤에 엽니다. |
-| 백업 (나누어 하기) | `verifyBackupArtifact`†, `unwrapBackupArtifact` | 서명 확인과 열기를 따로 합니다. 뒤의 것은 서명을 보지 않습니다. |
+| 백업 (나누어 하기) | `verifyBackupArtifact`†, `unwrapBackupArtifact` | 서명 확인과 열기를 따로 합니다. 앞의 것은 서명이 맞으면 `true`, 틀리면 `false`를 돌려주고, 뒤의 것은 서명을 보지 않습니다. |
 | 키 캐시 | `ZeroizingDekCache` | DEK를 정한 시간만 메모리에 두고, 내보낼 때 0으로 덮어씁니다. |
 | PostgreSQL | `buildPg18PqcDdl`, `canTransitionKeyState` | 위 결과를 담을 표와 키 상태 트리거의 SQL을 만들고, 허용된 상태 변경인지 답합니다. |
 | 상수 | `HYBRID_VARIANTS`, `HPKE_KEMS`, `HPKE_AEADS`, `PQ_JWT_ALGS`, `KEY_LIFECYCLE_STATES` | 지원하는 이름과 크기입니다. |
 
 **†가 붙은 함수는 반드시 `await`를 붙여 부르십시오.** 이 함수들은 답 대신 Promise를 먼저 돌려줍니다. `if (!kit.verifyBackupArtifact(...))`처럼 `await`를 빠뜨리면 서명이 틀려도 늘 통과합니다. `if`는 Promise를 언제나 참으로 보기 때문입니다. `verifyPqAsync`도 같습니다.
 
-확인에 실패했을 때 `verifyPqAsync`와 `verifyBackupArtifact`는 `false`를, `verifyKeyDirectoryEntry`는 `{ ok: false, reason }`을 돌려주고, 나머지는 오류를 던집니다. **돌려받은 값을 꼭 확인하십시오.**
+확인에 실패했을 때 `verifyPqAsync`, `verifyBackupArtifact`, `verifyOpaqueSessionToken`, `verifyKeyPairConsistency`는 `false`를, `verifyKeyDirectoryEntry`는 `{ ok: false, reason }`을 돌려주고, 나머지는 오류를 던집니다. **이 다섯 함수는 오류를 내지 않으니 돌려받은 값을 꼭 확인하십시오.** 예를 들어 `verifyOpaqueSessionToken`의 답을 보지 않는 로그인 코드는 지어낸 쿠키도 통과시킵니다.
 
 키트가 거절하며 던지는 오류에는 `PQC_`로 시작하는 `code`가 있습니다. 암호문이 바뀌거나 잘렸으면 `PQC_AUTHENTICATION_FAILED`, 봉투를 다른 키나 다른 행의 값으로 열면 `PQC_COMMITMENT_MISMATCH`입니다. `hpkeOpen`은 키, `aad`, `info`가 다를 때도 `PQC_AUTHENTICATION_FAILED`를 냅니다. 옵션 자리에 `null`을 넘기는 것처럼 호출 자체가 틀리면 `PQC_` 코드가 없는 Node.js의 `TypeError`가 나올 수도 있습니다. 모르는 오류도 실패로 다루십시오.
 
@@ -147,7 +147,7 @@ main();
 `generateHybridKemKeyPair`가 만든 개인키는 그 프로세스의 메모리에만 있습니다. **저장하지 않으면 프로세스가 끝날 때 사라지고, 그 키로 감싼 DEK와 백업은 아무도 열 수 없습니다.**
 
 - 키 쌍은 한 번만 만듭니다. 백업할 때마다 새로 만들면 앞의 백업은 새 키로 열리지 않습니다. 키를 바꾼 뒤에도 옛 키로 만든 백업이 남아 있는 동안은 옛 개인키를 보관하십시오.
-- `JSON.stringify(privateBundle)`로는 저장되지 않습니다. JSON에서 키 객체는 빈 `{}`가 됩니다. 키트가 만든 묶음은 이때 `PQC_KEY_NOT_SERIALIZABLE` 오류를 내지만, `{ ...privateBundle }`처럼 복사한 객체는 오류 없이 키를 잃습니다. 아래처럼 PEM으로 내보내십시오.
+- `JSON.stringify(privateBundle)`로는 저장되지 않습니다. JSON에서 키 객체는 빈 `{}`가 됩니다. 키트가 만든 묶음은 이때 `PQC_KEY_NOT_SERIALIZABLE` 오류를 내지만, `{ ...privateBundle }`처럼 복사한 객체는 오류 없이 키를 잃습니다. 아래처럼 PEM으로 내보내십시오. 키를 PEM으로 바꾸는 함수를 `JSON.stringify`의 둘째 인자로 주던 코드도 같은 오류를 만납니다. 그 코드는 `JSON.stringify({ ...privateBundle }, 함수)`로 바꾸면 전처럼 동작합니다.
 - 개인키 파일은 암호로 잠급니다. 사람이 외우는 암호는 쓰지 마십시오. Node.js가 파일을 잠글 때 하는 계산이 가벼워(24.22.1에서 PBKDF2 2,048회) 파일을 가져간 사람이 빠르게 맞혀 볼 수 있습니다. `crypto.randomBytes(32).toString('base64')`로 만든 난수를 쓰고, 파일과 다른 곳에 보관하십시오.
 - 첫 백업을 만든 날 [되돌리기](#34-백업-암호화와-서명)를 한 번 해 보십시오. 그 전에는 열리는 백업이 있다고 볼 수 없습니다.
 
@@ -237,14 +237,18 @@ async function main() {
     key: fs.readFileSync('signer-private.pem'), passphrase: process.env.SIGNER_KEY_PASSPHRASE,
   });
 
-  // 암호화한 묶음 전체에 서명합니다.
+  // 암호화한 묶음 전체에 서명합니다. backupId는 파일 이름으로도 쓰므로 백업마다 다르게 주십시오.
+  const backupId = 'orders-2026-12-26-part-001';
   const wal = Buffer.from('WAL 조각의 바이트');
-  const bundle = await kit.wrapBackupArtifact(recipientPublicBundle, wal, {
-    backupId: 'orders-2026-12-26-part-001',
-    walStartLsn: '0/3000060',
-  });
+  const bundle = await kit.wrapBackupArtifact(recipientPublicBundle, wal, { backupId, walStartLsn: '0/3000060' });
   const signature = await kit.signBackupArtifact(signerPrivateKey, bundle);
-  fs.writeFileSync('backup.json', JSON.stringify({ bundle, signature }));
+
+  // 암호문은 그대로 .bin에, 나머지는 .json에 적습니다. Buffer.from은 위에서 await를 빠뜨렸을 때 오류를 냅니다.
+  const { ciphertext, ...payload } = bundle.payload;
+  const rest = JSON.stringify({ bundle: { ...bundle, payload }, signature: Buffer.from(signature) });
+  // wx: 같은 이름의 백업이 이미 있으면 덮어쓰지 않고 오류를 냅니다.
+  fs.writeFileSync(`${backupId}.bin`, ciphertext, { flag: 'wx' });
+  fs.writeFileSync(`${backupId}.json`, rest, { flag: 'wx' });
 }
 
 main();
@@ -268,10 +272,12 @@ async function main() {
   };
   const signerPublicKey = crypto.createPublicKey(fs.readFileSync('signer-public.pem'));
 
-  // JSON에서 읽은 Buffer를 되살린 다음, 서명을 확인하고 엽니다.
+  // JSON에서 읽은 짧은 Buffer들을 되살리고 암호문을 붙인 다음, 서명을 확인하고 엽니다.
+  const backupId = 'orders-2026-12-26-part-001';
   const reviveBuffers = (key, value) => (value && value.type === 'Buffer' ? Buffer.from(value.data) : value);
-  const { bundle, signature } = JSON.parse(fs.readFileSync('backup.json', 'utf8'), reviveBuffers);
-  const request = { signerPublicKey, signature, recipientPrivateBundle, bundle, backupId: 'orders-2026-12-26-part-001' };
+  const { bundle, signature } = JSON.parse(fs.readFileSync(`${backupId}.json`, 'utf8'), reviveBuffers);
+  bundle.payload.ciphertext = fs.readFileSync(`${backupId}.bin`);
+  const request = { signerPublicKey, signature, recipientPrivateBundle, bundle, backupId };
   const wal = await kit.openVerifiedBackupArtifact(request);
   assert.equal(wal.toString('utf8'), 'WAL 조각의 바이트');
 
@@ -289,7 +295,7 @@ async function main() {
 main();
 ```
 
-JSON은 `Buffer`를 숫자 배열로 적어 원래 크기의 약 3.6배가 됩니다. 큰 백업은 `bundle.payload.ciphertext`를 파일로 따로 저장하고 나머지만 JSON에 두십시오.
+**암호문을 JSON에 넣지 마십시오. 만들 때는 오류가 없지만 되돌리지 못합니다.** JSON은 `Buffer`를 숫자 배열로 적고, `JSON.parse`는 그 숫자 하나마다 `reviveBuffers`를 부릅니다. 암호문까지 JSON에 넣은 시험에서 24 MiB를 되돌리는 데 32초와 메모리 3 GiB가 들었고, 32 MiB는 15분이 지나도 끝나지 않았습니다. 위처럼 나누면 128 MiB를 2~3초에 되돌립니다. 이미 JSON에 넣어 저장한 백업은 잃은 것이 아닙니다. `reviveBuffers` 없이 `JSON.parse`로 읽고 `{ type: 'Buffer', data }` 자리마다 `Buffer.from(data)`를 넣으면 열립니다.
 
 ### 3.5 DEK 캐시
 
@@ -442,14 +448,14 @@ main();
 
 ## 4. 꼭 지킬 규칙
 
-1. **`tenantId`, `epoch`, `keyId`는 셋 다 필수입니다.** 비어 있지 않은 문자열, 유한한 수, bigint만 받습니다. `encryptEnvelope`의 `table`, `rowId`, `column`, `keyVersion`도 같습니다. `1`과 `'1'`은 같은 값으로 봅니다. 객체로 된 UUID나 ObjectId는 `String(값)`으로 바꿔 넘기고, 값마다 다른 글자가 나오는지 확인하십시오. 빠진 값이 글자로 바뀐 `'undefined'`, `'null'`, `'NaN'`, `'[object Object]'`는 DEK를 감쌀 때 `tenantId`로 받지 않습니다. 다른 자리에 든 그런 글자는 알아채지 못합니다.
+1. **`tenantId`, `epoch`, `keyId`는 셋 다 필수입니다.** 비어 있지 않은 문자열, 유한한 수, bigint만 받습니다. 다만 `unwrapTenantDek`는 빈 문자열도 받습니다. v0.31.0이 빈 문자열로 감싼 DEK를 열 수 있어야 하기 때문입니다. `encryptEnvelope`의 `table`, `rowId`, `column`, `keyVersion`에도 비어 있지 않은 값이 필요합니다. `1`과 `'1'`은 같은 값으로 봅니다. 객체로 된 UUID나 ObjectId는 `String(값)`으로 바꿔 넘기고, 값마다 다른 글자가 나오는지 확인하십시오. 빠진 값이 글자로 바뀐 `'undefined'`, `'null'`, `'NaN'`, `'[object Object]'`는 DEK를 감쌀 때 `tenantId`로 받지 않습니다. 다른 자리에 든 그런 글자는 알아채지 못합니다.
 2. **감쌀 때는 `wrapTenantDekForDirectoryEntry`를 쓰십시오.** `verifyKeyDirectoryEntry`를 따로 부른다면 `tenantId`, `keyId`, 그리고 실제로 암호화에 쓸 `publicKey`를 넘기고, 확인한 그 객체로 감쌉니다. 거절 사유(`reason`)는 `missing_signature`, `expected_tenant_required`, `expected_key_id_required`, `public_key_required`, `tenant_mismatch`, `key_id_mismatch`, `variant_mismatch`, `fingerprint_mismatch`, `expired_entry`, `issued_in_future`, `invalid_signature` 가운데 하나입니다. 발급 시각이 미래인 항목은 시계 차이로 보고 5분까지만 받아들입니다.
 3. **JWT에는 `aud`와 `exp`가 있어야 합니다.** 받는 서비스는 `audience`에 자기 이름을 적습니다. `signPqJwt`는 `claims`에 적은 `iat`과 `exp`를 항상 지금 시각과 `expiresInSeconds`로 바꿉니다. 모르는 옵션 이름은 오류입니다.
 4. **백업은 서명을 먼저 확인하고 엽니다.** `openVerifiedBackupArtifact`를 쓰십시오. 서명이 틀리면 `PQC_INVALID_SIGNATURE`, 서명은 맞지만 `backupId`가 다르면 `PQC_BACKUP_ID_MISMATCH`를 던지고 열지 않습니다. 둘로 나누어 부른다면 `await kit.verifyBackupArtifact(...)`가 `true`일 때만 `unwrapBackupArtifact`를 부르십시오. 서명은 `wrapBackupArtifact`가 만든 칸을 모두 덮지만, 여러분이 묶음에 따로 붙인 칸은 덮지 않습니다. 서명이 맞아도 가장 새 백업이라는 뜻은 아니므로 `createdAt`을 기대한 값과 견주십시오.
 5. **용도마다 서명 키를 나누십시오.** 디렉터리, 백업, JWT는 서로 다른 문맥(context)으로 서명하지만, 키 하나가 새면 그 키로 하는 일이 모두 무너집니다.
 6. **시드는 `crypto.randomBytes()`로만 만드십시오.** `assertSeedEntropy`는 길이가 틀리거나, 모두 0이거나, 바이트 종류가 8가지보다 적거나, 짧은 바이트 묶음을 되풀이하거나, 1씩 커지거나 작아지는 시드를 거절합니다. 비밀번호나 시각에서 만든 시드는 통과시킵니다.
 7. **캐시에서 받은 사본은 쓴 뒤 `fill(0)`으로 지우고, 끝낼 때 `dispose()`를 부르십시오.** 시간이 지난 키는 `set`, `get`, `size`를 쓸 때와 타이머가 지웁니다. 시간은 `performance.now()`로 재므로 시스템 시계를 되돌려도 키가 더 오래 남지 않습니다. `now`를 직접 넣으면 타이머가 없으므로 이 셋 중 하나를 불러야 지워집니다. DEK를 감싸는 함수와 `wrapBackupArtifact`는 부르는 순간의 값을 쓰므로, 부른 뒤에는 원본을 지우거나 그 버퍼를 다시 써도 됩니다. 이미 지워서 모두 0인 DEK는 `PQC_DEGENERATE_SECRET`으로 거절합니다.
-8. **PostgreSQL 권한은 직접 정하십시오.** 앱 역할에는 `GRANT SELECT, INSERT, UPDATE (state) ON pqc_vault.pqc_key_lifecycle`과 `GRANT SELECT, INSERT, UPDATE ON pqc_vault.pqc_envelopes`만 줍니다. 트리거는 `UPDATE`로 상태를 되돌리는 것만 막습니다. `pqc_key_lifecycle`의 `DELETE`나 `TRUNCATE` 권한이 있으면 폐기한 행을 지우고 다시 넣을 수 있고, 다른 열의 `UPDATE` 권한이 있으면 그 행의 `epoch`을 바꾼 뒤 같은 키를 `ACTIVE`로 새로 넣을 수 있습니다. 표의 소유자는 트리거를 끌 수 있으므로 표는 앱 역할이 아닌 역할로 만드십시오. 행 단위 보안(RLS)은 만들어 주지 않습니다.
+8. **PostgreSQL 권한은 직접 정하십시오.** 앱 역할에는 `GRANT USAGE ON SCHEMA pqc_vault`, `GRANT SELECT, INSERT, UPDATE (state) ON pqc_vault.pqc_key_lifecycle`, `GRANT SELECT, INSERT, UPDATE ON pqc_vault.pqc_envelopes`, `GRANT SELECT ON pqc_vault.pqc_recipient_keys`만 줍니다. `pqc_recipient_keys`에 쓰는 권한은 키를 관리하는 역할에만 주십시오. 트리거는 `UPDATE`로 상태를 되돌리는 것만 막습니다. `pqc_key_lifecycle`의 `DELETE`나 `TRUNCATE` 권한이 있으면 폐기한 행을 지우고 다시 넣을 수 있고, 다른 열의 `UPDATE` 권한이 있으면 그 행의 `epoch`을 바꾼 뒤 같은 키를 `ACTIVE`로 새로 넣을 수 있습니다. 표의 소유자는 트리거를 끌 수 있으므로 표는 앱 역할이 아닌 역할로 만드십시오. 행 단위 보안(RLS)은 만들어 주지 않습니다.
 9. **키 상태는 앱이 지켜야 합니다.** 키트는 `state` 칸을 읽지 않으므로 `RETIRED`인 키도 넘기면 엽니다. 새 값은 `ACTIVE`인 키로만 암호화하고, 저장한 값은 `ACTIVE`나 `DECRYPT_ONLY`인 키로만 여십시오. `PENDING`은 아직 쓰지 않는 키이고, `RETIRED`는 더는 쓰지 않는 키입니다. `retire_after`가 지나도 상태가 저절로 바뀌지는 않습니다. `RETIRED`로 바꾸기 전에 그 키로 암호화한 값을 새 키로 옮기십시오.
 10. **개인키는 한 번 만들어 저장하고, 되돌리기를 해 보십시오.** [3.3](#33-키-쌍을-한-번-만들어-저장하기)처럼 저장한 파일로 새 프로세스에서 백업 하나를 열어 본 뒤에야 그 백업을 믿을 수 있습니다.
 
@@ -468,10 +474,11 @@ v0.31.0에서 값을 바르게 주고 만든 DEK, 백업, 디렉터리 항목은
 | --- | --- | --- |
 | `wrapTenantDek(pub, dek, { tenant: 'acme', epoch, keyId })`처럼 이름이 틀리거나 빠짐 | 빠진 이름을 알리는 `PQC_INVALID_INPUT` | `{ tenantId: 'acme', epoch, keyId }`. 이미 저장한 DEK는 [아래 절차](#테넌트-없이-감싼-dek-옮기기)로 옮깁니다. |
 | `epoch`에 `Date` 같은 객체 | `PQC_INVALID_INPUT` | 새로 감쌀 때는 `toISOString()` 문자열을 씁니다. 전에 `Date`로 감싼 DEK는 `String(그 Date)`를 주면 열리는데, 시간대와 **언어 설정**이 감쌀 때와 같아야 합니다. 이 글자는 `GMT+0900 (한국 표준시)`나 `GMT+0900 (Korean Standard Time)`처럼 그 컴퓨터의 언어로 적은 시간대 이름으로 끝나기 때문입니다. 열리지 않으면 감싼 컴퓨터의 언어로 적은 이름을 넣어 보십시오. |
+| `tenantId`, `epoch`, `keyId`에 빈 문자열이나 빈칸 | 감쌀 때 `PQC_INVALID_INPUT`. 여는 것은 됩니다. | 값이 빠진 곳을 찾아 고칩니다. 이미 그렇게 감싼 DEK는 [아래 절차](#테넌트-없이-감싼-dek-옮기기)로 옮깁니다. |
 | `tenantId`에 글자 `'undefined'`, `'null'`, `'NaN'`, `'[object Object]'` | 감쌀 때 `PQC_INVALID_INPUT`. 여는 것은 됩니다. | 값이 빠진 곳을 찾아 고칩니다. 이미 그렇게 감싼 DEK는 [아래 절차](#테넌트-없이-감싼-dek-옮기기)로 옮깁니다. |
 | `encryptEnvelope`의 `table`, `rowId`, `column`, `keyVersion`에 객체, `NaN`, `true` | `PQC_INVALID_INPUT`. 전에는 객체가 모두 `[object Object]`로 묶여, 값을 다른 행으로 옮겨도 열렸습니다. | `row`가 아니라 `row.id`를 넘깁니다. 이미 저장한 값은 `decryptEnvelope`에 전과 같은 값을 주면 열리니, 바른 값으로 다시 암호화합니다. |
 | `fill(0)`으로 지운 DEK를 넘김 | `PQC_DEGENERATE_SECRET`. 전에는 모두 0인 키로 암호화했습니다. | 지우기 전에 넘깁니다. 이미 그렇게 암호화한 값은 누구나 열 수 있으니, `decryptEnvelope`로 열어 새 DEK로 다시 암호화합니다. |
-| `JSON.stringify(privateBundle)` | `PQC_KEY_NOT_SERIALIZABLE`. 전에는 키가 빠진 채 저장되었습니다. | [3.3](#33-키-쌍을-한-번-만들어-저장하기)처럼 저장합니다. 전에 그렇게 저장한 파일에는 키가 없습니다. |
+| `JSON.stringify(privateBundle)` | `PQC_KEY_NOT_SERIALIZABLE`. 전에는 키가 빠진 채 저장되었습니다. | [3.3](#33-키-쌍을-한-번-만들어-저장하기)처럼 저장합니다. 전에 그렇게 저장한 파일에는 키가 없습니다. 다만 키를 PEM으로 바꾸는 함수를 둘째 인자로 주었다면 그 파일에는 키가 들어 있으니 버리지 말고, 호출만 `JSON.stringify({ ...privateBundle }, 함수)`로 고칩니다. |
 | 바뀌거나 잘린 암호문을 열 때 | `PQC_AUTHENTICATION_FAILED`. 전에는 `code`가 없는 오류였습니다. | 오류를 메시지로 구별하던 코드는 `code`를 보게 고칩니다. |
 | `verifyKeyDirectoryEntry(key, entry, { tenantId, keyId })` | `reason: 'public_key_required'` | `publicKey`에 암호화에 쓸 키나 공개키 묶음을 넣거나 `wrapTenantDekForDirectoryEntry`를 씁니다. |
 | `verifyKeyDirectoryEntry(key, entry)` | `reason: 'expected_tenant_required'` 또는 `'expected_key_id_required'` | 기대하는 `tenantId`와 `keyId`를 넣습니다. |
@@ -520,4 +527,4 @@ async function moveDek(recipient, oldWrapped, binding, was = { ...binding, tenan
 module.exports = { moveDek };
 ```
 
-`epoch`이나 `keyId`도 빠졌던 DEK에는 `was`에 그 자리도 `'undefined'`로 적습니다. 값이 `null`, `NaN`, 객체였다면 묶인 글자는 `'null'`, `'NaN'`, `'[object Object]'`입니다.
+`epoch`이나 `keyId`도 빠졌던 DEK에는 `was`에 그 자리도 `'undefined'`로 적습니다. 값이 `null`, `NaN`, 객체였다면 묶인 글자는 `'null'`, `'NaN'`, `'[object Object]'`입니다. 빈 문자열이나 빈칸이었다면 그대로 `''`, `' '`를 적습니다. 빈 배열은 `''`로 묶였습니다.

@@ -120,12 +120,15 @@ const DEK_PART_SIZES = [1088, 32, 12, 32, 16, 48];
 test('tenant DEK wrap and unwrap name the missing or misspelled binding field', async () => {
   const dek = Buffer.alloc(32, 7);
   const good = { tenantId: 'a', epoch: 1, keyId: 'k' };
-  const missing = [undefined, null, Number.NaN, Infinity, '', '  ', true, {}, [], ['a'], Symbol('a'), new Date(0), Buffer.from('a')];
+  const blank = ['', '  '];
+  const missing = [undefined, null, Number.NaN, Infinity, true, {}, [], ['a'], Symbol('a'), new Date(0), Buffer.from('a')];
   for (const field of ['tenantId', 'epoch', 'keyId']) {
-    for (const value of missing) {
-      const options = { ...good, [field]: value };
-      await assert.rejects(kit.wrapTenantDek({}, dek, options), hasCode('PQC_INVALID_INPUT', new RegExp('^' + field + ' ')));
-      assert.throws(() => kit.unwrapTenantDek({}, {}, options), hasCode('PQC_INVALID_INPUT', new RegExp('^' + field + ' ')));
+    const named = hasCode('PQC_INVALID_INPUT', new RegExp('^' + field + ' '));
+    for (const value of [...blank, ...missing]) await assert.rejects(kit.wrapTenantDek({}, dek, { ...good, [field]: value }), named);
+    for (const value of missing) assert.throws(() => kit.unwrapTenantDek({}, {}, { ...good, [field]: value }), named);
+    // v0.31.0 took a blank text. Opening gets past the names, so that such a DEK can be moved.
+    for (const value of blank) {
+      assert.throws(() => kit.unwrapTenantDek({}, undefined, { ...good, [field]: value }), hasCode('PQC_INVALID_CIPHERTEXT'));
     }
   }
   // The same typo on both sides used to wrap and unwrap under the text "undefined".
@@ -187,6 +190,29 @@ test('a DEK that v0.31.0 wrapped without a tenant opens under the text "undefine
   assert.throws(() => open({ tenant: 'acme' }), hasCode('PQC_INVALID_INPUT', /^tenantId /));
   assert.throws(() => open({ tenantId: 'acme' }), hasCode('PQC_COMMITMENT_MISMATCH'));
   assert.ok(open({ tenantId: 'undefined' }).equals(V031_DEK));
+});
+
+// Wraps as v0.31.0 did, which took a blank text as well. Built from the parts that wrapTenantDek uses.
+async function wrappedByV031(publicBundle, dek, { tenantId, epoch, keyId }) {
+  const domain = 'node-pg-defense/tenant-dek-wrap/v1';
+  const { encapsulation, sharedKey } = await kit.hybridEncapsulate(publicBundle, { domain, info: `${tenantId}|${epoch}|${keyId}` });
+  const names = { table: 'tenant_deks', rowId: `${tenantId}:${epoch}`, column: 'wrapped_dek', keyVersion: String(keyId) };
+  return { encapsulation, wrapped: kit.encryptEnvelope({ dek: sharedKey, plaintext: dek, ...names }) };
+}
+
+test('a DEK that v0.31.0 wrapped with a blank tenant or epoch still opens with that text', needsNative, async () => {
+  const kp = await kit.generateHybridKemKeyPair();
+  const dek = crypto.randomBytes(32);
+  const good = { tenantId: 'acme', epoch: 1, keyId: 'kek-1' };
+  // The parts are put together rightly: what they make opens like a DEK of wrapTenantDek.
+  assert.ok(kit.unwrapTenantDek(kp.privateBundle, await wrappedByV031(kp.publicBundle, dek, good), good).equals(dek));
+  for (const blank of [{ tenantId: '' }, { tenantId: ' ' }, { epoch: '' }, { tenantId: '', epoch: '' }]) {
+    const binding = { ...good, ...blank };
+    const wrapped = await wrappedByV031(kp.publicBundle, dek, binding);
+    assert.ok(kit.unwrapTenantDek(kp.privateBundle, wrapped, binding).equals(dek), JSON.stringify(blank));
+    assert.throws(() => kit.unwrapTenantDek(kp.privateBundle, wrapped, good), hasCode('PQC_COMMITMENT_MISMATCH'));
+    await assert.rejects(kit.wrapTenantDek(kp.publicBundle, dek, binding), hasCode('PQC_INVALID_INPUT'));
+  }
 });
 
 test('the text of a missing value is not taken for a tenant when a DEK is wrapped', async () => {
@@ -281,6 +307,18 @@ test('an object that holds private keys cannot be written as JSON by mistake', n
     assert.ok(kit.unwrapTenantDek(copy, wrapped, binding).equals(dek));
   }
   assert.equal(JSON.parse(JSON.stringify(kp.publicBundle)).publicKeyFingerprint, kp.publicBundle.publicKeyFingerprint);
+
+  // A function that exports the keys comes too late for the kit's own object and works with a copy of it.
+  const pem = (name, value) =>
+    value instanceof crypto.KeyObject ? value.export({ type: value.type === 'private' ? 'pkcs8' : 'spki', format: 'pem' }) : value;
+  assert.throws(() => JSON.stringify(kp.privateBundle, pem), refused);
+  const saved = JSON.parse(JSON.stringify({ ...kp.privateBundle }, pem));
+  const loaded = {
+    variant: saved.variant,
+    mlkemPrivateKey: crypto.createPrivateKey(saved.mlkemPrivateKey),
+    x25519PrivateKey: crypto.createPrivateKey(saved.x25519PrivateKey),
+  };
+  assert.ok(kit.unwrapTenantDek(loaded, wrapped, binding).equals(dek));
 });
 
 test('a backup dated with a Date object still opens after JSON storage', needsNative, async () => {
@@ -783,9 +821,13 @@ test('openVerifiedBackupArtifact opens only a signed backup, and only the one as
     { bundle: forged }, { bundle: forged, signature: await kit.signBackupArtifact(stranger.privateKey, forged) },
     { bundle: { ...bundle, walStartLsn: '0/20' } }, { signature: flip(signature) }, { signature: undefined }, { signature: null },
     { signature: signature.toString('base64') }, { signature: Buffer.alloc(0) }, { signerPublicKey: stranger.publicKey },
-    { signerPublicKey: signer.privateKey }, { signerPublicKey: undefined },
   ]) {
     await assert.rejects(open(changes), hasCode('PQC_INVALID_SIGNATURE', /was not opened/));
+  }
+  // What is no key of a signer at all is a mistake in the call and says nothing about the backup.
+  const notAKey = signer.publicKey.export({ type: 'spki', format: 'pem' });
+  for (const signerPublicKey of [undefined, null, notAKey, signer.privateKey, crypto.generateKeyPairSync('ed25519').publicKey]) {
+    await assert.rejects(open({ signerPublicKey }), hasCode('PQC_INVALID_KEY', /^signerPublicKey /));
   }
 
   // The same key signed this one as well, but it is not the backup the caller wants to restore.
@@ -1136,6 +1178,58 @@ test('the kit and its document say first that nobody outside has audited them', 
   }
 });
 
+test('the document says rightly which checks answer with a value and which ones throw', needsNative, async () => {
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'pqc-kit.md'), 'utf8');
+  const sentence = doc.split(/\r?\n/).find((line) => line.startsWith('확인에 실패했을 때 '));
+  const [answers] = sentence.split('는 `false`를, `verifyKeyDirectoryEntry`는 `{ ok: false, reason }`을 돌려주고, 나머지는 오류를 던집니다.');
+  assert.notEqual(answers, sentence);
+
+  const { signer, kp, bundle, signature } = await signedBackup();
+  const stranger = crypto.generateKeyPairSync('ml-dsa-65');
+  const { entry, check } = await directorySetup();
+  const dek = crypto.randomBytes(32);
+  const binding = { tenantId: 'acme', epoch: 1, keyId: 'kek-1' };
+  const wrapped = await kit.wrapTenantDek(kp.publicBundle, dek, binding);
+  const envelope = kit.encryptEnvelope({ dek, plaintext: 'x', ...cell });
+  const sealed = kit.hpkeSeal({ recipientPublicKey: kp.publicBundle.mlkemPublicKey, plaintext: 'x' });
+  const { token } = await kit.signPqJwt({ sub: 'u', aud: 'orders' }, signer.privateKey, { alg: 'ML-DSA-65' });
+  const request = { signerPublicKey: stranger.publicKey, signature, recipientPrivateBundle: kp.privateBundle, bundle, backupId: 'b-1' };
+  const changed = { ...bundle, payload: { ...bundle.payload, ciphertext: flip(bundle.payload.ciphertext) } };
+  // One wrong value for every function that checks something.
+  const wrong = {
+    verifyPqAsync: async () => kit.verifyPqAsync(stranger.publicKey, 'x', await kit.signPqAsync(signer.privateKey, 'x')),
+    verifyBackupArtifact: () => kit.verifyBackupArtifact(stranger.publicKey, bundle, signature),
+    verifyOpaqueSessionToken: () =>
+      kit.verifyOpaqueSessionToken(kit.generateOpaqueSessionToken(), kit.hashOpaqueSessionToken(kit.generateOpaqueSessionToken())),
+    verifyKeyPairConsistency: () => kit.verifyKeyPairConsistency(stranger.privateKey, signer.publicKey),
+    verifyKeyDirectoryEntry: async () => check(await entry(), { tenantId: 'other' }),
+    verifyPqJwt: () => kit.verifyPqJwt(token, stranger.publicKey, { algorithms: ['ML-DSA-65'], audience: 'orders' }),
+    openVerifiedBackupArtifact: () => kit.openVerifiedBackupArtifact(request),
+    unwrapBackupArtifact: () => kit.unwrapBackupArtifact(kp.privateBundle, changed),
+    unwrapTenantDek: () => kit.unwrapTenantDek(kp.privateBundle, wrapped, { ...binding, tenantId: 'other' }),
+    decryptEnvelope: () => kit.decryptEnvelope({ dek, envelope, ...cell, rowId: 'other' }),
+    hpkeOpen: () => kit.hpkeOpen({ ...sealed, recipientPrivateKey: kp.privateBundle.mlkemPrivateKey, ciphertext: flip(sealed.ciphertext) }),
+    assertSeedEntropy: () => kit.assertSeedEntropy(Buffer.alloc(32), { asymmetricKeyType: 'ml-dsa-65' }),
+    assertValidX25519Point: () => kit.assertValidX25519Point(Buffer.alloc(32)),
+  };
+  const checking = Object.keys(kit).filter((name) => /^(verify|assert|open|unwrap|decrypt|hpkeOpen)/.test(name));
+  assert.deepEqual(Object.keys(wrong).sort(), checking.sort());
+  for (const [name, call] of Object.entries(wrong)) {
+    const said = await (async () => call())().catch((err) => {
+      assert.match(err.code, /^PQC_/, name);
+      return 'throws';
+    });
+    const { ok, reason } = said;
+    const expected = answers.includes('`' + name + '`') ? false : name === 'verifyKeyDirectoryEntry' ? { ok: false, reason } : 'throws';
+    assert.deepEqual(name === 'verifyKeyDirectoryEntry' ? { ok, reason } : said, expected, name);
+  }
+  // The part that checks nothing: with a changed ciphertext it gives another secret, as the table says.
+  const { encapsulation, sharedKey } = await kit.hybridEncapsulate(kp.publicBundle);
+  const other = kit.hybridDecapsulate(kp.privateBundle, { ...encapsulation, mlkemCiphertext: flip(encapsulation.mlkemCiphertext) });
+  assert.equal(other.length, sharedKey.length);
+  assert.notDeepEqual(other, sharedKey);
+});
+
 // Stand-in for the pg driver: keeps rows in memory and knows only the statements of the document.
 // It takes the column names and the unique keys from the generated SQL, so a column that does not
 // exist, a second row with the same key and an ON CONFLICT without a unique index are errors.
@@ -1246,6 +1340,35 @@ test('every code block in docs/pqc-kit.md runs', needsNative, async (t) => {
   passes(files.filter((file) => file !== 'restore.cjs'));
   // A process of its own, as after a crash: it has nothing but the files the others wrote.
   passes(['restore.cjs']);
+
+  // The same two programs with another backup or a mistake in them.
+  const variant = (name, part, ...changes) => {
+    const file = part + '-' + name;
+    let text = read(name).replaceAll('part-001', part);
+    for (const [from, to] of changes) {
+      assert.equal(text.split(from).length, 2, from);
+      text = text.replace(from, () => to);
+    }
+    fs.writeFileSync(path.join(dir, file), text);
+    return file;
+  };
+  // Two WAL files. With the encrypted data in the JSON file, restore.cjs did not come to an end from here on.
+  fs.writeFileSync(path.join(dir, 'wal.bin'), crypto.randomBytes(32 * 1024 * 1024));
+  passes([variant('backup.cjs', 'part-002', ["Buffer.from('WAL 조각의 바이트')", "fs.readFileSync('wal.bin')"])]);
+  passes([variant('restore.cjs', 'part-002',
+    ["assert.equal(wal.toString('utf8'), 'WAL 조각의 바이트');", "assert.ok(wal.equals(fs.readFileSync('wal.bin')));"])]);
+  // A second run does not replace the first backup, and a forgotten await leaves no backup without a signature.
+  const backups = () => fs.readdirSync(dir).filter((name) => /^orders-.*\.(bin|json)$/.test(name)).sort();
+  const names = ['part-001', 'part-002'].flatMap((part) => ['bin', 'json'].map((end) => `orders-2026-12-26-${part}.${end}`));
+  const first = fs.readFileSync(path.join(dir, names[0]));
+  const second = run(['backup.cjs']);
+  assert.notEqual(second.status, 0);
+  assert.match(second.stderr, /EEXIST/);
+  assert.ok(fs.readFileSync(path.join(dir, names[0])).equals(first));
+  const unsigned = run([variant('backup.cjs', 'part-003', ['await kit.signBackupArtifact', 'kit.signBackupArtifact'])]);
+  assert.notEqual(unsigned.status, 0);
+  assert.match(unsigned.stderr, /ERR_INVALID_ARG_TYPE/);
+  assert.deepEqual(backups(), names);
 
   const keyFiles = ['restore-private.json', 'restore-public.json', 'signer-private.pem', 'signer-public.pem'];
   const written = keyFiles.map(read);
