@@ -160,3 +160,46 @@ test('CLI JSON errors include deterministic errorCode and nextLegalSteps and sum
   assert.ok(Array.isArray(nextLegalStepsFor('INVALID_JOURNAL')));
   assert.match(nextLegalStepsFor('INVALID_JOURNAL')[0], /journal/i);
 });
+
+test('a package below another package gets a finding instead of an edit', (t) => {
+  const { dir, code } = fixture(t);
+  const inner = path.join(dir, 'inner');
+  fs.mkdirSync(inner);
+  for (const name of ['package.json', 'lookup.cjs']) fs.copyFileSync(path.join(dir, name), path.join(inner, name));
+  const { data } = run(inner, 'check');
+  assert.equal(data.summary.plannedEdits, 0);
+  assert.ok(data.findings.some((f) => f.message === 'Resolve the driver identity, lockfile and enclosing workspace before editing this package.'));
+  assert.equal(run(inner, 'apply').data.summary.appliedEdits, 0);
+  assert.equal(fs.readFileSync(path.join(inner, 'lookup.cjs'), 'utf8'), code);
+});
+
+test('an edit whose result is too large to restore is left out, and one byte less is edited', (t) => {
+  const { dir, code } = fixture(t);
+  const limit = 4 * 1024 * 1024;
+  const before = run(dir, 'check').data;
+  assert.equal(before.summary.plannedEdits, 1);
+  run(dir, 'apply');
+  const grows = fs.statSync(path.join(dir, 'lookup.cjs')).size - code.length;
+  assert.ok(grows > 0);
+  const write = (size) => fs.writeFileSync(path.join(dir, 'lookup.cjs'), code + '// ' + 'x'.repeat(size - code.length - 4) + '\n');
+  write(limit - grows);
+  assert.equal(run(dir, 'check').data.summary.plannedEdits, 1);
+  write(limit - grows + 1);
+  const { data } = run(dir, 'check');
+  assert.equal(data.summary.plannedEdits, 0);
+  assert.ok(data.findings.some((f) => f.message === 'The result would exceed the recoverable file size; review manually.'));
+});
+
+test('the plugin folder is not taken as the application, and neither is a folder around it or in it', async () => {
+  const root = path.resolve(__dirname, '..');
+  for (const project of [root, path.dirname(root), path.join(root, 'test')]) {
+    let called = false;
+    await assert.rejects(
+      installAndApply({ host: 'agy', project }, async () => {
+        called = true;
+      }),
+      /Keep the plugin checkout separate from the application package/,
+    );
+    assert.equal(called, false);
+  }
+});
