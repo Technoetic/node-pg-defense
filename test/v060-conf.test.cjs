@@ -13,6 +13,7 @@ const { spawnSync } = require('node:child_process');
 const { inspectConfigSecurity } = require('../lib/config-scan.cjs');
 const { assessControls } = require('../lib/controls.cjs');
 const { scanProject, atomicApply } = require('../lib/workspace.cjs');
+const { assertLinear, HANG_STOP_MS } = require('./linear-time.test.cjs');
 
 const cli = path.resolve(__dirname, '../scripts/pg-defense.cjs');
 const configScanModule = path.resolve(__dirname, '../lib/config-scan.cjs');
@@ -1227,7 +1228,7 @@ test('LIN-4/PLAT-2 end to end: a committed .pgpass of many lines keeps the check
     const r = spawnSync(process.execPath, [cli, 'check', '--project', root, '--json'], {
       encoding: 'utf8',
       maxBuffer: 16 * 1024 * 1024,
-      timeout: 15000,
+      timeout: HANG_STOP_MS,
       windowsHide: true,
     });
     assert.equal(r.error, undefined, label + ': ' + (r.error && r.error.code));
@@ -1269,11 +1270,9 @@ test('associated control evidence for config findings keeps fixed detail text on
 });
 
 test('new CONF parsers and regexes stay linear on adversarial 64 KiB inputs', () => {
-  const size = 64 * 1024;
-  const fill = (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
   const pkg = (script) => JSON.stringify({ scripts: { s: script } });
   const nbsp = chr(0xa0);
-  const inputs = [
+  const inputsFor = (size, fill) => [
     // PG_CONF_SETTING_RE and readConfValue
     ['postgresql.conf', fill('a') + ' = off'],
     ['postgresql.conf', 'log_connections' + fill(' ') + 'off'],
@@ -1315,7 +1314,7 @@ test('new CONF parsers and regexes stay linear on adversarial 64 KiB inputs', ()
     ['package.json', pkg("PGPASSWORD='$" + fill(" PGPASSWORD='$"))],
     ['package.json', pkg('PGPASSWORD=\\"$' + fill(' PGPASSWORD=\\"$'))],
     ['package.json', pkg(fill('\\"') + ' PGPASSWORD=$x')],
-    ['package.json', JSON.stringify({ scripts: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => ['s' + i, 'PGPASSWORD=$X'])) })],
+    ['package.json', JSON.stringify({ scripts: Object.fromEntries(Array.from({ length: size / 16 }, (_, i) => ['s' + i, 'PGPASSWORD=$X'])) })],
     ['package.json', pkg(fill(' --env=PGPASSWORD=$x'))],
     ['package.json', pkg(fill('--env=') + 'PGPASSWORD=$x')],
     ['package.json', pkg(fill(' -e=PGPASSWORD=$x'))],
@@ -1373,57 +1372,48 @@ test('new CONF parsers and regexes stay linear on adversarial 64 KiB inputs', ()
     ['docker-compose.yml', 'PGSSLMODE: "${PGSSLMODE:-' + fill('a') + '}"'],
     ['docker-compose.yml', fill('      PGSSLMODE: ${PGSSLMODE:-disable}\n')],
   ];
-  for (const [file, text] of inputs) {
-    assert.ok(text.length >= size, file);
-    const started = process.hrtime.bigint();
-    inspectConfigSecurity(text, file);
-    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-    assert.ok(elapsedMs < 2000, file + ' ' + JSON.stringify(text.slice(0, 24)) + ' took ' + Math.round(elapsedMs) + ' ms');
-  }
+  assertLinear(64 * 1024, (size, measure) => {
+    const fill = (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+    for (const [file, text] of inputsFor(size, fill)) {
+      assert.ok(text.length >= size, file);
+      measure(file + ' ' + JSON.stringify(text.slice(0, 24)), () => inspectConfigSecurity(text, file));
+    }
+  });
 });
 
-// Runs in a child process: times inspectConfigSecurity on inputs built from [file, prefix, unit,
-// suffix, wrapAsPackageJson] cases read from stdin, where the unit repeats until the body reaches
-// the given size. A package.json case puts the body into scripts.s of a pg manifest.
+// Runs in a child process: checks the growth of inspectConfigSecurity on inputs built from [file,
+// prefix, unit, suffix, wrapAsPackageJson] cases read from stdin, where the unit repeats until the
+// body reaches the given size. A package.json case puts the body into scripts.s of a pg manifest.
 function linearTimingChild() {
   const { inspectConfigSecurity: inspect } = require(process.argv[1]);
-  const size = Number(process.argv[2]);
+  const { assertLinear: check } = require(process.argv[2]);
   const cases = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-  const out = [];
-  for (const [file, prefix, unit, suffix, wrap] of cases) {
-    const body = prefix + unit.repeat(Math.ceil(size / unit.length)) + suffix;
-    const text = wrap ? JSON.stringify({ name: 'demo', dependencies: { pg: '8.11.3' }, scripts: { s: body } }) : body;
-    const started = process.hrtime.bigint();
-    inspect(text, file);
-    out.push(Math.round(Number(process.hrtime.bigint() - started) / 1e6));
-  }
-  process.stdout.write(JSON.stringify(out));
+  let measured = 0;
+  check(Number(process.argv[3]), (size, measure) => {
+    measured = 0;
+    for (const [file, prefix, unit, suffix, wrap] of cases) {
+      const body = prefix + unit.repeat(Math.ceil(size / unit.length)) + suffix;
+      const text = wrap ? JSON.stringify({ name: 'demo', dependencies: { pg: '8.11.3' }, scripts: { s: body } }) : body;
+      measure(file + ' ' + JSON.stringify((prefix + unit).slice(0, 32)), () => inspect(text, file));
+      measured++;
+    }
+  });
+  process.stdout.write(String(measured));
 }
 
-// A quadratic regression would run for minutes, so the child gets a hard timeout and the test fails
-// at that point instead of waiting. The budget is about thirty times the slowest 1 MiB case on a
-// developer machine (70 ms; most take 5-20 ms), and the timeout keeps each test under 20 s even
-// when a reader regresses.
-const LINEAR_BUDGET_MS = 2000;
-const LINEAR_TIMEOUT_MS = 15000;
-
-function assertLinearAtSize(cases, size, budgetMs, timeoutMs) {
-  const r = spawnSync(process.execPath, ['-e', '(' + linearTimingChild.toString() + ')()', configScanModule, String(size)], {
+// A quadratic regression can run for minutes in a single call, which only another process can end.
+function assertLinearAtSize(cases, size) {
+  const code = '(' + linearTimingChild.toString() + ')()';
+  const helper = require.resolve('./linear-time.test.cjs');
+  const r = spawnSync(process.execPath, ['-e', code, configScanModule, helper, String(size)], {
     input: JSON.stringify(cases),
     encoding: 'utf8',
-    timeout: timeoutMs,
+    timeout: HANG_STOP_MS,
     windowsHide: true,
   });
-  assert.equal(r.error, undefined, 'timing child did not finish within ' + timeoutMs + ' ms: ' + (r.error && r.error.code));
+  assert.equal(r.error, undefined, 'timing child did not finish within ' + HANG_STOP_MS + ' ms: ' + (r.error && r.error.code));
   assert.equal(r.status, 0, r.stderr);
-  const times = JSON.parse(r.stdout);
-  assert.equal(times.length, cases.length);
-  cases.forEach(([file, prefix, unit], i) => {
-    assert.ok(
-      times[i] < budgetMs,
-      file + ' ' + JSON.stringify((prefix + unit).slice(0, 32)) + ' took ' + times[i] + ' ms at ' + size + ' characters',
-    );
-  });
+  assert.equal(r.stdout, String(cases.length));
 }
 
 test('LIN-1: the reviewer input of $-led PGPASSWORD assignments separated by Unicode spaces stays linear at 1 MiB', () => {
@@ -1435,7 +1425,7 @@ test('LIN-1: the reviewer input of $-led PGPASSWORD assignments separated by Uni
   cases.push(['package.json', '', 'PGPASSWORD=${PW}' + chr(0x3000), '', true]);
   cases.push(['package.json', '', '-e=PGPASSWORD=$PW' + chr(0x2003), '', true]);
   cases.push(['package.json', 'cross-env ', 'PGPASSWORD=$PW' + chr(0x202f), ' psql', true]);
-  assertLinearAtSize(cases, 1024 * 1024, LINEAR_BUDGET_MS, LINEAR_TIMEOUT_MS);
+  assertLinearAtSize(cases, 1024 * 1024);
   // A literal after Unicode spaces is still found, and the value never reaches the report.
   for (const code of [0xa0, 0x2028, 0x3000]) {
     const script = ('PGPASSWORD=$x' + chr(code)).repeat(1000) + 'PGPASSWORD=' + FAKE + chr(code) + 'psql';
@@ -1487,7 +1477,7 @@ test('new script, PowerShell, YAML, .pgpass and Docker readers stay linear at 1 
     ['postgresql.conf', "ssl_ciphers = '", 'ALL:-aNULL:', "'", false],
     ['postgresql.conf', '', 'debug_print_plan = t\n', '', false],
   ];
-  assertLinearAtSize(cases, 1024 * 1024, LINEAR_BUDGET_MS, LINEAR_TIMEOUT_MS);
+  assertLinearAtSize(cases, 1024 * 1024);
 });
 
 test('<name>.Dockerfile gets the same container value checks as Dockerfile.<name>', () => {

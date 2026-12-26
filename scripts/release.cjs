@@ -20,9 +20,17 @@ const files = [archive, 'RELEASE.json', 'release.tag', 'tag-signing.pub', keyFil
 
 function read(dir, name, limit = 16384) {
   const filename = path.join(dir, name);
-  const stat = fs.lstatSync(filename);
-  if (!stat.isFile() || !stat.size || stat.size > limit) throw Error('Invalid release file: ' + name);
-  return fs.readFileSync(filename);
+  const check = stat => {
+    if (!stat.isFile() || !stat.size || stat.size > limit) throw Error('Invalid release file: ' + name);
+  };
+  check(fs.lstatSync(filename));
+  const fd = fs.openSync(filename, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  try {
+    check(fs.fstatSync(fd));
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function metadata(commit) {

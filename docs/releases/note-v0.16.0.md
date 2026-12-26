@@ -1,6 +1,6 @@
-# v0.16.0 (DRAFT) — PQC 통제 50–55번: CNSA 2.0·복합 ML-DSA·HPKE-ML-KEM·PQ SSH·폐기/킬스위치·SLH-DSA 전 파라미터셋
+# v0.16.0 — PQC 통제 50–55번: CNSA 2.0·복합 ML-DSA·HPKE-ML-KEM·PQ SSH·폐기/킬스위치·SLH-DSA 전 파라미터셋
 
-> 초안(DRAFT). v0.15.2와 함께 push하기 전, GitHub push·태그 뒤 reference-atlas 스냅샷과 레포 설명을 갱신할 것.
+> 2026-12-10에 태그만 만든 판의 기록입니다. GitHub 릴리스는 없습니다.
 
 Minor version bump (0.15.2 → 0.16.0). 통제 49개 → 55개. 분류 10 ‘포스트퀀텀 암호(PQC) 전환과 암호 민첩성’이 39–49번(11개)에서 39–55번(17개)으로 늘었다.
 

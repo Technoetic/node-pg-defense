@@ -1,42 +1,151 @@
 # 릴리스 파일과 서명 확인 (통제 58)
 
-v0.19.0부터 배포하는 ZIP은 검토한 커밋에서 `git archive`로 만든다. GitHub가 자동 생성한 **Source code** 두 파일은 이 서명 범위에 포함되지 않는다.
+v0.19.0부터 릴리스마다 파일 8개를 올린다. 그 가운데 ZIP은 검토한 커밋에서 `git archive`로 만든다. GitHub가 자동 생성한 **Source code** 두 파일은 이 서명 범위에 포함되지 않는다.
 
-## 설치 전 확인
+아래 명령은 Bash용이다. Windows에서는 Git Bash에서 실행한다. 로그인한 GitHub CLI(`gh`)가 필요하고, 전체 확인에는 Git, OpenSSH, Node.js 24.8 이상이 더 필요하다. `<version>`에는 확인할 판 번호(예: `0.31.0`)를, `<commit>`에는 그 판의 커밋 번호 40자리를 넣는다.
 
-신뢰할 수 있는 별도 경로로 확인한 커밋의 전체 SHA와 해당 커밋에서 검토한 검증 스크립트를 사용한다. 다운로드한 ZIP에서 검증기를 먼저 실행하지 않는다. 아래는 Bash 예제다. Node.js 24.22.1, Git, OpenSSH, 인증된 GitHub CLI로 확인할 수 있다.
+## 빠른 확인: ZIP 하나만
 
 ```sh
-set -eu
+version='<version>'
 repo=Technoetic/node-pg-defense
-tag=v0.19.0
-: "${EXPECTED_COMMIT:?Set the trusted 40-character commit SHA}"
+zip="node-pg-defense-v$version.zip"
+gh release download "v$version" --repo "$repo" --pattern "$zip"
+gh attestation verify "$zip" --repo "$repo" \
+  --signer-workflow "$repo/.github/workflows/release.yml" \
+  --source-ref refs/heads/main --deny-self-hosted-runners \
+  --format json --jq '.[0].verificationResult.signature.certificate.sourceRepositoryDigest'
+```
+
+커밋 번호 40자리가 나오면 통과다. 이 ZIP은 이 저장소의 `main`에서 돌아간 서명 워크플로가 그 커밋으로 만든 파일이다. ZIP이 한 바이트라도 바뀌었으면 번호 대신 오류가 나온다. 통과한 ZIP을 새 폴더에 풀어 [설치](upgrade.md)한다.
+
+## 전체 확인
+
+ZIP 말고도 ML-DSA 서명, 해시 목록, Git 태그까지 대조한다.
+
+### 1. 기대하는 커밋 번호를 정한다
+
+확인 도구는 `<commit>`에 넣은 번호를 기준으로 판정한다. 그래서 이 번호를 어디서 얻었는지가 중요하다.
+
+| 얻는 곳 | 명령 | 무엇을 믿는가 |
+| --- | --- | --- |
+| 전에 적어 둔 값 | 배포 기록이나 팀 문서에 남긴 번호 | GitHub의 지금 상태와 상관없다. 가장 좋은 기준이다 |
+| 출처 증명 | 위의 빠른 확인이 출력한 번호 | 빌드할 때 발급된 인증서에 적힌 값이다. Sigstore 공개 기록에도 남아서 나중에 태그나 릴리스를 바꿔도 달라지지 않는다 |
+| GitHub API | `gh api repos/Technoetic/node-pg-defense/commits/v<version> --jq .sha` | GitHub가 TLS로 알려 주는 지금의 태그 |
+| Git 서버 | `git ls-remote https://github.com/Technoetic/node-pg-defense.git "refs/tags/v<version>^{}"` | 위와 같다 |
+| 릴리스 정보 | `gh release view v<version> --repo Technoetic/node-pg-defense --json targetCommitish --jq .targetCommitish` | 위와 같다 |
+
+처음 확인할 때는 적어 둔 값이 없으니 표의 나머지 네 곳을 비교한다. 네 값이 같으면 태그, 릴리스, 빌드 기록이 서로 맞는다는 뜻이다. 공개한 뒤에 태그나 파일만 바꿔치기했다면 여기서 어긋난다.
+
+네 곳 모두 GitHub를 거친 값이라는 한계가 있다. 저장소 계정을 빼앗은 사람이 나쁜 커밋을 `main`에 넣고 정상 절차로 빌드했다면 네 값이 모두 같게 나온다. 이 경우를 가려내려면 커밋의 내용을 직접 검토해야 한다. 검토를 마친 커밋 번호는 GitHub 밖에 적어 두고 다음 확인의 기준으로 쓴다.
+
+태그의 SSH 서명은 커밋 번호를 얻는 근거로 쓰지 않는다. 빌드할 때마다 새로 만들고 버리는 키로 서명하므로 GitHub도 누구의 서명인지 확인하지 못한다(API의 답은 `unknown_key`). 이 서명은 3번에서 릴리스 파일과 함께 확인한다.
+
+### 2. 소스와 릴리스 파일을 받아 서명을 확인한다
+
+다운로드한 ZIP에 든 검증기를 먼저 실행하지 않는다. 커밋을 비교한 체크아웃의 검증기를 쓴다.
+
+```sh
+version='<version>'
+commit='<commit>'
+repo=Technoetic/node-pg-defense
+tag="v$version"
+out=$(mktemp -d)
 git clone --branch "$tag" "https://github.com/$repo.git" node-pg-defense
 cd node-pg-defense
-test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
-out=$(mktemp -d)
-gh release download "$tag" --repo "$repo" --dir "$out"
-node scripts/release.cjs verify "$out" "$EXPECTED_COMMIT"
+test "$(git rev-parse HEAD)" = "$commit" &&
+  gh release download "$tag" --repo "$repo" --dir "$out" &&
+  node scripts/release.cjs verify "$out" "$commit"
 ```
 
-1. 검증기는 `gh attestation verify`로 `release-key.pem`이 이 저장소의 `.github/workflows/release.yml`에서 생성됐는지 확인한다. GitHub 호스팅 러너, `refs/heads/main`, 지정한 소스 커밋으로 범위를 제한한다. 확인에 실패하면 중단한다.
+각 줄은 앞 줄이 성공했을 때만 이어서 실행된다. `"verified":true`가 든 JSON이 한 줄 나오면 통과다. 클론 다음에 아무것도 나오지 않으면 체크아웃한 커밋이 `<commit>`과 다르다는 뜻이다. 통과하지 못하면 설치하지 않는다. 클론할 때 나오는 `refs/tags/… is not a commit!` 경고는 태그가 서명된 태그 객체라서 나오는 말이며 무시해도 된다.
+
+`release.cjs verify`는 다음 순서로 확인하고 하나라도 틀리면 멈춘다.
+
+1. `gh attestation verify`로 `release-key.pem`이 이 저장소의 `.github/workflows/release.yml`에서 생성됐는지 확인한다. GitHub 호스팅 러너, `refs/heads/main`, 지정한 소스 커밋으로 범위를 제한한다.
 2. 검증된 공개키로 `SHA256SUMS.txt.sig`의 ML-DSA-65 서명을 확인한다. 서명 대상은 `SHA256SUMS.txt` 원본 바이트다. Pure 모드와 `node-pg-defense-release-signing-v1` context를 사용한다.
-3. 서명 확인 후 ZIP, `RELEASE.json`, `release.tag`, `tag-signing.pub`, `release-key.pem`의 해시를 대조한다. 파일명과 순서, 버전, 커밋, 저장소 정보도 일치해야 한다. 성공 시 `verified: true`와 ZIP 이름이 출력된다. 하나라도 실패하면 설치를 중단한다.
+3. ZIP, `RELEASE.json`, `release.tag`, `tag-signing.pub`, `release-key.pem`의 해시를 대조한다. 파일명과 순서, 버전, 커밋, 저장소 정보도 일치해야 한다.
 
-## 태그와 ZIP의 출처를 독립적으로 대조
+### 3. 태그와 ZIP의 출처를 따로 대조한다
 
-위 셸에서 계속 실행한다. 서명된 목록에 포함된 태그 객체가 실제 Git 태그와 같은지 확인한 뒤 SSH 서명을 검증한다. SSH 공개키는 이 명령에만 사용한다.
+같은 셸에서 이어서 실행한다. 마지막에 통과했다는 말이 나와야 한다. 서명된 목록에 포함된 태그 객체가 실제 Git 태그와 같은지 확인한 뒤 SSH 서명을 검증한다. SSH 공개키는 이 명령에만 사용한다.
 
 ```sh
-git cat-file tag "$tag" | cmp - "$out/release.tag"
-printf 'node-pg-defense %s\n' "$(cat "$out/tag-signing.pub")" > "$out/allowed"
-git -c gpg.ssh.allowedSignersFile="$out/allowed" verify-tag "$tag"
-gh attestation verify "$out/node-pg-defense-$tag.zip" --bundle "$out/provenance.json" \
-  --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
-  --source-ref refs/heads/main --source-digest "$EXPECTED_COMMIT" --deny-self-hosted-runners
+git cat-file tag "$tag" | cmp - "$out/release.tag" &&
+  printf 'node-pg-defense %s\n' "$(cat "$out/tag-signing.pub")" > "$out/allowed" &&
+  git -c gpg.ssh.allowedSignersFile="$out/allowed" verify-tag "$tag" &&
+  gh attestation verify "$out/node-pg-defense-$tag.zip" --bundle "$out/provenance.json" \
+    --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
+    --source-ref refs/heads/main --source-digest "$commit" --deny-self-hosted-runners &&
+  echo '태그와 ZIP의 출처 확인 통과'
 ```
 
-`provenance.json`은 공개 파일 7개의 [GitHub 증명](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)을 담는다. [gh 검증 옵션](https://cli.github.com/manual/gh_attestation_verify)으로 다른 파일도 개별 확인할 수 있다. 오프라인에서는 **이전에 독립적으로 인증해 보관한** 해당 빌드의 공개키 PEM 파일 SHA-256을 검증 명령의 마지막 인자로 전달하면 온라인 키 확인을 대체할 수 있다. 방금 받은 파일이나 같은 릴리스의 해시 목록을 신뢰 기준으로 사용하지 않는다.
+`provenance.json`은 공개 파일 7개의 [GitHub 증명](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)을 담는다. [gh 검증 옵션](https://cli.github.com/manual/gh_attestation_verify)으로 다른 파일도 개별 확인할 수 있다.
+
+### 4. ZIP을 직접 만들어 비교한다 (선택)
+
+```sh
+TZ=UTC git archive --format=zip --prefix="node-pg-defense-$version/" "$commit" \
+  | cmp - "$out/node-pg-defense-$tag.zip" && echo 'ZIP이 바이트까지 같다'
+```
+
+`TZ=UTC`를 빼면 안 된다. `git archive`는 ZIP 안의 파일 시각을 실행한 컴퓨터의 시간대로 적는다. 릴리스 ZIP은 시간대가 UTC인 러너에서 만들었으므로, 한국 시간(+0900)에서 그냥 만들면 내용이 같아도 해시가 다르다.
+
+## 단계마다 알 수 있는 것과 알 수 없는 것
+
+| 단계 | 통과하면 알 수 있는 것 | 이것만으로는 알 수 없는 것 |
+| --- | --- | --- |
+| 빠른 확인 | ZIP을 이 저장소의 서명 워크플로가 `main`의 어떤 커밋으로 만들었는지 | 그 커밋이 내가 기대한 커밋인지 |
+| 커밋 비교 | 받은 소스가 `<commit>`과 같다 | `<commit>`을 믿어도 되는지 |
+| `release.cjs verify` | ZIP 등 5개 파일이 `<commit>`으로 만든 빌드의 서명 목록과 같다 | GitHub에 올라간 태그가 빌드 때의 태그인지 |
+| 태그 대조와 `verify-tag` | GitHub의 태그가 그 빌드가 서명한 태그 그대로다 | 서명한 사람의 신원. 키는 빌드 한 번에만 쓴다 |
+| ZIP 다시 만들기 | ZIP에 `<commit>`의 파일만 들어 있다 | 그 파일들이 안전한지 |
+
+모든 단계를 통과해도 코드에 결함이 없다거나 운영 환경의 규격을 지킨다는 뜻은 아니다.
+
+## v0.31.0을 확인한 결과
+
+2026-12-26에 Windows 11의 Git Bash에서 위 명령을 모두 실행했다. gh 2.98.0, Git 2.55.0, Node.js 24.22.1, OpenSSH 10.3p1을 썼다. 커밋 번호는 네 곳에서 모두 같게 나왔다.
+
+```text
+<version>   0.31.0
+<commit>    98c6eba4e489f05029ac850aacf2878b0ffdf755
+
+빠른 확인
+98c6eba4e489f05029ac850aacf2878b0ffdf755
+
+release.cjs verify
+{"verified":true,"archive":"node-pg-defense-v0.31.0.zip","version":"0.31.0","commit":"98c6eba4e489f05029ac850aacf2878b0ffdf755","keySha256":"8cb0b86dd50d8e5cc0100a059900652612ed411e9730f52cdc303731ad1a5606"}
+
+verify-tag
+Good "git" signature for node-pg-defense with ED25519 key SHA256:q8uLKLb+Z5Gah70MoIR5e+3sQdy6Cz6oAxlRYVVXeEA
+
+SHA-256
+릴리스 ZIP            b5f8b9f6145107e1adf16703b8bbb17a0f6a8f3546f9ab738b04ce3cbfac6b4c
+TZ=UTC로 만든 ZIP     b5f8b9f6145107e1adf16703b8bbb17a0f6a8f3546f9ab738b04ce3cbfac6b4c
++0900에서 만든 ZIP    7342c2baeff0e99d7e56b9f7bd46c6a18e9d6a35673f2e43adc4a8ca4c1aa505
+```
+
+## 통과하지 못할 때 나오는 말
+
+| 나온 말 | 뜻 |
+| --- | --- |
+| `expected SourceRepositoryDigest to be …, got …` | 이 릴리스는 `<commit>`이 아닌 다른 커밋으로 만들었다 |
+| `Release checksum mismatch` | 받은 파일이 서명된 해시 목록과 다르다 |
+| `HTTP 404: Not Found`(`gh attestation verify`) | 이 파일에 발급된 증명이 없다. 파일이 바뀌었거나 이 저장소가 만든 파일이 아니다 |
+| `verifying with issuer "sigstore.dev"`(3번) | ZIP이 `provenance.json`에 적힌 파일과 다르다 |
+| `ENOENT … node-pg-defense-v….zip` | 확인할 판과 다른 판의 체크아웃에서 검증기를 실행했다. 검증기는 자기 폴더의 판 번호로 파일을 찾는다 |
+| `no attestations for tag v0.31.0`(`gh release verify`) | 이 명령은 GitHub가 [변경 불가 릴리스](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)에 만들어 주는 증명을 찾는다. v0.31.0은 그렇게 공개하지 않아 그 증명이 없을 뿐이다. 파일이 바뀌었다는 뜻이 아니다 |
+
+v0.20.0, v0.21.0, v0.22.0은 3번의 태그 대조와 `verify-tag`를 통과하지 못한다. GitHub에 서명한 태그 대신 서명 없는 태그가 올라갔기 때문이다. 이 세 판도 2번, ZIP의 출처 확인, 4번은 통과한다.
+
+## 인터넷 없이 확인하기
+
+**이전에 독립적으로 인증해 보관한** 해당 빌드의 공개키 PEM 파일 SHA-256이 있으면 검증 명령의 마지막 인자로 전달해 온라인 키 확인을 대체할 수 있다. 이 값은 온라인으로 통과했을 때 출력에 `keySha256`으로 나온다. 판마다 다르다. 방금 받은 파일이나 같은 릴리스의 해시 목록을 신뢰 기준으로 사용하지 않는다.
+
+```sh
+node scripts/release.cjs verify "$out" "$commit" '<keySha256>'
+```
 
 ## 발행과 키 수명
 

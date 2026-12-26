@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { assessControls } = require('../lib/controls.cjs');
+const { testLinear, assertLinear } = require('./linear-time.test.cjs');
 
 function byId(report, id) {
   return report.find((item) => item.id === id);
@@ -439,10 +440,8 @@ test('new server capability evidence does not echo the matched source line', () 
   assert.ok(!JSON.stringify(report).includes('example-private-value'));
 });
 
-test('long lines without semicolons are checked in linear time', () => {
+testLinear('long lines without semicolons are checked in linear time', 300000, (size, measure) => {
   // Unbounded gaps between keywords made these inputs take seconds per line.
-  // The limit is generous on purpose: a regression to quadratic time takes far longer.
-  const size = 300000;
   const repeat = (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
   const inputs = [
     repeat('COPY '),
@@ -453,12 +452,7 @@ test('long lines without semicolons are checked in linear time', () => {
     'CREATE ROLE "' + 'b'.repeat(size),
     'GRANT' + ' '.repeat(size),
   ];
-  for (const text of inputs) {
-    const started = process.hrtime.bigint();
-    assessControls([{ path: 'long.sql', text }]);
-    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-    assert.ok(elapsedMs < 3000, text.slice(0, 20) + ' took ' + Math.round(elapsedMs) + ' ms');
-  }
+  for (const text of inputs) measure(text.slice(0, 20), () => assessControls([{ path: 'long.sql', text }]));
 });
 
 test('invisible and bidirectional Unicode characters do not hide high-risk SQL markers', () => {
@@ -497,12 +491,11 @@ test('inline block comments, multiline SQL, escape strings, dollar idents and wi
     ['src/sys.js', 'await client.query("ALTER /* hide */ SYSTEM RESET ALL");', [1]],
     ['src/sys.js', "const s = \"SELECT E'don\\'t'; ALTER /* note */ SYSTEM RESET ALL;\";", [1]],
   ]);
-  const giantComment = '/* ' + 'x'.repeat(200000) + ' */ ALTER SYSTEM RESET ALL;';
-  const started = process.hrtime.bigint();
-  const report = assessControls([{ path: 'giant.sql', text: giantComment }]);
-  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.ok(elapsedMs < 2000, 'giant comment took ' + Math.round(elapsedMs) + ' ms');
-  assert.equal(byId(report, '34').evidence[0]?.line, 1);
+  assertLinear(200000, (size, measure) => {
+    const text = '/* ' + 'x'.repeat(size) + ' */ ALTER SYSTEM RESET ALL;';
+    const report = measure('giant comment', () => assessControls([{ path: 'giant.sql', text }]));
+    assert.equal(byId(report, '34').evidence[0]?.line, 1);
+  });
 });
 
 test('control 19 surfaces partitioned child tables, attach partition, rules and NOT VALID constraints without ordinary prose FPs', () => {

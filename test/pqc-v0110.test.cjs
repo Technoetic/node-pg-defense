@@ -30,6 +30,7 @@ const {
   runLoopbackTlsVerification,
   runAcvpVerification,
 } = require('../scripts/verify-pqc.cjs');
+const { assertLinear } = require('./linear-time.test.cjs');
 
 const nativePqc = typeof crypto.decapsulate === 'function';
 
@@ -286,11 +287,14 @@ test('C2: inspectAdvisories flags EOL/unpatched Node.js images and keeps support
     'node:24.24',
     'node:24.24.0-bookworm',
     'node:26.15.1',
-    'node:lts',
     'my-node:18',
   ]) {
     assert.deepEqual(inspectAdvisories('FROM ' + clean + '\n', 'Dockerfile'), [], clean);
   }
+  // v0.32.0: a tag without a version number is reported as unresolved instead of passing silently.
+  const lts = inspectAdvisories('FROM node:lts\n', 'Dockerfile');
+  assert.equal(lts.length, 1);
+  assert.match(lts[0].message, /the version check did not run/);
 
   const exact = inspectAdvisories('FROM node:26.15.0\n', 'Dockerfile');
   assert.equal(exact.length, 1);
@@ -304,10 +308,10 @@ test('C2: inspectAdvisories flags EOL/unpatched Node.js images and keeps support
   assert.equal(collectPqcRuntimeEvidence().nodeAdvisories.branchAdvisories[0].major, 26);
 
   // Linear-time stress check for NODE_IMAGE_RE
-  const longLine = 'FROM ' + 'a/'.repeat(65536) + 'node:24.22.1';
-  const start = process.hrtime.bigint();
-  inspectAdvisories(longLine, 'Dockerfile');
-  assert.ok(Number(process.hrtime.bigint() - start) / 1e6 < 2000);
+  assertLinear(65536, (parts, measure) => {
+    const longLine = 'FROM ' + 'a/'.repeat(parts) + 'node:24.22.1';
+    measure('NODE_IMAGE_RE', () => inspectAdvisories(longLine, 'Dockerfile'));
+  });
 });
 
 test('C2: PQC DEFAULT group tuple flattening (CVE-2026-2673) and non-canonical IPv4/NUL host checks (CVE-2026-105482/105483/106069)', () => {

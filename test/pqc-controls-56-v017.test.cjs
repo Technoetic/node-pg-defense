@@ -25,6 +25,7 @@ const {
   verifyCompositeAndBuffBinding,
   runRuntimeVerification,
 } = require('../scripts/verify-pqc.cjs');
+const { assertLinear } = require('./linear-time.test.cjs');
 
 const nativePqc = typeof crypto.decapsulate === 'function';
 
@@ -405,12 +406,11 @@ test('v0.17.0 audit regressions (F-01..F-07): X509 PEM guard, object-scoped mTLS
   }
 
   // F-08: repeated composite OR-verify calls on 2 lines must scale linearly O(N)
-  const heavyOrTs = "const oid: string = '1.3.6.1.5.5.7.6.39';\n" + 'verify(a)||verify(b);'.repeat(8000);
-  const t0 = process.hrtime.bigint();
-  const heavyFindings = inspectPqcSecurity(heavyOrTs, 'src/heavy-or.ts');
-  const elapsedMs = Number(process.hrtime.bigint() - t0) / 1e6;
-  assert.ok(heavyFindings.some((f) => f.control === '56' && f.line === 2));
-  assert.ok(elapsedMs < 500, `F-08 expected linear <500ms, got ${elapsedMs.toFixed(1)}ms`);
+  assertLinear(32000, (calls, measure) => {
+    const heavyOrTs = "const oid: string = '1.3.6.1.5.5.7.6.39';\n" + 'verify(a)||verify(b);'.repeat(calls);
+    const heavyFindings = measure('F-08', () => inspectPqcSecurity(heavyOrTs, 'src/heavy-or.ts'));
+    assert.ok(heavyFindings.some((f) => f.control === '56' && f.line === 2));
+  });
 
   // F-09: TS nested multiline object preserves exact 1-based line and regex literal /'/ does not desync quotes
   const nestedTs = [

@@ -8,6 +8,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { inspectAdvisories, PG_MIN_MINOR_BY_MAJOR } = require('../lib/advisories.cjs');
 const { assessControls } = require('../lib/controls.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 const cli = path.resolve(__dirname, '../scripts/pg-defense.cjs');
 const ADVISORY_DETAIL = '보안 공지 수정 하한 미만 또는 주의 버전 표식';
@@ -270,13 +271,18 @@ test('B5 PgBouncer images: below-floor and unresolved floating tags have distinc
     'bitnami/pgbouncer:1.26.2',
     'edoburu/pgbouncer:v1.26.2-p0',
     'edoburu/pgbouncer:1.27.0',
-    // Non-numeric tags and a different image whose name starts with pgbouncer.
-    'edoburu/pgbouncer:latest',
-    'edoburu/pgbouncer:1custom',
-    'edoburu/pgbouncer:1.26custom',
+    // A different image whose name starts with pgbouncer.
     'prometheuscommunity/pgbouncer-exporter:v0.9.0',
+    'prometheuscommunity/pgbouncer-exporter',
   ];
   for (const image of clean) assert.deepEqual(containerMessages(image), [], image);
+  // v0.32.0: a tag that is not a release number says that the version check did not run (it was silent before).
+  for (const image of ['edoburu/pgbouncer', 'edoburu/pgbouncer:latest', 'edoburu/pgbouncer:1custom', 'edoburu/pgbouncer:1.26custom']) {
+    const findings = inspectAdvisories('FROM ' + image, 'Dockerfile');
+    assert.equal(findings.length, 1, image);
+    assert.match(findings[0].message, /^The PgBouncer image version is not known .*the version check did not run\./);
+    assert.equal(findings[0].detail, '정확한 실행 패치 미확인');
+  }
   for (const image of ['edoburu/pgbouncer:1.26', 'edoburu/pgbouncer:1.27', 'edoburu/pgbouncer:1', 'edoburu/pgbouncer:v1.26-p0']) {
     const findings = inspectAdvisories('FROM ' + image, 'Dockerfile');
     assert.equal(findings.length, 1, image);
@@ -318,7 +324,7 @@ test('B6 PostgreSQL 14 is end-of-life after 14.25: every 14.x and major-only 14 
   const [minorMessage] = containerMessages('postgres:15.19');
   assert.match(minorMessage, /CVE-2026-120154/);
   assert.doesNotMatch(minorMessage, /end-of-life/);
-  for (const image of ['postgres:15.20', 'postgres:15.21', 'postgres:16.16', 'postgres:18.7', 'postgres:latest']) {
+  for (const image of ['postgres:15.20', 'postgres:15.21', 'postgres:16.16', 'postgres:18.7']) {
     assert.deepEqual(containerMessages(image), [], image);
   }
   for (const image of ['postgres:15', 'postgres:16', 'postgres:17', 'postgres:18-alpine']) {
@@ -328,8 +334,12 @@ test('B6 PostgreSQL 14 is end-of-life after 14.25: every 14.x and major-only 14 
     assert.equal(findings[0].detail, '정확한 실행 패치 미확인');
     assert.deepEqual(citedCves(findings[0].message), []);
   }
-  for (const image of ['postgres:18custom', 'postgres:18.7custom', 'postgres:18000000']) {
-    assert.deepEqual(containerMessages(image), [], image);
+  // v0.32.0: no version number to compare is reported instead of passing silently.
+  for (const image of ['postgres:latest', 'postgres:18custom', 'postgres:18.7custom', 'postgres:18000000']) {
+    const findings = inspectAdvisories('FROM ' + image, 'Dockerfile');
+    assert.equal(findings.length, 1, image);
+    assert.match(findings[0].message, /^The PostgreSQL image version is not known .*the version check did not run\./);
+    assert.equal(findings[0].detail, '정확한 실행 패치 미확인');
   }
   // A multi-stage Dockerfile reports each stage on its own line.
   const multi = ['FROM postgres:14.25 AS db', 'FROM edoburu/pgbouncer:1.25 AS pool', 'FROM postgres:17.12 AS ok'].join('\n');
@@ -363,17 +373,8 @@ test('control 13 marks the Kysely ->$ JSON-path reference but not .key( / .at( o
   }
 });
 
-function assertFast(label, fn) {
-  // Generous limit on purpose: a regression to quadratic time on these inputs takes far longer.
-  const started = process.hrtime.bigint();
-  fn();
-  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.ok(elapsedMs < 2000, label + ' took ' + Math.round(elapsedMs) + ' ms');
-}
-
-test('control 13 and the container image regexes stay linear on 64 KiB+ adversarial lines', () => {
+testLinear('control 13 and the container image regexes stay linear on 64 KiB+ adversarial lines', 128 * 1024, (size, measure) => {
   // 128 KiB: a quadratic regression (for example an unbounded gap before the ->$ marker) needs several seconds here.
-  const size = 128 * 1024;
   const fill = (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
   const control13Inputs = [
     fill('->'),
@@ -386,9 +387,9 @@ test('control 13 and the container image regexes stay linear on 64 KiB+ adversar
     'jsonb_path_' + fill('a') + '-',
   ];
   for (const text of control13Inputs) {
-    assert.ok(text.length >= 64 * 1024);
+    assert.ok(text.length >= size);
     for (const file of ['src/long.ts', 'long.sql']) {
-      assertFast('control 13 ' + file + ' ' + JSON.stringify(text.slice(0, 12)), () =>
+      measure('control 13 ' + file + ' ' + JSON.stringify(text.slice(0, 12)), () =>
         assessControls([{ path: file, text }]),
       );
     }
@@ -409,9 +410,9 @@ test('control 13 and the container image regexes stay linear on 64 KiB+ adversar
     fill('- '),
   ];
   for (const text of imageInputs) {
-    assert.ok(text.length >= 64 * 1024);
+    assert.ok(text.length >= size);
     for (const file of ['Dockerfile', 'docker-compose.yml']) {
-      assertFast('image ' + file + ' ' + JSON.stringify(text.slice(0, 12)), () => inspectAdvisories(text, file));
+      measure('image ' + file + ' ' + JSON.stringify(text.slice(0, 12)), () => inspectAdvisories(text, file));
     }
   }
 });
@@ -468,7 +469,10 @@ test('check reports the new advisories and the ->$ marker without echoing versio
   assert.ok(f30.some((f) => f.file === 'Dockerfile' && f.line === 2 && /end-of-life/.test(f.message)));
   assert.ok(f30.some((f) => f.file === 'docker-compose.yml' && f.line === 3));
   for (const f of report.findings) {
-    assert.deepEqual(Object.keys(f).sort(), ['control', 'file', 'line', 'message']);
+    // A notice (what the scan did not do) carries its kind; a warning has the four fields only.
+    const kind = f.kind === undefined ? [] : ['kind'];
+    assert.deepEqual(Object.keys(f).sort(), ['control', 'file', ...kind, 'line', 'message']);
+    if (kind.length) assert.equal(f.kind, 'notice');
   }
   const c13 = report.controls.find((c) => c.id === '13');
   assert.deepEqual(

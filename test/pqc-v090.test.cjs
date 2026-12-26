@@ -18,6 +18,7 @@ const {
   runAcvpVerification,
   parseOptions,
 } = require('../scripts/verify-pqc.cjs');
+const { testLinear, assertLinear } = require('./linear-time.test.cjs');
 
 const repoRoot = path.resolve(__dirname, '..');
 
@@ -262,20 +263,14 @@ test('control 45 flags synchronous PQC keygen and main-thread SLH-DSA signing; c
   assert.ok(inspectPqcSecurity(fipsPg, 'postgresql.conf').some((x) => x.control === '46' && /standalone X25519/.test(x.message)));
 });
 
-test('PQC static analyzers stay strictly linear-time O(N) on 256 KiB adversarial inputs', () => {
-  const size = 256 * 1024;
+testLinear('PQC static analyzers stay strictly linear-time O(N) on 256 KiB adversarial inputs', 256 * 1024, (size, measure) => {
   const cases = [
-    ['adv.sql', 'CREATE TABLE t (\n' + '  kem_ciphertext BYTEA,\n'.repeat(1000) + ');\n' + ' '.repeat(size)],
-    ['adv.js', 'const x = "' + 'Kyber768 '.repeat(20000) + '";\n'],
-    ['postgresql.conf', 'ssl_groups = ' + "'X25519:".repeat(10000) + "'\n"],
+    ['adv.sql', 'CREATE TABLE t (\n' + '  kem_ciphertext BYTEA,\n'.repeat(size / 256) + ');\n' + ' '.repeat(size)],
+    ['adv.js', 'const x = "' + 'Kyber768 '.repeat(size / 13) + '";\n'],
+    ['postgresql.conf', 'ssl_groups = ' + "'X25519:".repeat(size / 26) + "'\n"],
     ['openssl.cnf', '.include ' + 'a'.repeat(size) + '\n'],
   ];
-  for (const [file, text] of cases) {
-    const start = process.hrtime.bigint();
-    inspectPqcSecurity(text, file);
-    const ms = Number(process.hrtime.bigint() - start) / 1e6;
-    assert.ok(ms < 2000, `${file} took ${Math.round(ms)} ms`);
-  }
+  for (const [file, text] of cases) measure(file, () => inspectPqcSecurity(text, file));
 });
 
 test('end-to-end check + CBOM scans edge/crypto configs and never leaks raw values', (t) => {
@@ -410,30 +405,33 @@ test('scripts/verify-pqc.cjs handles runtime, ACVP vectors, CBOM, and option val
 
 test('F-01/F-02 regression: edge/crypto filename regexes and AES-GCM AST walk stay strictly linear-time O(N)', (t) => {
   // F-01: 120-hyphen filenames across all 4 prefixes must finish instantly in workspace, controls, and pqc-scan.
+  // 40 hyphens go first: the old patterns multiplied their work with every hyphen, so 120 would never end.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-redos-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'redos-test', dependencies: { pg: '8.20.0' } }));
   const prefixes = ['nginx', 'haproxy', 'envoy', 'openssl'];
-  const startName = process.hrtime.bigint();
-  for (const p of prefixes) {
-    const evilTxt = p + '-'.repeat(80) + '.txt';
-    const evilJs = p + '-'.repeat(120) + '.js';
-    fs.writeFileSync(path.join(dir, evilTxt), 'ignored\n');
-    inspectPqcSecurity('', evilTxt);
-    inspectPqcSecurity('', evilJs);
-    assessControls([{ path: evilJs, text: '' }]);
+  for (const most of [40, 120]) {
+    assertLinear(most, (hyphens, measure) => {
+      for (const p of prefixes) {
+        const evilTxt = p + '-'.repeat(hyphens) + '.txt';
+        const evilJs = p + '-'.repeat(hyphens) + '.js';
+        measure('the file name ' + p + '-...', () => {
+          inspectPqcSecurity('', evilTxt);
+          inspectPqcSecurity('', evilJs);
+          assessControls([{ path: evilJs, text: '' }]);
+        });
+      }
+    });
   }
+  for (const p of prefixes) fs.writeFileSync(path.join(dir, p + '-'.repeat(80) + '.txt'), 'ignored\n');
   runDefense('check', dir);
-  const nameMs = Number(process.hrtime.bigint() - startName) / 1e6;
-  assert.ok(nameMs < 2000, `filename regex / check took ${Math.round(nameMs)} ms`);
 
   // F-02: 16,000 repeated createCipheriv('aes-256-gcm') calls without setAAD must stay linear-time.
-  const bigGcm = "crypto.createCipheriv('aes-256-gcm', k, iv);\n".repeat(16000);
-  const startGcm = process.hrtime.bigint();
-  const gcmFindings = inspectPqcSecurity(bigGcm, 'src/bulk-gcm.js');
-  const gcmMs = Number(process.hrtime.bigint() - startGcm) / 1e6;
-  assert.ok(gcmFindings.length === 16000 && gcmFindings[0].control === '42');
-  assert.ok(gcmMs < 2500, `16k createCipheriv AST scan took ${Math.round(gcmMs)} ms`);
+  assertLinear(16000, (calls, measure) => {
+    const bigGcm = "crypto.createCipheriv('aes-256-gcm', k, iv);\n".repeat(calls);
+    const gcmFindings = measure('createCipheriv calls', () => inspectPqcSecurity(bigGcm, 'src/bulk-gcm.js'));
+    assert.ok(gcmFindings.length === calls && gcmFindings[0].control === '42');
+  });
 });
 
 test('F-03/F-05/F-06/F-12 regression: verify-pqc.cjs zero-leakage errors, fail-closed --openssl, ACVP hardening, and exit codes', (t) => {
@@ -709,10 +707,10 @@ test('F-13/F-14/F-15 regression: SQL dollar-quotes & COPY blocks, multi-byte TS 
   assert.ok(f13.some((x) => x.control === '42' && x.line === 9 && /TEXT\/VARCHAR/.test(x.message)), JSON.stringify(f13));
 
   // F-13 linear-time adversarial dollar-quote stress check
-  const bigDollar = '$' + 'a'.repeat(60) + '$' + ('$' + 'a'.repeat(59) + 'b').repeat(4000) + '\n';
-  const startDollar = process.hrtime.bigint();
-  inspectPqcSecurity(bigDollar, 'migrations/adv-dollar.sql');
-  assert.ok(Number(process.hrtime.bigint() - startDollar) / 1e6 < 1000);
+  assertLinear(16000, (tags, measure) => {
+    const bigDollar = '$' + 'a'.repeat(60) + '$' + ('$' + 'a'.repeat(59) + 'b').repeat(tags) + '\n';
+    measure('dollar quotes', () => inspectPqcSecurity(bigDollar, 'migrations/adv-dollar.sql'));
+  });
 
   // F-14: TypeScript fallback multi-byte UTF-8 context (> 255 UTF-8 bytes with < 256 UTF-16 code units)
   const tsMultiByteCtx = `

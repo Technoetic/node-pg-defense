@@ -8,6 +8,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { assessControls } = require('../lib/controls.cjs');
 const { inspectJsSecurity, PLACEHOLDER_SECRET_RE } = require('../lib/js-scan.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 const cli = path.resolve(__dirname, '../scripts/pg-defense.cjs');
 
@@ -612,17 +613,13 @@ test('v0.6.0 JS findings stay content-free from the analyzer through the check c
   assert.ok(c06.evidence.some((e) => e.file === 'src/queries.js' && e.line === 3 && e.detail === DETAIL_RAW));
 });
 
-test('v0.6.0 JS rules stay linear on adversarial inputs of at least 64 KiB', () => {
-  const size = 256 * 1024 + 512;
+testLinear('v0.6.0 JS rules stay linear on adversarial inputs of at least 64 KiB', 256 * 1024 + 512, (size, measure) => {
   const fill = (unit) => unit.repeat(Math.ceil(size / unit.length));
   // Linear scans take milliseconds here. A quadratic regression, for example dropping the
   // {0,200} bound of the same-line ssl: false pattern, needs seconds on repeated 'new Pool('.
   const timeIt = (label, input, fn) => {
-    assert.ok(input.length >= 64 * 1024, label);
-    const started = process.hrtime.bigint();
-    fn(input);
-    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-    assert.ok(elapsedMs < 2000, label + ' took ' + Math.round(elapsedMs) + ' ms');
+    assert.ok(input.length >= size, label);
+    measure(label, () => fn(input));
   };
 
   // Control 06, 10 and 27 line patterns.
@@ -1369,18 +1366,11 @@ test('FP-2: pg-promise formatting helper output spliced into a query without a v
   assert.match(hits("trx.raw(pgp.helpers.insert(rows, cs) + ' RETURNING id');", '06')[0][1], RAW_DYNAMIC);
 });
 
-// Elapsed time of one call; linear scans of these inputs take milliseconds.
-function timeLinear(label, input, fn) {
-  assert.ok(input.length >= 256 * 1024, label);
-  const started = process.hrtime.bigint();
-  const out = fn(input);
-  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.ok(elapsedMs < 2000, label + ' took ' + Math.round(elapsedMs) + ' ms');
-  return out;
-}
-
-test('v0.6.0 audit fixes in js-scan stay linear on adversarial inputs of at least 256 KiB', () => {
-  const size = 256 * 1024 + 512;
+testLinear('v0.6.0 audit fixes in js-scan stay linear on adversarial inputs of at least 256 KiB', 256 * 1024 + 512, (size, measure) => {
+  const timeLinear = (label, input, fn) => {
+    assert.ok(input.length >= size - 512, label);
+    return measure(label, () => fn(input));
+  };
   const fill = (unit) => unit.repeat(Math.ceil(size / unit.length));
   const findings06 = (text, file = 'src/big.js') =>
     inspectJsSecurity(text, file).findings.filter((f) => f.control === '06');
@@ -1438,8 +1428,8 @@ test('v0.6.0 audit fixes in js-scan stay linear on adversarial inputs of at leas
   // pg-promise helper operands: long chains and templates of formatting calls, and as.format
   // templates that are each read once.
   const helperChain =
-    'db.none(' + ('pgp.helpers.update(rowsWithLongNameForDepth' + 'x'.repeat(50) + ', cs) + ').repeat(2700) + "' WHERE v.id = t.id');";
-  const formatChain = 'db.none(' + ("pgp.as.format('" + 'a'.repeat(1000) + "', [x]) + ").repeat(260) + "' WHERE id = 1');";
+    'db.none(' + ('pgp.helpers.update(rowsWithLongNameForDepth' + 'x'.repeat(50) + ', cs) + ').repeat(size / 97) + "' WHERE v.id = t.id');";
+  const formatChain = 'db.none(' + ("pgp.as.format('" + 'a'.repeat(1000) + "', [x]) + ").repeat(size / 1010) + "' WHERE id = 1');";
   const helperTemplate = 'db.none(`' + fill('${pgp.helpers.update(r, cs)}') + ' WHERE id = 1`);';
   for (const text of [helperChain, formatChain, helperTemplate]) {
     assert.deepEqual(timeLinear('helpers ' + text.slice(0, 24), text, findings06), [], text.slice(0, 24));

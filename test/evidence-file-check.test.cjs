@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { HANG_STOP_MS } = require('./linear-time.test.cjs');
 
 const script = path.join(__dirname, '../scripts/verify-evidence.cjs');
 const claimId = 'control:01:parameter-contract';
@@ -28,7 +29,7 @@ function fixture(t) {
     fs.writeFileSync(policyFile, JSON.stringify(policy));
     fs.writeFileSync(receiptFile, JSON.stringify(receipt));
     const r = spawnSync(process.execPath, [script, '--policy', policyFile, '--receipt', receiptFile,
-      '--artifacts', dir], { encoding: 'utf8', timeout: 5000 });
+      '--artifacts', dir], { encoding: 'utf8', timeout: HANG_STOP_MS });
     assert.ifError(r.error);
     return { code: r.status, error: r.stderr, report: r.stdout ? JSON.parse(r.stdout) : null };
   }

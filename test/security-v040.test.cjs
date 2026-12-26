@@ -12,6 +12,7 @@ const { extractSqlStatements, inspectSqlSecurity } = require('../lib/sql-scan.cj
 const { inspectConfigSecurity } = require('../lib/config-scan.cjs');
 const { inspectAdvisories } = require('../lib/advisories.cjs');
 const { scanProject } = require('../lib/workspace.cjs');
+const { assertLinear } = require('./linear-time.test.cjs');
 
 const cli = path.resolve(__dirname, '../scripts/pg-defense.cjs');
 
@@ -204,7 +205,9 @@ test('B3: covers modern Node.js PG drivers, ORM CVE sinks, and offline Control 3
   assert.ok(f30.some((f) => /CVE-2026-30951/.test(f.message)));
   assert.ok(f30.some((f) => /CVE-2026-84993/.test(f.message)));
   assert.ok(f30.some((f) => /pg-format/.test(f.message)));
-  assert.ok(f30.some((f) => /verify-full/.test(f.message)));
+  // Since v0.32.0 pg-connection-string 2.x gets no standing sslmode warning, because no 2.x release has the weaker meaning.
+  assert.ok(f30.some((f) => /pg-connection-string version is below 2\.13\.0/.test(f.message)));
+  assert.ok(!f30.some((f) => /verify-full/.test(f.message)));
   assert.ok(f30.some((f) => /CVE-2026-120154/.test(f.message)));
   assert.ok(f30.some((f) => /CVE-2026-107350/.test(f.message)));
 
@@ -335,16 +338,17 @@ test('TypeScript fallback strips comments cleanly and v0.4.0 analyzers stay line
     [2],
   );
 
-  const big = 'postgresql://' + 'a'.repeat(250000) + '\n';
-  const started = process.hrtime.bigint();
-  assessControls([{ path: 'src/big.js', text: big }]);
-  inspectConfigSecurity('host all all ' + '10.0.0.1 '.repeat(30000), 'pg_hba.conf');
-  inspectConfigSecurity('POSTGRES_PASSWORD: a' + ' '.repeat(40000) + '"x', 'docker-compose.yml');
-  const bigConflict = 'INSERT INTO t ON CONFLICT '.repeat(2500) + ';';
-  inspectSqlSecurity(extractSqlStatements(bigConflict), [bigConflict], 'big.sql');
-  stripJsCommentsLinear('/*x*/ =' + '/['.repeat(40000));
-  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.ok(elapsedMs < 3000, 'v0.4.0 large-input scan took ' + Math.round(elapsedMs) + ' ms');
+  assertLinear(250000, (size, measure) => {
+    const uri = 'postgresql://' + 'a'.repeat(size) + '\n';
+    const hba = 'host all all ' + '10.0.0.1 '.repeat(size / 8);
+    const compose = 'POSTGRES_PASSWORD: a' + ' '.repeat(size / 6) + '"x';
+    const conflict = 'INSERT INTO t ON CONFLICT '.repeat(size / 10) + ';';
+    measure('a long URI', () => assessControls([{ path: 'src/big.js', text: uri }]));
+    measure('a long pg_hba.conf rule', () => inspectConfigSecurity(hba, 'pg_hba.conf'));
+    measure('blanks before a quote', () => inspectConfigSecurity(compose, 'docker-compose.yml'));
+    measure('many ON CONFLICT', () => inspectSqlSecurity(extractSqlStatements(conflict), [conflict], 'big.sql'));
+    measure('many open brackets', () => stripJsCommentsLinear('/*x*/ =' + '/['.repeat(size / 6)));
+  });
 });
 
 test('audit regressions: TS RegExp, TemplateLiteral DSNs, uselibpqcompat, pg_hba ::/0 & inline comments, SQL header-only checks, anchored images', () => {

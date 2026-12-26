@@ -83,7 +83,7 @@ node scripts/install.cjs --host codex --project "../my-service"
 node scripts/install.cjs --host agy --project "../my-service"
 ```
 
-Run the line for your program only. With `--start-agent` the agent starts in the application folder when the registration is done. Upgrading, checking the installed version and removing are described in [Upgrade and remove](docs/upgrade.md) (Korean, with commands).
+Run the line for your program only. To register the plugin without editing an application, put `--no-apply` in place of `--project`. With `--start-agent` the agent starts in the application folder when the registration is done. Claude Code and Codex keep reading the registered plugin folder, so do not delete or move it. Upgrading, checking the installed version and removing are described in [Upgrade and remove](docs/upgrade.md) (Korean, with commands).
 
 After that, ask in the application folder.
 
@@ -102,8 +102,8 @@ Example: "Find the places with SQL injection in this project. Do not change anyt
 | Command | What it does |
 | --- | --- |
 | `check` | Checks and reports. Changes nothing. |
-| `apply` | Makes the automatic edits. The originals are kept in `.node-pg-defense/` of the application. |
-| `restore` | Undoes the last `apply`. It stops instead of overwriting a file that was edited later. |
+| `apply` | Makes the automatic edits. The originals are kept in `.node-pg-defense/` of the application. A read-only or hard-linked file is named and left alone. |
+| `restore` | Undoes the last `apply`. If a file was edited later, it names every such file and changes nothing. |
 | `diff` | Compares two `check --json` reports. |
 
 ```sh

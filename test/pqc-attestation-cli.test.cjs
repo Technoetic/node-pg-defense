@@ -8,6 +8,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { spawnSync } = require('node:child_process');
 const a = require('../lib/pqc-attestation.cjs');
+const { HANG_STOP_MS } = require('./linear-time.test.cjs');
 
 const CLI = path.join(__dirname, '..', 'scripts', 'verify-pqc.cjs');
 const havePqc = (() => {
@@ -15,7 +16,7 @@ const havePqc = (() => {
 })();
 
 function cli(args) {
-  const res = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000 });
+  const res = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', windowsHide: true, timeout: HANG_STOP_MS });
   let json = null;
   try { json = JSON.parse(res.stdout || res.stderr); } catch { json = null; }
   return { status: res.status, stdout: res.stdout || '', stderr: res.stderr || '', json };

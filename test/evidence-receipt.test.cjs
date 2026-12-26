@@ -9,6 +9,7 @@ const { spawnSync } = require('node:child_process');
 const { requirePqSignatureApi, verifyPqAsync } = require('../lib/pqc-kit.cjs');
 const { signEvidenceReceipt, parseDocument } = require('../lib/evidence-receipt.cjs');
 const { verifyEvidence } = require('../scripts/verify-evidence.cjs');
+const { HANG_STOP_MS } = require('./linear-time.test.cjs');
 
 const supports = (() => {
   try { requirePqSignatureApi(); return true; }
@@ -46,7 +47,7 @@ function fixture(t, publicBytes) {
   const args = ['--policy', policyFile, '--receipt', receiptFile, '--artifacts', artifactDir];
   const issuer = ['--issuer-spki', issuerSpkiFile];
   function run(extra = issuer) {
-    const result = spawnSync(process.execPath, [script, ...args, ...extra], { encoding: 'utf8', timeout: 10000 });
+    const result = spawnSync(process.execPath, [script, ...args, ...extra], { encoding: 'utf8', timeout: HANG_STOP_MS });
     assert.ifError(result.error);
     return result;
   }
@@ -58,7 +59,7 @@ function fixture(t, publicBytes) {
 }
 
 test('help advertises the signed policy and never validates or opens a file', () => {
-  const result = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf8', timeout: 10000 });
+  const result = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf8', timeout: HANG_STOP_MS });
   assert.equal(result.status, 0);
   assert.match(result.stdout, /--issuer-spki.*\n.*ML-DSA-65/);
   assert.equal(result.stderr, '');
