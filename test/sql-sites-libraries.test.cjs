@@ -99,13 +99,19 @@ for (const item of recorded.cases) {
 // The same functions in other shapes: in a second file, in TypeScript, with a text that has several versions. The
 // answers follow from the recorded calls; the samples were not executed. A text that already holds values and is
 // formatted again was seen with pgp.as.format() of 12.9.0: format("UPDATE t SET name='n$1' WHERE id = $1", [x]) writes
-// the quotes of x into the name. 'first' and 'check' are exact, and 'safe' says that nothing is left to look at.
+// the quotes of x into the name. In the same way the recorder was run with twenty more calls of the versions above:
+// knex, drizzle-orm, kysely and postgres write a name in double quotes also between other quotes (nextval('"x"')),
+// and a mark in a value with quotes is replaced by pg-format (%1$s), util.format() (%s) and knex (:name:).
+// 'first' and 'check' are exact, and 'safe' says that nothing is left to look at.
 const HEAD = "const express = require('express');\nconst app = express();\napp.use(express.json());\n";
 const ROUTE = (head, body) => ({ 'src/app.js': `${HEAD}${head}\napp.post('/', async (req, res) => {\n${body}\n});\n` });
 const KNEX = "const knex = require('knex')({ client: 'pg' });";
 const PGP = "const path = require('path');\nconst pgp = require('pg-promise')();\nconst { QueryFile } = require('pg-promise');\nconst db = pgp(process.env.DATABASE_URL);";
 const PG = "const { Pool } = require('pg');\nconst format = require('pg-format');\nconst SQL = require('sql-template-strings');\nconst pool = new Pool();";
 const TYPEORM = "const { DataSource } = require('typeorm');\nconst repo = new DataSource({ type: 'postgres' }).getRepository('Item');";
+const DRIZZLE = "const { sql } = require('drizzle-orm');\nconst { drizzle } = require('drizzle-orm/node-postgres');\nconst db = drizzle(process.env.DATABASE_URL);";
+const KYSELY = "const { Kysely, PostgresDialect, sql } = require('kysely');\nconst { Pool } = require('pg');\nconst db = new Kysely({ dialect: new PostgresDialect({ pool: new Pool() }) });";
+const POSTGRES = "const postgres = require('postgres');\nconst sql = postgres(process.env.DATABASE_URL);";
 const TS = "import express from 'express';\nconst app = express();\n";
 const SHAPES = [
   ['knex: this in a callback of a callback', 'first', ROUTE(KNEX, "await knex('items').where(function () { this.where('a', 1).orWhere(function () { this.whereRaw(req.query.w); }); });")],
@@ -156,6 +162,40 @@ const SHAPES = [
   ['knex: constant names of an enum type', 'safe', ROUTE(KNEX, "await knex.schema.alterTable('t', (t) => { t.enu('state', ['open', 'closed']).comment('state of ' + Number(req.body.n)); });")],
   ['pg-promise: a row in the function of each()', 'first', ROUTE(PGP, "await db.each('SELECT name FROM t', [], (row) => db.none(`DELETE FROM x WHERE n = '${row.name}'`));")],
   ['pg-promise: what the function of one() returns', 'safe', ROUTE(PGP, "const n = await db.one('SELECT count(*) FROM t', [], (row) => Number(row.count));\nawait db.any(`SELECT * FROM t OFFSET ${n}`);")],
+  ['knex: a name between quotes', 'first', ROUTE(KNEX, "await knex.raw(\"SELECT nextval('??')\", [req.body.seq]);")],
+  ['knex: a name between quotes, with an object', 'first', ROUTE(KNEX, "await knex.raw(\"SELECT nextval(':seq:')\", { seq: req.body.seq });")],
+  ['knex: a name between quotes in a fragment behind other calls', 'first', ROUTE(KNEX, "await knex('t').select('id').where('a', 1).orderByRaw(\"currval('??')\", [req.body.seq]);")],
+  ['knex: a name between quotes in a template', 'first', ROUTE(KNEX, "const schema = req.body.wide ? 'a' : 'b';\nawait knex.raw(`SELECT nextval('${schema}.??')`, [req.body.seq]);")],
+  ['knex: another value stands between the quotes', 'safe', ROUTE(KNEX, "await knex.raw(\"SELECT ?, nextval('??')\", [req.body.a, 'items_id_seq']);")],
+  ['knex: a name behind a text between quotes', 'safe', ROUTE(KNEX, "await knex.raw(\"SELECT 'it''s', last_value FROM ??\", [req.body.seq]);")],
+  ['knex: a checked name between quotes', 'safe', ROUTE(KNEX, "if (!/^[a-z_]+$/.test(req.body.seq)) return res.status(400).end();\nawait knex.raw(\"SELECT nextval('??')\", [req.body.seq]);")],
+  ['knex: a value between quotes', 'safe', ROUTE(KNEX, "await knex.raw(\"SELECT nextval(':seq')\", { seq: req.body.seq });")],
+  ['knex: a time format, and names that the request chooses', 'first', ROUTE(KNEX, "await knex.raw(\"SELECT to_char(at, 'HH24:MI:SS') FROM t WHERE id = :id\", req.query);")],
+  ['knex: a time format, and names of the program', 'safe', ROUTE(KNEX, "await knex.raw(\"SELECT to_char(at, 'HH24:MI:SS') FROM t WHERE id = :id\", { id: req.query.id });")],
+  ['knex: a doubled name in a text with names', 'check', ROUTE(KNEX, "const by = String(req.query.s).replace(/\"/g, '\"\"');\nawait knex.raw(`SELECT * FROM t WHERE a = :a ORDER BY \"${by}\"`, { a: req.query.a });")],
+  ['knex: a doubled value in a fragment with names', 'check', ROUTE(KNEX, "const b = String(req.query.b).replace(/'/g, \"''\");\nawait knex('t').whereRaw(`a = :a AND b = '${b}'`, { a: req.query.a });")],
+  ['knex: a doubled value in a text with a list', 'safe', ROUTE(KNEX, "const b = String(req.query.b).replace(/'/g, \"''\");\nawait knex.raw(`SELECT * FROM t WHERE a = ? AND b = '${b}'`, [req.query.a]);")],
+  ['knex: a doubled value in a text with a number', 'safe', ROUTE(KNEX, "const b = String(req.query.b).replace(/'/g, \"''\");\nawait knex.raw(`SELECT * FROM t WHERE a = :a AND b = '${b}'`, { a: Number(req.query.a) });")],
+  ['drizzle-orm: a name between quotes', 'first', ROUTE(DRIZZLE, "await db.execute(sql`SELECT nextval('${sql.identifier(req.body.seq)}')`);")],
+  ['drizzle-orm: one of two names between quotes', 'first', ROUTE(DRIZZLE, "const seq = req.body.x ? sql.identifier('items') : sql.identifier(req.body.seq);\nawait db.execute(sql`SELECT nextval('${seq}')`);")],
+  ['drizzle-orm: a value between quotes', 'safe', ROUTE(DRIZZLE, "await db.execute(sql`SELECT nextval('${req.body.seq}')`);")],
+  ['drizzle-orm: a name behind a text between quotes', 'safe', ROUTE(DRIZZLE, "await db.execute(sql`SELECT 'a', last_value FROM ${sql.identifier(req.body.seq)}`);")],
+  ['kysely: a name between quotes behind its schema', 'first', ROUTE(KYSELY, "await sql`SELECT nextval('${sql.id('public', req.body.seq)}')`.execute(db);")],
+  ['kysely: a value with quotes between quotes', 'first', ROUTE(KYSELY, "await sql`SELECT nextval('${sql.lit(req.body.seq)}')`.execute(db);")],
+  ['kysely: a name with its schema', 'safe', ROUTE(KYSELY, "await sql`SELECT last_value FROM ${sql.id('public', req.body.seq)}`.execute(db);")],
+  ['postgres: a name between quotes', 'first', ROUTE(POSTGRES, "const seq = sql(req.body.seq);\nawait sql`SELECT nextval('${seq}')`;")],
+  ['postgres: a checked name between quotes', 'safe', ROUTE(POSTGRES, "if (!/^\\w+$/.test(req.body.seq)) return res.status(400).end();\nawait sql`SELECT nextval('${sql(req.body.seq)}')`;")],
+  ['pg-format: a value with quotes behind a mark', 'check', ROUTE(PG, "const more = format(' AND a = %L', req.query.a);\nawait pool.query(format('SELECT * FROM t WHERE b = %L' + more, req.query.b));")],
+  ['pg-format: optional values with quotes behind a mark', 'check', ROUTE(PG, "let more = '';\nif (req.query.a) more += format(' AND a = %L', req.query.a);\nif (req.query.c) more += format(' AND c = %L', req.query.c);\nawait pool.query(format('SELECT * FROM %I WHERE b = %L' + more, 't', req.query.b));")],
+  ['pg-format: a value with quotes before a mark with a number', 'check', ROUTE(PG, "const where = format(' WHERE a = %L', req.query.a);\nawait pool.query(format('SELECT * FROM t' + where + ' AND b = %1$L', req.query.b));")],
+  ['pg-format: a value with quotes before the marks', 'safe', ROUTE(PG, "const where = format(' WHERE a = %L', req.query.a);\nawait pool.query(format('SELECT * FROM t' + where + ' AND b = %L', req.query.b));")],
+  ['pg-format: a value with quotes and a constant', 'safe', ROUTE(PG, "const where = format(' WHERE a = %L', req.query.a);\nawait pool.query(format('SELECT * FROM %I' + where, 'items'));")],
+  ['pg-format: a value whose percent signs are doubled', 'safe', ROUTE(PG, "const more = format(' AND a = %L', String(req.query.a).replace(/%/g, '%%'));\nawait pool.query(format('SELECT * FROM t WHERE b = %L' + more, req.query.b));")],
+  ['util.format(): a value with quotes before a mark', 'check', ROUTE(PG, "await pool.query(require('util').format('SELECT * FROM t WHERE a = ' + format.literal(req.query.a) + ' AND b = %s', format.literal(req.query.b)));")],
+  ['pg-format: letters of its own', 'check', ROUTE(PG, "format.config({ pattern: { ident: 'V', literal: 'C', string: 't' } });\nawait pool.query(format('SELECT * FROM t ORDER BY %t', req.query.s));")],
+  ['pg-format: a list with no known end', 'first', ROUTE(PG, "await pool.query(format.withArray('SELECT %I FROM t ORDER BY %s', req.body.values.map((v) => v.trim())));")],
+  ['pg-format: values that are spread', 'first', ROUTE(PG, "await pool.query(format('SELECT %I FROM t ORDER BY %s', ...req.body.values));")],
+  ['pg-format: values that are spread, with quotes', 'safe', ROUTE(PG, "await pool.query(format('SELECT %I FROM t WHERE a = %L', ...req.body.values));")],
   ['pg-format: two versions that share the percent sign', 'first', ROUTE(PG, "let f = 'SELECT * FROM t';\nif (req.query.x) f += ' WHERE a = %L'; else f += ' WHERE a = %s';\nawait pool.query(format(f, req.query.s));")],
   ['pg-format: two versions that share the percent sign, both with quotes', 'safe', ROUTE(PG, "let f = 'SELECT * FROM t';\nif (req.query.x) f += ' WHERE a = %L'; else f += ' WHERE a = %I';\nawait pool.query(format(f, req.query.s));")],
   ['pg-format: a computed position', 'first', ROUTE(PG, "const n = Number(req.query.n);\nawait pool.query(format('SELECT * FROM t ORDER BY %' + n + '$s', 'id', req.query.s));")],
@@ -179,7 +219,7 @@ test('each value that pg-promise writes without quotes has its own place', () =>
 });
 for (const [name, right, files] of SHAPES) {
   test(`other shapes, ${name}: ${right}`, () => {
-    const dependencies = Object.fromEntries(recorded.cases.map((c) => [c.library, c.version]).filter(([k]) => !k.endsWith('-old')));
+    const dependencies = Object.fromEntries(recorded.cases.filter((c) => !libraryOf(c.id).endsWith('-old')).map((c) => [c.library, c.version]));
     const { sites, problems } = listSqlSites([{ path: 'package.json', text: JSON.stringify({ name: 'app', dependencies: { express: '5.3.0', ...dependencies } }) }, ...Object.entries(files).map(([path, text]) => ({ path, text }))]);
     assert.deepEqual(problems, []);
     const level = sites[0]?.level ?? null;
