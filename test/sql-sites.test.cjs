@@ -49,6 +49,20 @@ test('a place to check names the function that was not read', () => {
   assert.deepEqual(sites.map((s) => [s.level, s.origin, s.through]), [['check', 'request', 'clean()']]);
 });
 
+test('a schema that is given to a package that was not read', () => {
+  const list = (route) => run(js('a.js', APP, "const { z } = require('zod');", "const Joi = require('joi');", "const tools = require('some-tools');", route)).sites.map((s) => s.level);
+  const behind = (check) => list("app.get('/', " + check + ', async (req) => pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`));');
+  const names = "z.object({ sort: z.enum(['name', 'price']) })";
+  // The package may refuse the request or only write a line about it.
+  for (const check of [`tools.validateRequest({ query: ${names} })`, `tools(${names}, 'query')`, `tools.guard(z.object({ query: ${names}.partial(), body: z.object({}) }))`,
+    "tools.create().query(Joi.object({ sort: Joi.valid('name', 'price') }))", "tools.validate({ query: { sort: Joi.string().valid('name', 'price') } })"]) assert.deepEqual(behind(check), ['check'], check);
+  // It says nothing about the value, or it is about another part of the request.
+  for (const check of ['tools.validateRequest({ query: z.object({ sort: z.string().min(1) }) })', `tools.validateRequest({ body: ${names} })`, `tools(${names}, 'body')`,
+    'tools.guard(z.object({ query: z.object({ page: z.coerce.number() }) }))', 'tools.limit({ max: 100 })']) assert.deepEqual(behind(check), ['first'], check);
+  // The schema of the rows of a database call.
+  assert.deepEqual(list("app.get('/', async (req) => tools.query(`SELECT * FROM t ORDER BY ${req.query.sort}`, z.object({ id: z.number() })));"), ['first']);
+});
+
 test('text that is composed and not seen in a call stays in the list', () => {
   const { sites } = run(js('a.js', "exports.text = (name) => `SELECT * FROM t WHERE name = '${name}'`;"));
   assert.deepEqual(placesIn({ sites }), [['a.js', 1, 'check', 'name', 'a value between quotes']]);
