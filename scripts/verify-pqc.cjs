@@ -1462,6 +1462,9 @@ async function runRuntimeVerification() {
       combinerBinding: {
         ok: combinerBinding.ok,
         controls: combinerBinding.controls,
+        // The ledger results below come from short lists written in this script. They show that the
+        // detector works and say nothing about the project's own ledger.
+        otsLedgerScope: 'built-in-example',
         otsLedgerReplayDetected: otsReplay.ok === false && otsReplay.problems.includes('index-reused'),
         // A ledger whose last entry steps back one index is the signature of a backup restore.
         repeatedIndexDetected: verifyOtsLedger([
@@ -1510,9 +1513,11 @@ async function runRuntimeVerification() {
         ok: slhDsaSha2256s.ok,
         signatureBytes: slhDsaSha2256s.signatureBytes,
       },
-      // Control 54 runtime evidence: reuse after revocation is detected by the ledger.
+      // Control 54: the detector finds reuse after revocation in a short list written in this script.
+      // It does not look at the project's own revocation records.
       revokedKeyLedger: {
         ok: revokedKeyReuseDetected,
+        scope: 'built-in-example',
         reuseAfterRevocationDetected: revokedKeyReuseDetected,
       },
       // Control 51 & 56 runtime evidence: composite ML-DSA vs pure ML-DSA vs RFC 9909 SLH-DSA.
@@ -2762,7 +2767,11 @@ async function main(argv) {
         .filter((e) => e.status === 'pass' && e.evidence === 'advisory-baseline')
         .map((e) => 'advisory-baseline'),
     };
-    report.defectClasses = attestation.buildDefectClasses(transition.DEFECT_CLASSES);
+    // observation says how a class is checked ("measured" is a method). status says what this run did.
+    report.defectClasses = attestation.buildDefectClasses(transition.DEFECT_CLASSES).map((entry, i) => {
+      const state = evidenceStates.get(transition.DEFECT_CLASSES[i].evidence);
+      return { ...entry, status: state ? state.status : 'not-run' };
+    });
     report.operationalWarnings = collectOperationalWarnings({
       runtime: report.runtime,
       baseline,

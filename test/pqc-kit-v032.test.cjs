@@ -6,6 +6,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const kit = require('../lib/pqc-kit.cjs');
@@ -774,4 +775,22 @@ test('the PostgreSQL trigger allows exactly the changes canTransitionKeyState al
     }
   }
   assert.match(ddl, /BEFORE UPDATE ON pqc_vault\.pqc_key_lifecycle\n {2}FOR EACH ROW WHEN \(OLD\.state IS DISTINCT FROM NEW\.state\)/);
+});
+
+test('verify-pqc says which results are built-in examples and which checks did not run', () => {
+  const cli = path.join(__dirname, '..', 'scripts', 'verify-pqc.cjs');
+  const run = spawnSync(process.execPath, [cli, '--runtime', '--json'], { encoding: 'utf8', timeout: 120_000 });
+  const report = JSON.parse(run.stdout);
+  const byDefect = Object.fromEntries(report.defectClasses.map((entry) => [entry.defect, entry]));
+  assert.equal(byDefect['tls-key-exchange'].observation, 'measured');
+  assert.equal(byDefect['tls-key-exchange'].status, 'not-run');
+  assert.equal(byDefect['stored-signature'].status, 'not-run');
+  assert.equal(byDefect['runtime-state'].status, native ? 'pass' : 'fail');
+  assert.equal(byDefect['service-certificate'].status, 'not-observed');
+  if (native) {
+    const { checks } = report.runtime;
+    assert.equal(checks.revokedKeyLedger.scope, 'built-in-example');
+    assert.equal(checks.combinerBinding.otsLedgerScope, 'built-in-example');
+    assert.equal(checks.pqcKit.ok, true);
+  }
 });
