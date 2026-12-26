@@ -94,7 +94,7 @@ test('packages with the shape of 12 public advisories keep their results, and th
     ];
   });
   compare(rows);
-  totals(rows, { found: 10, raised: 0 });
+  totals(rows, { found: 11, raised: 0 });
 });
 
 test('a case that the list gets wrong says in the fixture what is right', () => {

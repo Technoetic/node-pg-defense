@@ -185,6 +185,7 @@ const CALLS = [
   ['a value inside of other functions', RUNS, ['"SELECT * FROM f(lower(coalesce($2, \'x\')))", [1, req.query.a]'], [['first', 2, 'req.query.a']]],
   ['a value with a cast', RUNS, ["'SELECT f($1::int::text)', [req.query.a]", "'SELECT f($1::text)', [req.query.b]"], [['first', 3, 'req.query.b']]],
   ['a name with a schema, quotes and capital letters', RUNS, ["'SELECT public.F(p => $1)', [req.query.a]", `'SELECT "f"($1)', [req.query.b]`], [['first', 2, 'req.query.a'], ['first', 3, 'req.query.b']]],
+  ['a line of a file with data', RUNS, ["'SELECT f($1)', [require('fs').readFileSync('list.csv', 'utf8')]"], [['check', 2, 'require("fs").readFileSync(...)']]],
   // What the call passes is not known: fixed text at another call says nothing about it.
   ['a column', RUNS, ["'SELECT f(u.name) FROM users u'", "'SELECT f($1)', ['a']"], [['check', 1, 'p']]],
   ['a call that does not end in the text that was read', RUNS, ["'SELECT f(' + inner(1), []"], [['check', 2, 'inner(1)'], ['check', 1, 'p']]],

@@ -300,21 +300,6 @@ app.get('/', async (req, res) => {
   await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> low | req.query.s | ORDER BY
 });
 
-=== 11 lines of a file that a request uploads
---- a.js
-%app
-const fs = require('fs');
-app.post('/', async (req, res) => {
-  const lines = fs.readFileSync(req.file.path, 'utf8').split('\n');
-  for (const l of lines) await pool.query(`INSERT INTO t VALUES ('${l}')`); //> check | l | a value between quotes
-});
-
-=== 11 lines of a file in a script
---- bin/x.js
-const fs = require('fs');
-const pool = new (require('pg').Pool)();
-for (const line of fs.readFileSync('x.csv', 'utf8').split('\n')) pool.query(`INSERT INTO t VALUES ('${line}')`); //> check | line | a value between quotes
-
 === 12 a setter keeps the value
 --- a.js
 %app

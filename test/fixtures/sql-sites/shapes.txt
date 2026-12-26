@@ -733,3 +733,117 @@ app.get('/', async (req, res) => {
   if (!['a', 'b'].includes(c)) return res.end();
   await pool.query(`SELECT * FROM t ORDER BY ${c} ${d === 'desc' ? 'DESC' : 'ASC'}`); //> low | c | ORDER BY
 });
+
+=== lines of a file that a request uploads
+--- a.js
+%app
+const fs = require('fs');
+app.post('/', async (req, res) => {
+  const lines = fs.readFileSync(req.file.path, 'utf8').split('\n');
+  for (const l of lines) await pool.query(`INSERT INTO t VALUES ('${l}')`); //> check | l | a value between quotes
+});
+
+=== lines of a file in a script
+--- bin/x.js
+const fs = require('fs');
+const pool = new (require('pg').Pool)();
+for (const line of fs.readFileSync('x.csv', 'utf8').split('\n')) pool.query(`INSERT INTO t VALUES ('${line}')`); //> check | line | a value between quotes
+
+=== an upload that a helper in another file reads
+--- src/csv.js
+const fs = require('fs');
+exports.lines = (file) => fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map((l) => l.split(';'));
+--- src/app.ts
+import express from 'express';
+import { readFile } from 'node:fs/promises';
+import { Pool } from 'pg';
+import { lines } from './csv';
+const app = express();
+const pool = new Pool();
+app.post('/import', async (req: any, res) => {
+  for (const [name, price] of lines(req.file.path)) {
+    await pool.query(`INSERT INTO parts (name) VALUES ('${name}')`); //> check | name | a value between quotes
+    await pool.query(`INSERT INTO parts (price) VALUES (${Number(price)})`); //> low | Number(price) | a VALUES list
+  }
+  const rows = JSON.parse(await readFile(req.files[0].path, 'utf8'));
+  for (const row of rows) await pool.query(`INSERT INTO parts (name) VALUES ('${row.name}')`); //> check | row.name | a value between quotes
+});
+
+=== files of the package and files that hold data
+--- src/db.ts
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import fs from 'node:fs/promises';
+import { Pool } from 'pg';
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const pool = new Pool();
+export async function setup() {
+  const settings = JSON.parse(await fs.readFile(path.join(dir, 'settings.json'), 'utf8'));
+  await pool.query(`CREATE SCHEMA ${settings.schema}`); //> low | settings.schema | a table or schema name
+  await pool.query(await fs.readFile(path.join(dir, 'schema.sql'), 'utf8')); //> low | fs.readFile(...) | the whole statement
+  for (const file of await fs.readdir(path.join(dir, 'steps'))) {
+    await pool.query(await fs.readFile(path.join(dir, 'steps', file), 'utf8')); //> low | fs.readFile(...) | the whole statement
+  }
+  const cities = await fs.readFile(path.resolve(dir, '../data', 'cities.csv'), 'utf8');
+  for (const line of cities.split('\n')) await pool.query(`INSERT INTO city VALUES ('${line}')`); //> check | line | a value between quotes
+}
+--- bin/load.js
+const fs = require('fs');
+const client = new (require('pg').Client)();
+const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+for (const d of data) client.query(`INSERT INTO t (name) VALUES ('${d.name}')`); //> check | d.name | a value between quotes
+
+=== the request chooses the file
+--- a.js
+%app
+const fs = require('fs');
+const path = require('path');
+app.get('/any/:report', async (req, res) => {
+  await pool.query(fs.readFileSync(path.join(__dirname, 'reports', req.params.report + '.sql'), 'utf8')); //> check | fs.readFileSync(...) | the whole statement
+});
+app.get('/some/:report', async (req, res) => {
+  if (!['sales', 'stock'].includes(req.params.report)) return res.end();
+  await pool.query(fs.readFileSync(path.join(__dirname, 'reports', req.params.report + '.sql'), 'utf8')); //> low | fs.readFileSync(...) | the whole statement
+});
+app.get('/text/:name', async (req, res) => {
+  if (!/^[a-z]+$/.test(req.params.name)) return res.end();
+  const text = fs.readFileSync(`uploads/${req.params.name}`, 'utf8');
+  await pool.query(`INSERT INTO t VALUES ('${text}')`); //> check | text | a value between quotes
+});
+
+=== a part of a value that went through an unknown function
+--- a.js
+%app
+const { clean } = require('some-cleaner');
+app.get('/', async (req, res) => {
+  const [a] = clean(req.query.list).split(',');
+  const [b] = req.query.list.split(',');
+  await pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> check | a | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> first | b | a value between quotes
+});
+
+=== columns that a model declares as text
+--- src/models/index.js
+const { Sequelize, DataTypes } = require('sequelize');
+const sequelize = new Sequelize(process.env.DATABASE_URL);
+const Section = sequelize.define('section', {
+  id: { type: DataTypes.STRING(36), primaryKey: true },
+  parent_id: DataTypes.TEXT,
+  order_id: DataTypes.BIGINT,
+  owner_id: { type: DataTypes.UUID },
+});
+module.exports = { sequelize, Section };
+--- src/tree.js
+const { sequelize, Section } = require('./models');
+exports.children = async (key) => {
+  const node = await Section.findOne({ where: { key } });
+  await sequelize.query(`SELECT * FROM section WHERE parent_id = '${node.id}'`); //> first | node.id | a value between quotes
+  await sequelize.query(`SELECT * FROM section WHERE id = '${node.parent_id}'`); //> first | node.parent_id | a value between quotes
+  await sequelize.query(`SELECT * FROM section WHERE o = '${node.order_id}'`); //> check | node.order_id | a value between quotes
+  await sequelize.query(`SELECT * FROM section WHERE o = '${node.owner_id}'`); //> check | node.owner_id | a value between quotes
+  const { rows } = await Section.findAndCountAll();
+  for (const r of rows) await sequelize.query(`SELECT * FROM section WHERE id = '${r.dataValues.id}'`); //> first | r.dataValues.id | a value between quotes
+  const all = (await Section.findAll()).map((one) => one.get());
+  await sequelize.query(`SELECT * FROM section WHERE id IN ('${all.map((one) => one.id).join("','")}')`); //> first | all.map(function) | a value between quotes
+  if (/^[a-z0-9-]+$/.test(node.id)) await sequelize.query(`SELECT * FROM section WHERE id = '${node.id}'`); //> low | node.id | a value between quotes
+};
