@@ -468,7 +468,10 @@ test('check reports the new advisories and the ->$ marker without echoing versio
   assert.ok(f30.some((f) => f.file === 'Dockerfile' && f.line === 2 && /end-of-life/.test(f.message)));
   assert.ok(f30.some((f) => f.file === 'docker-compose.yml' && f.line === 3));
   for (const f of report.findings) {
-    assert.deepEqual(Object.keys(f).sort(), ['control', 'file', 'line', 'message']);
+    // A notice (what the scan did not do) carries its kind; a warning has the four fields only.
+    const kind = f.kind === undefined ? [] : ['kind'];
+    assert.deepEqual(Object.keys(f).sort(), ['control', 'file', ...kind, 'line', 'message']);
+    if (kind.length) assert.equal(f.kind, 'notice');
   }
   const c13 = report.controls.find((c) => c.id === '13');
   assert.deepEqual(

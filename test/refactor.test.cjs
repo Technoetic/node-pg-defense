@@ -120,14 +120,14 @@ test('reports unsupported SQL positions and complex calls for review', () => {
   }
 });
 
-test('parse errors and TypeScript are reviewable and ordinary fixed queries are quiet', () => {
+test('parse errors and TypeScript give a notice instead of a warning, and ordinary fixed queries are quiet', () => {
   for (const [source, name] of [
     [prefix + select, 'x.ts'],
     ['const a = ;', 'x.cjs'],
   ]) {
     const result = apply(source, name);
     assert.equal(result.edits.length, 0);
-    assert.equal(result.findings[0].kind, 'review');
+    assert.equal(result.findings[0].kind, 'notice');
   }
   assert.deepEqual(apply(prefix + "db.query('SELECT id FROM example');").findings, []);
 });
