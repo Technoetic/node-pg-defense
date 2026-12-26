@@ -1,12 +1,13 @@
 'use strict';
 
-// v0.32.0: version rules (control 30).
+// v0.32.0: version rules (control 30) and post-quantum configuration rules (controls 39 and 59).
 // Every group checks both sides: what must be reported, and what must stay quiet.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { inspectAdvisories, listAdvisoryMeasurements, PG_MIN_MINOR_BY_MAJOR } = require('../lib/advisories.cjs');
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
+const { inspectPqcSecurity } = require('../lib/pqc-scan.cjs');
 
 const BELOW_FLOOR = '보안 공지 수정 하한 미만 또는 주의 버전 표식';
 const UNRESOLVED = '정확한 실행 패치 미확인';
@@ -23,6 +24,7 @@ const lock = (packages) =>
 const manifest = (fields) => inspectAdvisories(JSON.stringify({ name: 'fixture', ...fields }, null, 2), 'package.json');
 const from = (image) => inspectAdvisories('FROM ' + image + '\n', 'Dockerfile');
 const compose = (image) => inspectAdvisories('services:\n  db:\n    image: ' + image + '\n', 'docker-compose.yml');
+const control = (id, text, file) => inspectPqcSecurity(text, file).filter((f) => f.control === id);
 
 // New and changed messages are English and at most two sentences long.
 function assertShortEnglish(message) {
@@ -253,6 +255,149 @@ test('PostgreSQL 19 has a floor, and a major version without one is named instea
   });
 });
 
+test('control 59: the word dot is not DNS over TLS', () => {
+  const quiet = [
+    "const help = 'Use dot notation, for example author.name';",
+    'const dot = a.x * b.x; const dotProduct = dot / 2;',
+    "const dot = fileName.lastIndexOf('.');",
+    "const dot = dnsName.lastIndexOf('.');",
+    "const DOT = '.'; const labels = dnsName.split(DOT);",
+    "const files = await glob('**/*', { dot: true });",
+    "const graph = 'schema.dot';",
+    "const label = 'DoT damage per tick';",
+    "const theme = {\n  dot: { fill: 'red' },\n  line: { stroke: 'blue' },\n};",
+    // A function body is not a DNS setting, although it talks to DNS.
+    "function encode(o) {\n  const s = o.kind === 'dot' ? '.' : '-';\n  return dnsEncode(s);\n}",
+  ];
+  for (const code of quiet) {
+    for (const [file, text] of [
+      ['src/a.js', code],
+      // A type annotation sends the file through the token-based path.
+      ['src/a.ts', code + '\nconst typed: number = 1;'],
+    ]) {
+      assert.deepEqual(control('59', text, file), [], file + ': ' + code);
+    }
+  }
+  const jsx = "export const Chart = () => <Line dataKey=\"n\" dot={false} activeDot={{ r: 4 }} />;";
+  for (const file of ['src/chart.jsx', 'src/chart.tsx']) assert.deepEqual(control('59', jsx, file), [], file);
+});
+
+test('control 59: DoT, DoH, DoQ and QUIC settings are still reported', () => {
+  const reported = [
+    ["const resolver = { doh: 'https://dns.example/dns-query', ecdhCurve: 'X25519' };", 1],
+    ["const doh = 'https://dns.example/dns-query';", 1],
+    ["const upstream = {\n  host: '192.0.2.1',\n  port: 853,\n  dot: true,\n};", 4],
+    ["const upstream = {\n  protocol: 'dot',\n  host: 'dns.example',\n};", 2],
+    ["const upstreams = [\n  // primary\n  {\n    kind: 'doq',\n    address: '192.0.2.1',\n    port: 853,\n  },\n];", 4],
+    ["const servers = ['tls://192.0.2.1:853']; const mode = 'dot';", 1],
+    ["const transport = 'dns-over-tls';", 1],
+    ["logger.info('DoT resolver enabled');", 1],
+    ['const r = dotResolver;', 1],
+    ["const t = { quic: true, alpn: 'h3' };", 1],
+  ];
+  for (const [code, line] of reported) {
+    for (const [file, text] of [
+      ['src/a.js', code],
+      ['src/a.ts', code + '\nconst typed: number = 1;'],
+    ]) {
+      assert.deepEqual(
+        control('59', text, file).map((f) => f.line),
+        [line],
+        file + ': ' + code,
+      );
+    }
+  }
+  // A hybrid group in the file still clears the warning.
+  assert.deepEqual(control('59', "const resolver = { doh: 'https://dns.example', ecdhCurve: 'X25519MLKEM768' };", 'src/a.js'), []);
+});
+
+const HAPROXY_OK = 'global\n  ssl-default-bind-curves X25519MLKEM768:X25519\n  ssl-default-bind-options ssl-min-ver TLSv1.3\n';
+const haproxy = (text) => control('39', text, 'haproxy.cfg');
+
+test('HAProxy: curves, ciphersuites and ssl-min-ver on a bind or server line are read', () => {
+  // Present and classical-only.
+  for (const line of [
+    'bind :443 ssl crt /a.pem curves X25519:P-256',
+    'bind :443 ssl crt /a.pem curves "X25519:P-256" alpn h2',
+    'server db 192.0.2.1:5432 ssl verify required curves P-256',
+    'server-template db 3 db.example:5432 ssl curves P-256',
+    'default-server ssl curves P-256',
+  ]) {
+    const findings = haproxy('frontend f\n  ' + line + '\n');
+    assert.deepEqual(findings.map((f) => f.line), [2], line);
+    assert.match(findings[0].message, /omits RFC 10024 hybrid PQC groups; put X25519MLKEM768/);
+    assertShortEnglish(findings[0].message);
+  }
+  assert.match(haproxy('listen l\n  bind :443 ssl crt /a.pem ciphersuites TLS_AES_128_GCM_SHA256\n')[0].message, /128-bit/);
+  const old = haproxy('listen l\n  bind :443 ssl crt /a.pem curves X25519MLKEM768:X25519 ssl-min-ver TLSv1.2\n');
+  assert.deepEqual(old.map((f) => f.line), [2]);
+  assert.match(old[0].message, /Set ssl-min-ver TLSv1\.3; if some clients still need TLS 1\.2/);
+  assertShortEnglish(old[0].message);
+  // The bind line inherits the default minimum version.
+  assert.deepEqual(
+    haproxy('global\n  ssl-default-bind-options ssl-min-ver TLSv1.2\nlisten l\n  bind :443 ssl crt /a.pem curves X25519MLKEM768\n').map((f) => f.line),
+    [2],
+  );
+  // Hybrid and TLS 1.3 only, and absent.
+  assert.deepEqual(haproxy('listen l\n  bind :443 ssl crt /a.pem curves X25519MLKEM768:X25519 ssl-min-ver TLSv1.3\n'), []);
+  assert.deepEqual(haproxy('listen l\n  bind :443 ssl crt /a.pem\n  server db 192.0.2.1:5432 ssl\n'), []);
+});
+
+test('HAProxy: a hybrid default keeps plain bind lines quiet and an overriding line is judged by its own values', () => {
+  assert.deepEqual(haproxy(HAPROXY_OK + 'listen l\n  bind :443 ssl crt /a.pem\n  bind :8443 ssl crt /b.pem alpn h2 ssl-min-ver TLSv1.3\n'), []);
+  // Names and values that only look like options, comments and variables say nothing about the groups.
+  assert.deepEqual(
+    haproxy(HAPROXY_OK + 'listen l\n  bind /run/curves ssl crt /a.pem\n  server curves 192.0.2.1:5432 ssl\n  # bind :9443 ssl curves P-256\n  bind :9443 ssl crt /a.pem curves "$CURVES"\n'),
+    [],
+  );
+  const override = haproxy(HAPROXY_OK + 'listen l\n  bind :443 ssl crt /a.pem curves X25519 ssl-min-ver TLSv1.2\n');
+  assert.deepEqual(override.map((f) => f.line), [5]);
+  assert.match(override[0].message, /omits RFC 10024/);
+  assert.deepEqual(haproxy(HAPROXY_OK + 'listen l\n  bind :443 ssl crt /a.pem ssl-min-ver TLSv1.2\n').map((f) => f.line), [5]);
+});
+
+const nginx = (text) => control('39', text, 'nginx.conf');
+
+test('nginx: a directive is read to its semicolon, not to the end of the line', () => {
+  const split = nginx('http {\n  ssl_protocols TLSv1.3;\n  ssl_ecdh_curve\n    X25519:prime256v1;\n}\n');
+  assert.deepEqual(split.map((f) => f.line), [3]);
+  assert.match(split[0].message, /only classical curves .*; put X25519MLKEM768/);
+  assertShortEnglish(split[0].message);
+  assert.deepEqual(nginx('server { listen 443 ssl; ssl_ecdh_curve X25519:prime256v1; }\n').map((f) => f.line), [1]);
+  const old = nginx('ssl_ecdh_curve X25519MLKEM768:X25519;\nssl_protocols\n  TLSv1.2 # old clients\n  TLSv1.3;\n');
+  assert.deepEqual(old.map((f) => f.line), [2]);
+  assert.match(old[0].message, /Allow only TLSv1\.3; if some clients still need TLS 1\.2/);
+  assertShortEnglish(old[0].message);
+
+  for (const clean of [
+    'http {\n  ssl_protocols\n    TLSv1.3;\n  ssl_ecdh_curve\n    X25519MLKEM768:X25519;\n}\n',
+    'ssl_ecdh_curve "X25519MLKEM768 / X25519:prime256v1";\n',
+    'http {\n  ssl_protocols TLSv1.3;\n}\n',
+    '# ssl_ecdh_curve\n#   X25519;\n',
+    // `auto` leaves the list to OpenSSL, so it is not a classical-only list.
+    'ssl_ecdh_curve auto;\n',
+  ]) {
+    assert.deepEqual(nginx(clean), [], clean);
+  }
+  // A line without its semicolon does not swallow the directive after it.
+  assert.deepEqual(nginx('ssl_session_timeout 1d\nssl_ecdh_curve X25519;\n').map((f) => f.line), [2]);
+  assert.deepEqual(nginx('<% if tls %>\nssl_ecdh_curve X25519;\n<% end %>\n').map((f) => f.line), [2]);
+});
+
+test('postgresql.conf: ssl_ecdh_curve and the missing ssl_groups are one finding', () => {
+  const pg = (text) => control('39', text, 'postgresql.conf');
+  const findings = pg("ssl = on\nssl_ecdh_curve = 'prime256v1'\nssl_min_protocol_version = 'TLSv1.2'\n");
+  assert.deepEqual(findings.map((f) => f.line), [2]);
+  assert.match(findings[0].message, /On PostgreSQL 18 or later replace it with ssl_groups .* on 17 or older keep it until you upgrade/);
+  // PostgreSQL 18 renamed the setting and still accepts the old name.
+  assert.doesNotMatch(findings[0].message, /removed/);
+  assertShortEnglish(findings[0].message);
+  // Both causes stay reported when they are separate.
+  assert.deepEqual(pg('ssl = on\n').map((f) => f.line), [1]);
+  assert.deepEqual(pg("ssl = on\nssl_ecdh_curve = 'prime256v1'\nssl_groups = 'X25519:prime256v1'\n").map((f) => f.line), [2, 3]);
+  assert.deepEqual(pg("ssl = on\nssl_groups = 'X25519MLKEM768:X25519'\nssl_min_protocol_version = 'TLSv1.3'\n"), []);
+});
+
 test('the new line readers stay linear on 128 KiB adversarial input', () => {
   const size = 128 * 1024;
   const fill = (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
@@ -262,10 +407,21 @@ test('the new line readers stay linear on 128 KiB adversarial input', () => {
     ['Dockerfile', 'FROM x' + fill(' AS ')],
     ['Dockerfile', 'FROM x AS y' + fill(' ') + 'z'],
     ['docker-compose.yml', 'image: ' + fill('postgres:')],
+    ['nginx.conf', fill(';')],
+    ['nginx.conf', 'ssl_ecdh_curve ' + fill('X25519 ')],
+    ['nginx.conf', fill('ssl_ecdh_curve\n')],
+    ['nginx.conf', fill('{ ssl_ecdh_curve ')],
+    ['haproxy.cfg', 'bind :443 ' + fill('curves ')],
+    ['haproxy.cfg', fill('bind :1 curves P-256\n')],
+    ['src/a.js', '// @ts-nocheck\nconst x = {\n' + fill('  dot: 1,\n') + '};\n'],
+    ['src/a.ts', 'let t: number = 1;\n' + fill('{ dot: 1, ')],
+    ['src/a.ts', 'let t: number = 1;\n' + fill('dot = {\n')],
+    ['src/a.ts', 'let t: number = 1;\nconst s = "' + fill('dot dns') + '";'],
   ];
   for (const [file, text] of inputs) {
+    const inspect = /docker/i.test(file) ? inspectAdvisories : inspectPqcSecurity;
     const started = process.hrtime.bigint();
-    inspectAdvisories(text, file);
+    inspect(text, file);
     const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
     assert.ok(elapsedMs < 2000, file + ' ' + JSON.stringify(text.slice(0, 40)) + ' took ' + Math.round(elapsedMs) + ' ms');
   }
