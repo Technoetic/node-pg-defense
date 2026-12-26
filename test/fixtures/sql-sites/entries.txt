@@ -1,0 +1,460 @@
+=== route handlers whose second argument has another name
+--- app/api/t/[table]/route.ts
+import { NextResponse, type NextRequest } from 'next/server';
+import { pool } from '../../../../lib/pool';
+type Props = { params: Promise<{ table: string }> };
+export async function GET(_: NextRequest, props: Props) {
+  const { table } = await props.params;
+  return NextResponse.json((await pool.query(`SELECT * FROM ${table}`)).rows); //> first | table | a table or schema name
+}
+export const DELETE = async (request: NextRequest, segment: Props) => {
+  const params = await segment.params;
+  await pool.query('DROP TABLE ' + params.table); //> first | params.table | a table or schema name
+  return new Response(null, { status: 204 });
+};
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== route handlers behind a wrapper of the package and behind one from outside
+--- app/api/a/[id]/route.ts
+import { withUser } from '../../../../lib/auth';
+import { pool } from '../../../../lib/pool';
+export const GET = withUser(async (req, { params }, user) => {
+  const { id } = await params;
+  return Response.json((await pool.query(`SELECT * FROM a WHERE id = ${id}`)).rows); //> first | id | a condition
+});
+--- app/api/b/[id]/route.ts
+import { withAxiom } from 'next-axiom';
+import { pool } from '../../../../lib/pool';
+export const GET = withAxiom(async (_req, { params }) => {
+  const { id } = await params;
+  return Response.json((await pool.query(`SELECT * FROM b WHERE id = ${id}`)).rows); //> first | id | a condition
+});
+--- lib/auth.ts
+import { verify } from './token';
+export const withUser = (handler) => async (req, ctx) => {
+  const user = await verify(req.headers.get('authorization'));
+  if (!user) return new Response('no', { status: 401 });
+  return handler(req, ctx, user);
+};
+--- lib/token.ts
+import jwt from 'jsonwebtoken';
+export const verify = async (token) => jwt.verify(token, process.env.KEY);
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== a page with props, a checked parameter and the search parameters
+--- src/app/items/[id]/page.tsx
+import { notFound } from 'next/navigation';
+import { pool } from '../../../lib/pool';
+interface PageProps { params: Promise<{ id: string }>; searchParams: Promise<{ sort?: string }> }
+export default async function Page(props: PageProps) {
+  const { id } = await props.params;
+  if (!/^\d+$/.test(id)) notFound();
+  const { sort } = await props.searchParams;
+  const { rows } = await pool.query(`SELECT * FROM t
+    WHERE id = ${id} //> low | id | a condition
+    ORDER BY ${sort}`); //> first | sort | ORDER BY
+  return <ul>{rows.map((r) => <li key={r.id}>{r.name}</li>)}</ul>;
+}
+export async function generateMetadata({ params }: PageProps) {
+  const { id } = await params;
+  const { rows } = await pool.query(`SELECT title FROM t WHERE id = ${id}`); //> first | id | a condition
+  return { title: rows[0].title };
+}
+--- src/lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== a page that is an arrow function, and a layout
+--- app/[tenant]/layout.tsx
+import { pool } from '../../lib/pool';
+const Layout = async ({ children, params }) => {
+  const { tenant } = await params;
+  await pool.query(`SELECT * FROM ${tenant}.settings`); //> first | tenant | a table or schema name
+  return <div>{children}</div>;
+};
+export default Layout;
+--- app/[tenant]/page.tsx
+import { pool } from '../../lib/pool';
+import { redirect } from 'next/navigation';
+const TENANTS = ['red', 'blue'];
+export default async ({ params }) => {
+  const { tenant } = await params;
+  if (!TENANTS.includes(tenant)) redirect('/');
+  await pool.query(`SELECT * FROM ${tenant}.items`); //> low | tenant | a table or schema name
+  return null;
+};
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== a server action written inside a page
+--- app/items/page.tsx
+import { pool } from '../../lib/pool';
+export default async function Page() {
+  const table = 'items';
+  async function rename(formData: FormData) {
+    'use server';
+    const id = Number(formData.get('id'));
+    const name = formData.get('name');
+    await pool.query(`UPDATE ${table}
+      SET name = '${name}' //> first | name | a value between quotes
+      WHERE id = ${id}`); //> low | id | a condition
+  }
+  return <form action={rename}><input name="name" /></form>;
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== the arguments of server actions, and a function of the file that is no action
+--- app/actions.ts
+'use server'
+import { z } from 'zod';
+import { pool } from '../lib/pool';
+const Row = z.object({ column: z.enum(['a', 'b']), dir: z.string() });
+export const sortBy = async (column: string, dir: 'asc' | 'desc') => {
+  return (await pool.query(`SELECT * FROM t ORDER BY ${column} //> first | column | ORDER BY
+    ${dir}`)).rows; //> check | dir | ORDER BY
+};
+export async function save(prev: unknown, formData: FormData) {
+  const row = Row.parse(Object.fromEntries(formData));
+  await pool.query(`UPDATE t SET ${row.column} = 1 //> low | row.column | a column name in a SET list
+    WHERE dir = '${row.dir}'`); //> first | row.dir | a value between quotes
+}
+export async function clear() {
+  await wipe('t');
+}
+async function wipe(table: string) {
+  await pool.query(`DELETE FROM ${table}`);
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== a check of one field of a form is no check of another one
+--- app/actions.ts
+'use server';
+import { pool } from '../lib/pool';
+export async function list(formData: FormData) {
+  if (!['a', 'b'].includes(formData.get('column'))) return [];
+  await pool.query(`SELECT * FROM t ORDER BY ${formData.get('column')}`); //> low | formData.get("column") | ORDER BY
+  return (await pool.query(`SELECT * FROM t ORDER BY ${formData.get('order')}`)).rows; //> first | formData.get("order") | ORDER BY
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== the pages folder of Next.js
+--- pages/items/[id].jsx
+import { pool } from '../../lib/pool';
+export default function Item({ item }) { return <p>{item.name}</p>; }
+export async function getServerSideProps({ params }) {
+  const { rows } = await pool.query(`SELECT * FROM t WHERE id = ${params.id}`); //> first | params.id | a condition
+  return { props: { item: rows[0] } };
+}
+--- pages/posts/[slug].jsx
+import { pool } from '../../lib/pool';
+export default function Post({ post }) { return <p>{post.name}</p>; }
+export const getStaticProps = async (context) => {
+  const { rows } = await pool.query(`SELECT * FROM p WHERE slug = '${context.params.slug}'`); //> first | context.params.slug | a value between quotes
+  return { props: { post: rows[0] } };
+};
+export const getStaticPaths = async () => ({ paths: [], fallback: 'blocking' });
+--- pages/api/items.js
+import { pool } from '../../lib/pool';
+const handler = async (rq, rs) => {
+  rs.json((await pool.query(`SELECT * FROM t ORDER BY ${rq.query.sort}`)).rows); //> first | rq.query.sort | ORDER BY
+};
+export default handler;
+--- lib/pool.js
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== loaders and actions of Remix
+--- package.json
+{"name":"x","dependencies":{"@remix-run/node":"2.0.0","pg":"8.0.0"}}
+--- app/routes/items.$id.tsx
+import { json } from '@remix-run/node';
+import { pool } from '../pool.server';
+export async function loader({ params }) {
+  return json((await pool.query(`SELECT * FROM t WHERE id = ${params.id}`)).rows); //> first | params.id | a condition
+}
+export const action = async ({ request }) => {
+  const form = await request.formData();
+  await pool.query(`INSERT INTO t (name) VALUES ('${form.get('name')}')`); //> first | form.get("name") | a value between quotes
+  return null;
+};
+--- app/pool.server.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== load, actions and endpoints of SvelteKit
+--- src/routes/items/[id]/+page.server.ts
+import { pool } from '$lib/pool';
+import type { PageServerLoad, Actions } from './$types';
+export const load: PageServerLoad = async ({ params, locals }) => {
+  const own = await pool.query(`SELECT * FROM s WHERE team = '${locals.team}'`); //> check | locals.team | a value between quotes
+  const { rows } = await pool.query(`SELECT * FROM t WHERE id = ${params.id}`); //> first | params.id | a condition
+  return { items: rows, own: own.rows };
+};
+export const actions: Actions = {
+  rename: async ({ request }) => {
+    const data = await request.formData();
+    await pool.query(`UPDATE t SET name = '${data.get('name')}'`); //> first | data.get("name") | a value between quotes
+  },
+};
+--- src/routes/api/items/+server.ts
+import { pool } from '$lib/pool';
+export async function GET({ url }) {
+  const sort = url.searchParams.get('sort') ?? 'id';
+  return Response.json((await pool.query(`SELECT * FROM t ORDER BY ${sort}`)).rows); //> first | sort | ORDER BY
+}
+--- src/lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== the helpers of h3 in Nuxt
+--- server/api/items.get.ts
+import { pool } from '../utils/pool';
+export default defineEventHandler(async (event) => {
+  const { sort } = getQuery(event);
+  return (await pool.query(`SELECT * FROM t ORDER BY ${sort}`)).rows; //> first | sort | ORDER BY
+});
+--- server/api/items.post.ts
+import { z } from 'zod';
+import { pool } from '../utils/pool';
+const Row = z.object({ id: z.number() });
+export default defineEventHandler(async (event) => {
+  const body = await readBody(event);
+  await pool.query(`INSERT INTO t (name) VALUES ('${body.name}')`); //> first | body.name | a value between quotes
+  const good = await readValidatedBody(event, (value) => Row.parse(value));
+  await pool.query(`DELETE FROM t WHERE id = ${good.id}`); //> low | good.id | a condition
+});
+--- server/api/items/[id].get.ts
+import { createError, getRouterParam } from 'h3';
+import { pool } from '../../utils/pool';
+export default defineEventHandler(async (event) => {
+  const id = getRouterParam(event, 'id');
+  const name = getRouterParam(event, 'name');
+  if (!/^\d+$/.test(id)) throw createError({ statusCode: 400 });
+  return (await pool.query(`SELECT * FROM t WHERE id = ${id} //> low | id | a condition
+    AND name = '${name}'`)).rows; //> first | name | a value between quotes
+});
+--- server/utils/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== functions of AWS Lambda
+--- src/get.js
+const { Pool } = require('pg');
+const pool = new Pool();
+exports.handler = async ({ pathParameters, queryStringParameters }) => {
+  const { rows } = await pool.query(`SELECT * FROM t WHERE id = ${pathParameters.id} //> first | pathParameters.id | a condition
+    ORDER BY ${queryStringParameters.sort}`); //> first | queryStringParameters.sort | ORDER BY
+  return { statusCode: 200, body: JSON.stringify(rows) };
+};
+--- src/put.mjs
+import { Pool } from 'pg';
+const pool = new Pool();
+export const handler = async (event, context) => {
+  const body = JSON.parse(event.body);
+  await pool.query(`UPDATE t SET name = '${body.name}'`); //> first | body.name | a value between quotes
+  return { statusCode: 204 };
+};
+
+=== an endpoint of Astro
+--- src/pages/api/[id].ts
+import type { APIRoute } from 'astro';
+import { pool } from '../../pool';
+export const GET: APIRoute = async ({ params }) => {
+  return new Response(JSON.stringify((await pool.query(`SELECT * FROM t WHERE id = ${params.id}`)).rows)); //> first | params.id | a condition
+};
+--- src/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== the headers and cookies of Next.js
+--- app/items/page.tsx
+import { cookies, headers } from 'next/headers';
+import { pool } from '../../lib/pool';
+export default async function Page() {
+  const tenant = (await headers()).get('x-tenant');
+  await pool.query(`SET search_path TO ${tenant}`); //> first | tenant | a SET list
+  const store = await cookies();
+  const { rows } = await pool.query(`SELECT * FROM t ORDER BY ${store.get('sort')?.value}`); //> first | store.get("sort").value | ORDER BY
+  return null;
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== a component, a helper and the time of the build are no entry points
+--- app/items/card.tsx
+import { pool } from '../../lib/pool';
+export async function Card({ params }: { params: { id: string } }) {
+  await pool.query(`SELECT * FROM t WHERE id = ${params.id}`); //> check | params.id | a condition
+  return null;
+}
+--- app/items/[id]/page.tsx
+import { pool } from '../../../lib/pool';
+export async function generateStaticParams({ params }) {
+  return (await pool.query(`SELECT id FROM t WHERE kind = '${params.kind}'`)).rows; //> check | params.kind | a value between quotes
+}
+export default function Page() { return null; }
+--- lib/get.ts
+import { pool } from './pool';
+export async function loader({ params }) {
+  return (await pool.query(`SELECT * FROM t WHERE id = ${params.id}`)).rows; //> check | params.id | a condition
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== the directive counts only at the top
+--- lib/store.ts
+import { pool } from './pool';
+const mode = 'use server';
+export async function drop(table: string) {
+  await pool.query(`DROP TABLE ${table}`); //> check | table | a table or schema name
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== a route parameter with a check of its own
+--- app/api/[id]/route.ts
+import { pool } from '../../../lib/pool';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  if (!UUID.test(id)) return Response.json({ error: 'id' }, { status: 400 });
+  return Response.json((await pool.query(`SELECT * FROM t WHERE id = '${id}'`)).rows); //> low | id | a value between quotes
+}
+export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const id = Number((await params).id);
+  if (!Number.isInteger(id)) return new Response(null, { status: 400 });
+  await pool.query(`UPDATE t SET seen = true WHERE id = ${id}`); //> low | id | a condition
+  return new Response(null);
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== an action that takes a key of a fixed list
+--- app/actions.ts
+'use server';
+import { pool } from '../lib/pool';
+const COLUMNS = { name: 'name', price: 'price' } as const;
+export async function sorted(key: keyof typeof COLUMNS) {
+  const column = COLUMNS[key];
+  if (!column) throw new Error('column');
+  return (await pool.query(`SELECT * FROM t ORDER BY ${column}`)).rows;
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== two results of one function that was not read
+--- a.js
+const { pick } = require('some-package');
+%app
+app.get('/', async (req, res) => {
+  const id = pick(req.query, 'id');
+  const name = pick(req.query, 'name');
+  if (!/^\d+$/.test(id)) return res.status(400).end();
+  await pool.query(`SELECT * FROM t WHERE id = ${id} //> low | id | a condition
+    AND name = '${name}'`); //> check | name | a value between quotes
+});
+
+=== the same method of an object from outside with two keys
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const form = await req.formData();
+  if (!['a', 'b'].includes(form.get('sort'))) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${form.get('sort')}`); //> low | form.get("sort") | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${form.get('dir')}`); //> first | form.get("dir") | ORDER BY
+});
+
+=== the same with names that are only known when the program runs
+--- a.js
+%app
+app.post('/:a/:b', async (req, res) => {
+  const form = await req.formData();
+  const { a, b } = req.params;
+  if (!['a', 'b'].includes(form.get(a))) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${form.get(a)}`); //> low | form.get(a) | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${form.get(b)}`); //> first | form.get(b) | ORDER BY
+});
+
+=== two calls of a function whose result is not known
+--- a.js
+const store = require('some-store');
+%app
+app.get('/', async (req, res) => {
+  const a = await store.read('a');
+  const b = await store.read('b');
+  if (!/^\w+$/.test(a)) return res.status(400).end();
+  await pool.query(`SELECT * FROM ${a}`); //> low | a | a table or schema name
+  await pool.query(`SELECT * FROM ${b}`); //> check | b | a table or schema name
+});
+
+=== a parameter that is an object with a method
+--- a.js
+const { Pool } = require('pg');
+const pool = new Pool();
+exports.list = async (store) => {
+  if (!/^\w+$/.test(store.get('a'))) throw new Error('a');
+  await pool.query(`SELECT * FROM ${store.get('a')}`); //> low | store.get("a") | a table or schema name
+  await pool.query(`SELECT * FROM ${store.get('b')}`); //> check | store.get("b") | a table or schema name
+};
+
+=== a check behind a function that was not read says nothing about its argument
+--- a.js
+const { clean } = require('some-package');
+%app
+app.get('/', async (req, res) => {
+  const sort = clean(req.query.sort);
+  if (!['a', 'b'].includes(sort)) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${sort}`); //> low | sort | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+
+=== a page of Next.js that has params only
+--- app/[id]/page.tsx
+import { pool } from '../../lib/pool';
+export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  await pool.query(`SELECT * FROM t WHERE id = ${id}`); //> first | id | a condition
+  return null;
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== a route handler of Next.js with params as the second argument
+--- app/api/[id]/route.js
+import { pool } from '../../../lib/pool';
+export async function GET(request, { params }) {
+  const { id } = await params;
+  return Response.json(await pool.query(`SELECT * FROM t WHERE id = ${id}`)); //> first | id | a condition
+}
+--- lib/pool.js
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== a server action of Next.js
+--- app/actions.ts
+'use server';
+import { pool } from '../lib/pool';
+export async function create(formData: FormData) {
+  const name = formData.get('name');
+  await pool.query(`INSERT INTO t (name) VALUES ('${name}')`); //> first | name | a value between quotes
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();

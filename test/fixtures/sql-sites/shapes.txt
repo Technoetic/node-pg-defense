@@ -26,12 +26,12 @@ app.get('/', async (req, res, next) => {
   await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
 });
 
-=== a check in a middleware is not seen, and the place stays
+=== a check in a middleware holds for the route behind it
 --- a.js
 %app
 const check = (req, res, next) => { if (!['a', 'b'].includes(req.query.s)) return res.status(400).end(); next(); };
 app.get('/', check, async (req, res) => {
-  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
 });
 
 === one result of Promise.all
@@ -389,8 +389,8 @@ app.get('/', async (req, res) => {
 %app
 app.use((req, res, next) => { res.locals.t = req.headers['x-t']; req.t = req.headers['x-t']; next(); });
 app.get('/', async (req, res) => {
-  await pool.query(`SELECT * FROM ${res.locals.t}.t`); //> check | res.locals.t | a table or schema name
-  await pool.query(`SELECT * FROM ${req.t}.t`); //> check | req.t | a table or schema name
+  await pool.query(`SELECT * FROM ${res.locals.t}.t`); //> first | res.locals.t | a table or schema name
+  await pool.query(`SELECT * FROM ${req.t}.t`); //> first | req.t | a table or schema name
 });
 
 === an object with a key of the request

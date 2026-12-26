@@ -2504,13 +2504,7 @@ const OPEN = new Set([
   'a list of names: the names that are not allowed are counted',
   'enums, switch and comparisons: switch that keeps the value in its cases',
   'functions and middleware that refuse: a function that returns an error text',
-  'functions and middleware that refuse: a middleware that answers 400',
-  'functions and middleware that refuse: a middleware with else',
-  'functions and middleware that refuse: a middleware made by a function',
-  'functions and middleware that refuse: a middleware passes the checked value on',
-  'functions and middleware that refuse: app.param checks the parameter',
   'functions and middleware that refuse: assert from node',
-  'validation libraries: zod in a middleware',
   'columns for INSERT and UPDATE: a loop over the body that refuses',
   'other frameworks: koa with ctx.assert',
   'other frameworks: koa with ctx.throw',
@@ -2522,12 +2516,10 @@ const OPEN = new Set([
   'shapes from public apps: a checked value makes an optional fragment',
   'shapes from public apps: the options of a package, checked when they are set',
   'shapes from public apps: a request helper returns the parsed query or an error',
-  'shapes from public apps: a middleware keeps the parsed query',
   'shapes from public apps: the first part of a path with a known start',
   'shapes from public apps: a channel name that the database computes',
   'shapes from public apps: a recursive builder that counts its places',
   // Not protected, and shown as 'check' or not at all.
-  'shapes from public apps: the middleware passes the value on without a check',
 ]);
 
 const show = (sites) => sites.map((s) => `${s.level} ${s.file}:${s.line} ${s.value} (${s.source ?? s.origin}): ${s.reason}${s.note ? '; ' + s.note : ''}`).join('\n');
