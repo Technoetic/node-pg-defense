@@ -58,6 +58,159 @@ const CASES = [
   ['concat and concat_ws', fn('p text, r text', "BEGIN\n EXECUTE concat('SELECT ', p);\n EXECUTE concat_ws(' ', 'SELECT', r);\nEND"), ['f 0', 'f 1']],
   ['FOREACH over a split text', fn('p text', "DECLARE x text;\nBEGIN\n FOREACH x IN ARRAY string_to_array(p, ',') LOOP\n  EXECUTE 'DROP TABLE ' || x;\n END LOOP;\nEND"), ['f 0']],
   ['LIKE is no check', fn('p text', "BEGIN\n IF p LIKE 'a%' THEN EXECUTE 'SELECT ' || p; END IF;\nEND"), ['f 0']],
+  // Shapes that the reader once missed or took for safe.
+  ['CASE inside of CASE in a sum', `CREATE FUNCTION f(p text, q int) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE 'SELECT ' || CASE q WHEN 1 THEN CASE WHEN q > 2 THEN CASE WHEN q > 3 THEN 'a' ELSE 'b' END ELSE p END ELSE 'y' END || ' FROM t';
+END $$;`, ['f 0']],
+  ['CASE inside of CASE with fixed results', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE 'SELECT 1 ORDER BY ' || CASE WHEN p = 'a' THEN CASE WHEN p = 'b' THEN 'a' ELSE CASE p WHEN 'q' THEN 'b' ELSE 'c' END END ELSE 'd' END;
+END $$;`, []],
+  ['CASE in the condition of a CASE and in brackets', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE CASE WHEN (CASE WHEN p IS NULL THEN 1 ELSE 2 END) = 1 THEN 'a' ELSE (CASE WHEN p = 'b' THEN 'b' ELSE p END) END;
+END $$;`, ['f 0']],
+  ['SELECT INTO STRICT with two variables', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE a text; b text;
+BEGIN
+  SELECT INTO STRICT a, b 'x', 'SELECT ' || p FROM t WHERE c = 1;
+  EXECUTE a;
+  EXECUTE b;
+END $$;`, ['f 0']],
+  ['INTO at the end of the statement', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE q text;
+BEGIN
+  SELECT 'SELECT ' || p FROM t WHERE c = 1 INTO q;
+  EXECUTE q;
+END $$;`, ['f 0']],
+  ['WITH in front of SELECT ... INTO', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE q text;
+BEGIN
+  WITH x AS (SELECT 1 AS a FROM t) SELECT 'SELECT ' || p INTO q FROM x;
+  EXECUTE q;
+END $$;`, ['f 0']],
+  ['an aggregate INTO a number', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE n int; m text;
+BEGIN
+  SELECT count(*) INTO n FROM t WHERE a = p;
+  SELECT INTO m max(id) FROM t;
+  EXECUTE 'SELECT 1 LIMIT ' || n;
+END $$;`, []],
+  ['INTO the fields of a record', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE r t%ROWTYPE;
+BEGIN
+  SELECT p, 'x' INTO r.a, r.b;
+  EXECUTE 'SELECT ' || r.a;
+END $$;`, ['f 0']],
+  ['quoting functions between quotes', `CREATE FUNCTION f(p text, q text, r text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE 'SELECT ''' || quote_literal(p) || '''';
+  EXECUTE 'SELECT * FROM "' || quote_ident(q) || '"';
+  EXECUTE format('SELECT * FROM "%I"', r);
+END $$;`, ['f 0', 'f 1', 'f 2']],
+  ['quotes that are cut off or replaced again', `CREATE FUNCTION f(p text, q text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE 'SELECT ' || substr(quote_literal(p), 2);
+  EXECUTE 'SELECT * FROM t WHERE a = ' || replace(quote_literal(q), '''', '');
+END $$;`, ['f 0', 'f 1']],
+  ['quoting functions and doubled quotes where they belong', `CREATE FUNCTION f(p text, q text, r text[], s text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE 'SELECT ' || quote_nullable(p) || ' FROM ' || quote_ident(q);
+  EXECUTE format('SELECT %s FROM t WHERE a = %L', (SELECT string_agg(quote_ident(x), ', ') FROM unnest(r) x), s);
+  EXECUTE 'SELECT ''' || replace(p, '''', '''''') || ''' FROM "' || replace(q, '"', '""') || '"';
+END $$;`, []],
+  ['two values in one quote_literal between quotes', `CREATE FUNCTION f(p text, q text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE 'SELECT ''' || quote_literal(p || q) || '''';
+END $$;`, ['f 0', 'f 1']],
+  ['a check in the block of the statement', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  IF p NOT IN ('a') THEN RAISE EXCEPTION 'x'; END IF;
+  EXECUTE p;
+EXCEPTION WHEN others THEN RAISE NOTICE 'failed';
+END $$;`, []],
+  ['handlers that end the function or raise again', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  BEGIN
+    IF p NOT IN ('a') THEN RAISE EXCEPTION 'x'; END IF;
+  EXCEPTION WHEN raise_exception THEN RAISE; WHEN others THEN RETURN;
+  END;
+  EXECUTE p;
+END $$;`, []],
+  ['a statement in the handler of the check', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  IF p NOT IN ('a') THEN RAISE EXCEPTION 'x'; END IF;
+  PERFORM 1;
+EXCEPTION WHEN others THEN
+  EXECUTE 'INSERT INTO log VALUES (''' || p || ''')';
+END $$;`, ['f 0']],
+  ['a handler that goes on although the block returns', `CREATE FUNCTION f(p text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE q text := 'x';
+BEGIN
+  BEGIN
+    q := p;
+    RETURN g(1);
+  EXCEPTION WHEN others THEN RAISE NOTICE 'x';
+  END;
+  EXECUTE q;
+END $$;`, ['f 0']],
+  ['a value from the middle of a block with a handler', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE q text := 'x';
+BEGIN
+  BEGIN
+    q := 'SELECT ' || p;
+    PERFORM g();
+    q := 'SELECT 1';
+  EXCEPTION WHEN others THEN NULL;
+  END;
+  EXECUTE q;
+END $$;`, ['f 0']],
+  ['format with two versions of its template', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE q text := 'SELECT * FROM t WHERE true';
+BEGIN
+  IF p IS NOT NULL THEN q := q || ' AND name = ''%s'''; END IF;
+  EXECUTE format(q, p);
+END $$;`, ['f 0']],
+  ['EXIT takes the value out of the loop', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE q text; i int;
+BEGIN
+  FOR i IN 1..3 LOOP
+    IF i = 2 THEN q := 'SELECT ' || p; EXIT; END IF;
+  END LOOP;
+  EXECUTE q;
+END $$;`, ['f 0']],
+  ['a variable of an inner block hides the one outside', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE q text := p;
+BEGIN
+  DECLARE q text := 'SELECT 1';
+  BEGIN
+    PERFORM 1;
+  END;
+  EXECUTE q;
+END $$;`, ['f 0']],
+  ['encode with escape gives the text back', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE 'SELECT ' || encode(p::bytea, 'escape');
+  EXECUTE 'SELECT ''' || encode(p::bytea, 'hex') || '''';
+END $$;`, ['f 0']],
+  ['ALIAS FOR $1', `CREATE FUNCTION f(text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE p ALIAS FOR $1;
+BEGIN
+  EXECUTE 'SELECT ' || p;
+END $$;`, ['f 0']],
+  ['fixed text over two lines', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE 'SELECT * FROM t '
+          'WHERE a = $1' USING p;
+END $$;`, []],
+  ['rows that are made of the argument', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT trim(x) AS name FROM regexp_split_to_table(p, ',') x LOOP
+    EXECUTE 'DELETE FROM ' || r.name;
+  END LOOP;
+END $$;`, ['f 0']],
   ['a pattern that reads line by line', fn('p text', "BEGIN\n IF p ~ '(?n)^[a-z]+$' THEN EXECUTE 'SELECT ' || p; END IF;\nEND"), ['f 0']],
 ];
 for (const [name, sql, open] of CASES) {
@@ -130,9 +283,9 @@ for (const [name, text] of Object.entries(BROKEN)) {
   });
 }
 
-// What is wrong today, with what is right.
+// Shapes that hid a statement or a check once.
 const nested = (n, text) => body(`BEGIN EXECUTE ${"CASE WHEN p IS NULL THEN 'a' ELSE ".repeat(n)}${text} ${'END '.repeat(n)}; END`);
-const OPEN = {
+const HIDDEN = {
   'three CASE inside each other': () => assert.deepEqual(openOf(scan(nested(3, 'p'))), ['f 0']),
   'SELECT INTO with the variable in front': () => assert.deepEqual(openOf(scan(body("DECLARE q text; BEGIN SELECT INTO q 'SELECT ' || p; EXECUTE q; END"))), ['f 0']),
   'SELECT INTO with a column': () => assert.equal(scan(body('DECLARE q text; BEGIN SELECT INTO q name FROM t WHERE a = p; EXECUTE q; END')).sites[0]?.level, 'check'),
@@ -154,4 +307,86 @@ const OPEN = {
   'dollar quotes with a backslash in a JavaScript migration': () => assert.deepEqual(openOf(scanSqlFunctions([{ path: 'migrations/1.js', text: MIGRATION.replaceAll('$$', () => '\\$\\$') }])), ['f 0']),
   'one place in a loop is listed once': () => assert.equal(scan(body("DECLARE r record; BEGIN FOR r IN SELECT name FROM users LOOP EXECUTE 'DROP TABLE ' || r.name; END LOOP; END")).sites.length, 1),
 };
-for (const [name, run] of Object.entries(OPEN)) test(`not right yet: ${name}`, { todo: true }, run);
+for (const [name, run] of Object.entries(HIDDEN)) test(`a stored function that hides nothing: ${name}`, run);
+
+// The argument chooses rows only: what the rows hold was read from the database.
+const STORED = [
+  ['a column chosen by the argument', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE q text;
+BEGIN
+  SELECT INTO q name FROM t WHERE a = p;
+  EXECUTE q;
+END $$;`, 'name'],
+  ['SELECT * INTO a record', `CREATE FUNCTION f(p int) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE r record;
+BEGIN
+  SELECT * INTO r FROM users WHERE id = p;
+  EXECUTE 'DROP TABLE ' || r.name;
+END $$;`, 'r.name'],
+  ['RETURNING INTO', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE q text;
+BEGIN
+  INSERT INTO names (name) VALUES (p) RETURNING name INTO q;
+  EXECUTE 'DROP TABLE ' || q;
+END $$;`, 'name'],
+  ['FETCH INTO', `CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$
+DECLARE c CURSOR FOR SELECT name FROM names; q text;
+BEGIN
+  OPEN c;
+  LOOP
+    FETCH c INTO q;
+    EXIT WHEN NOT FOUND;
+    EXECUTE 'DROP TABLE ' || q;
+  END LOOP;
+END $$;`, 'q'],
+  ['the argument chooses the rows only', `CREATE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT table_name FROM registry WHERE owner = p LOOP
+    EXECUTE 'DELETE FROM ' || r.table_name;
+  END LOOP;
+END $$;`, 'r.table_name'],
+];
+for (const [name, sql, value] of STORED) {
+  test(`a stored function runs what a table holds: ${name}`, () => {
+    const out = scan(sql);
+    assert.deepEqual(openOf(out), []);
+    assert.deepEqual(out.sites.map((s) => [s.level, s.origin, s.value]), [['check', 'stored', value]]);
+  });
+}
+
+test('one signature is one function, however its types are written', () => {
+  const [one, two] = [`CREATE FUNCTION public.f(p varchar(20), n int, list int[]) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE p; END $$;`, `CREATE OR REPLACE FUNCTION f(p character varying, n integer, list integer[] DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM 1; END $$;`];
+  assert.deepEqual(openOf(scanSqlFunctions([{ path: 'db/1.sql', text: one }, { path: 'db/2.sql', text: two }])), []);
+  // Another type is another function, unless the old one is dropped.
+  const other = 'CREATE FUNCTION f(p bigint, s text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM 1; END $$;';
+  const first = { path: 'db/1.sql', text: 'CREATE FUNCTION f(p int, s text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE s; END $$;' };
+  assert.deepEqual(openOf(scanSqlFunctions([first, { path: 'db/2.sql', text: other }])), ['f 1']);
+  assert.deepEqual(openOf(scanSqlFunctions([first, { path: 'db/2.sql', text: `DROP FUNCTION f(int, text);\n${other}` }])), []);
+});
+
+test('the way back of a migration does not replace its way forward', () => {
+  const text = "exports.up = (pool) => pool.query(`CREATE OR REPLACE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE p; END $$;`);\nexports.down = (pool) => pool.query(`CREATE OR REPLACE FUNCTION f(p text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM 1; END $$;`);";
+  assert.deepEqual(openOf(scanSqlFunctions([{ path: 'migrations/1.js', text }])), ['f 0']);
+});
+
+test('a stored function in a JavaScript literal is read as the database gets it', () => {
+  const read = (path, text) => {
+    const out = scanSqlFunctions([{ path, text }]);
+    return [openOf(out), out.sites.map((s) => [s.level, s.line, s.value])];
+  };
+  // The line of the literal, because its own lines are written as \n.
+  assert.deepEqual(read('migrations/2.js', "module.exports.up = (db) =>\n  db.query('CREATE FUNCTION f(p text) RETURNS void AS $$\\nBEGIN\\n  -- build it\\n  EXECUTE \\'SELECT * FROM t ORDER BY \\' || p;\\nEND $$ LANGUAGE plpgsql');"), [['f 0'], [['check', 2, 'p']]]);
+  // In a template literal \\w is \w.
+  assert.deepEqual(read('migrations/3.ts', "export async function up(db: any) {\n  await db.query(`CREATE FUNCTION f(p text) RETURNS void AS \\$body\\$\n  BEGIN\n    IF p !~ '^[\\\\w.]+$' THEN RAISE EXCEPTION 'x'; END IF;\n    EXECUTE 'SELECT * FROM t ORDER BY ' || p;\n  END \\$body\\$ LANGUAGE plpgsql`);\n}"), [[], [['low', 5, 'p']]]);
+});
+
+test('a number directly behind a minus sign in a stored function', () => {
+  const { sites } = scan(`CREATE FUNCTION f(p int) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE 'SELECT * FROM t WHERE a = b-' || p || ' AND c = 1';
+  EXECUTE 'SELECT * FROM t WHERE a = b - ' || p;
+END $$;`);
+  assert.deepEqual(sites.map((s) => [s.level, s.line]), [['check', 3], ['low', 4]]);
+  assert.match(sites[0].note, /second minus sign/);
+});

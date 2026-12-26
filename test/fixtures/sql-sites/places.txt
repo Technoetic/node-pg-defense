@@ -35,7 +35,7 @@ app.get('/', async (req, res) => {
 --- a.js
 %app
 app.patch('/:id', async (req, res) => {
-  const set = Object.keys(req.body).map((k, i) => `${k} = $${i + 2}`); //> first | k | a SET list
+  const set = Object.keys(req.body).map((k, i) => `${k} = $${i + 2}`); //> first | k | a column name in a SET list
   await pool.query(`UPDATE t SET ${set.join(', ')} WHERE id = $1`, [req.params.id, ...Object.values(req.body)]);
   res.end();
 });
@@ -46,7 +46,7 @@ app.patch('/:id', async (req, res) => {
 app.get('/', async (req, res) => {
   let sql = 'SELECT * FROM t WHERE true';
   for (const [name, value] of Object.entries(req.query)) {
-    sql += ` AND ${name} = '${value}'`; //> first | name | a condition ;; first | value | a value between quotes
+    sql += ` AND ${name} = '${value}'`; //> first | name | a column name in a condition ;; first | value | a value between quotes
   }
   res.json(await pool.query(sql));
 });
@@ -57,7 +57,7 @@ app.get('/', async (req, res) => {
 const COLUMNS = ['name', 'price'];
 app.patch('/:id', async (req, res) => {
   const keys = Object.keys(req.body).filter((k) => COLUMNS.includes(k));
-  const set = keys.map((k, i) => `${k} = $${i + 2}`).join(', '); //> low | k | a SET list
+  const set = keys.map((k, i) => `${k} = $${i + 2}`).join(', '); //> low | k | a column name in a SET list
   await pool.query(`UPDATE t SET ${set} WHERE id = $1`, [req.params.id, ...keys.map((k) => req.body[k])]);
   res.end();
 });

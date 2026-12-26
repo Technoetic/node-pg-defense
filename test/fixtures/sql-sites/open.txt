@@ -77,16 +77,16 @@ app.get('/', async (req, res) => {
 %app
 app.get('/', async (req, res) => {
   const w = ['a = 1', 'b = 2'];
-  await pool.query('SELECT * FROM t WHERE ' + w.join(` ${req.query.match} `)); //> first | req.query.match | a condition
-  await pool.query('SELECT * FROM t WHERE ' + w.join(' ' + req.query.op + ' ')); //> first | req.query.op | a condition
-  await pool.query('SELECT * FROM t WHERE ' + w.join(req.query.sep)); //> first | req.query.sep | a condition
+  await pool.query('SELECT * FROM t WHERE ' + w.join(` ${req.query.match} `)); //> first | req.query.match | an operator in a condition
+  await pool.query('SELECT * FROM t WHERE ' + w.join(' ' + req.query.op + ' ')); //> first | req.query.op | an operator in a condition
+  await pool.query('SELECT * FROM t WHERE ' + w.join(req.query.sep)); //> first | req.query.sep | an operator in a condition
 });
 
 === 02 the separator of join() over a list of the request
 --- a.js
 %app
 app.get('/', async (req, res) => {
-  await pool.query('SELECT * FROM t WHERE ' + req.body.map((x) => `a = ${Number(x)}`).join(` ${req.query.match} `)); //> low | Number(x) | a condition ;; first | req.query.match | a condition
+  await pool.query('SELECT * FROM t WHERE ' + req.body.map((x) => `a = ${Number(x)}`).join(` ${req.query.match} `)); //> low | Number(x) | a condition ;; first | req.query.match | an operator in a condition
 });
 
 === 03 two parts of one split value, one of them checked
@@ -299,39 +299,6 @@ app.get('/', async (req, res) => {
   assert.ok(['a'].includes(req.query.s));
   await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> low | req.query.s | ORDER BY
 });
-
-=== 09 a minus sign in front of a number of the request
---- a.js
-%app
-app.get('/', async (req, res) => {
-  const n = Number(req.query.n);
-  await pool.query(`SELECT * FROM t WHERE a = b-${n}`); //> check | n | a condition
-  res.end();
-});
-
-=== 10 a word without quotes in the place of a value
---- a.js
-%app
-app.get('/', async (req, res) => {
-  if (!/^\w+$/.test(req.query.id)) return res.end();
-  await pool.query(`DELETE FROM t WHERE id = ${req.query.id}`); //> first | req.query.id | a condition
-  res.end();
-});
-
-=== 11 lines of a file that a request uploads
---- a.js
-%app
-const fs = require('fs');
-app.post('/', async (req, res) => {
-  const lines = fs.readFileSync(req.file.path, 'utf8').split('\n');
-  for (const l of lines) await pool.query(`INSERT INTO t VALUES ('${l}')`); //> check | l | a value between quotes
-});
-
-=== 11 lines of a file in a script
---- bin/x.js
-const fs = require('fs');
-const pool = new (require('pg').Pool)();
-for (const line of fs.readFileSync('x.csv', 'utf8').split('\n')) pool.query(`INSERT INTO t VALUES ('${line}')`); //> check | line | a value between quotes
 
 === 12 a setter keeps the value
 --- a.js
