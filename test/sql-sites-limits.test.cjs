@@ -18,6 +18,9 @@ const levels = (out) => out.sites.map((s) => s.level);
 // The value of the request is in the list as something to look at, or the report says that the file was not read.
 const kept = (out, file = 'src/a.js') => levels(out).some((level) => level !== 'low') || out.problems.some((p) => p.file === file);
 
+// So many steps that a function is not run each time.
+const LONG = (a) => rep(20, (i) => `if (${a} === 'k${i}') ${a} += '${i}';\n`);
+
 // Each input holds one value of a request that reaches the text, behind n of something.
 const GROWING = {
   'conditions with else': (n) => route("let q = '';\n" + rep(n, (i) => `if (req.query.a${i}) q += 'x'; else q += 'y';\n`) + 'q += req.query.z; await pool.query(q);'),
@@ -53,6 +56,10 @@ const GROWING = {
   'doubled list': (n) => route('let a = [req.query.a];\n' + rep(n, () => 'a = [...a, ...a];\n') + "await pool.query('SELECT ' + a.join(','));"),
   'functions behind each other': (n) => js(`${APP}\n` + rep(n, (i) => `function f${i}(a) { return f${i + 1}(a); }\n`) + `function f${n}(a) { return a; }\napp.get('/x', (req) => pool.query('SELECT ' + f0(req.query.a)));\n`),
   'functions down to the call': (n) => js(`${APP}\n` + rep(n, (i) => `function f${i}(a) { return f${i + 1}(a); }\n`) + `function f${n}(a) { return pool.query('SELECT ' + a); }\napp.get('/x', (req) => f0(req.query.a));\n`),
+  'functions down to a call that another handler reaches': (n) => js(`${APP}\n` + rep(n, (i) => `function f${i}(a) { return f${i + 1}(a); }\n`) + `function f${n}(a) { return pool.query('SELECT ' + a); }\napp.get('/y', () => f${n}('1'));\napp.get('/x', (req) => f0(req.query.a));\n`),
+  'calls of one function': (n) => js(`${APP}\nfunction g(a) {\n${LONG('a')}return pool.query('SELECT ' + a);\n}\napp.get('/x', (req) => {\n${rep(n, (i) => `g('c${i}');\n`)}g(req.query.a);\n});\n`),
+  'calls of one function that sets a field': (n) => js(`${APP}\nfunction g(o, a) {\n${LONG('a')}o.sort = a;\n}\napp.get('/x', (req) => {\nconst o = { sort: 'id' };\n${rep(n, (i) => `g(o, 'c${i}');\n`)}g(o, req.query.a);\nreturn pool.query('SELECT ' + o.sort);\n});\n`),
+  'calls of one method that fills its list': (n) => js(`${APP}\nclass W { constructor() { this.list = []; }\nadd(a) {\n${LONG('a')}this.list.push(a);\nreturn this;\n} }\napp.get('/x', (req) => {\nconst w = new W();\n${rep(n, (i) => `w.add('c${i}');\n`)}w.add(req.query.a);\nreturn pool.query('SELECT ' + w.list.join(','));\n});\n`),
   'classes behind each other': (n) => js(`${APP}\nclass C0 { run(a) { return pool.query('SELECT ' + a); } }\n` + rep(n, (i) => `class C${i + 1} extends C${i} {}\n`) + `app.get('/x', (req) => new C${n}().run(req.query.a));\n`),
   'closures around closures': (n) => route('let f = (x) => x;\n' + rep(n, () => 'f = ((g) => (x) => g(x))(f);\n') + "await pool.query('SELECT ' + f(req.query.a));"),
   'callers of one helper': (n) => js(`${APP}\nfunction g(a) { return pool.query('SELECT ' + a); }\n` + rep(n, (i) => `app.get('/x${i}', () => g('a${i}'));\n`) + "app.get('/x', (req) => g(req.query.a));\n"),
@@ -75,7 +82,8 @@ const GROWING = {
   },
 };
 // These two cost seconds for each size: every loop is run again, and every part has two versions.
-const SIZES = { 'nested loops': [1, 8, 65], 'open conditions': [1, 26, 130, 420], 'optional parts of a pg-promise text': [1, 26, 130, 420], 'optional marks of a format text': [1, 26, 130, 420], 'values of a text that is formatted again': [1, 26, 130, 420] };
+// Functions that are more than 12 calls away from SQL are not looked for.
+const SIZES = { 'nested loops': [1, 8, 65], 'open conditions': [1, 26, 130, 420], 'optional parts of a pg-promise text': [1, 26, 130, 420], 'optional marks of a format text': [1, 26, 130, 420], 'values of a text that is formatted again': [1, 26, 130, 420], 'functions down to a call that another handler reaches': [1, 12, 26, 34] };
 for (const [name, make] of Object.entries(GROWING)) {
   test(`a place does not disappear behind many ${name}`, () => {
     for (const n of SIZES[name] ?? [1, 12, 26, 65, 130, 420, 1100]) {
@@ -85,6 +93,25 @@ for (const [name, make] of Object.entries(GROWING)) {
     }
   });
 }
+
+test('a function that seems to have nothing to do with SQL is run again when more than its result matters', () => {
+  const work = (o) => rep(20, (i) => `${o}.f${i} = q.f${i} || ${i};\n`);
+  const shapes = {
+    'constructor of a parent': `class Base { constructor(q) {\n${work('this')}this.sort = q.sort;\n} }\nclass List extends Base { constructor(q) { super(q); this.kind = 'x'; } }\nconst f0 = (q) => new List(q);\n`,
+    'constructor function': `function Base(q) {\n${work('this')}this.sort = q.sort;\n}\nfunction List(q) { Base.call(this, q); }\nconst f0 = (q) => new List(q);\n`,
+    'method that sets a field': `class List { constructor() { this.sort = 'id'; }\ntake(q) {\n${work('this')}this.sort = q.sort;\n} }\nconst f0 = (q) => { const l = new List(); l.take(q); return l; };\n`,
+    'function that fills an object': `function fill(o, q) {\n${work('o')}o.sort = q.sort;\n}\nconst f0 = (q) => { const o = { sort: 'id' }; fill(o, q); return o; };\n`,
+    'function that fills a list': `function fill(list, q) {\n${work('q')}list.push(q.sort);\n}\nconst f0 = (q) => { const list = ['id']; fill(list, q); return { sort: list.join(',') }; };\n`,
+    'variable of the module': `let sort = 'id';\nfunction take(q) {\nconst o = {};\n${work('o')}sort = q.sort;\n}\nconst f0 = (q) => { take(q); return { sort }; };\n`,
+    'function with a common name in front of the query': `function send(by) { return pool.query('SELECT * FROM t ORDER BY ' + by); }\nfunction get(q) {\nconst o = {};\n${work('o')}return send(q.sort);\n}\nconst f0 = (q) => { get(q); return { sort: 'id' }; };\n`,
+  };
+  for (const [name, code] of Object.entries(shapes)) for (const n of [0, 1, 2, 3, 4, 5]) {
+    const chain = rep(n, (i) => `function f${i + 1}(q) { return f${i}(q); }\n`);
+    const handlers = `app.get('/a', async () => { f${n}({ sort: 'id' }); await pool.query('SELECT 1'); });\napp.get('/b', async (req) => { const l = f${n}(req.query); await pool.query('SELECT * FROM t ORDER BY ' + l.sort); });\n`;
+    const out = run(js(`${APP}\n${code}${chain}${handlers}`));
+    assert.ok(kept(out) && !out.problems.length, `${name}, ${n} calls away: ${JSON.stringify([out.sites, out.problems])}`);
+  }
+});
 
 test('the steps grow no faster than the input', () => {
   for (const name of ['conditions with else', 'parts with a number', 'pushes', 'cases of a switch', 'callers of one helper', 'checks in front', 'handlers in one file', 'keys of an object', 'replacements', 'keys under a spread', 'writes with a key of the request', 'deleted keys', 'setters', 'methods on a prototype']) {
