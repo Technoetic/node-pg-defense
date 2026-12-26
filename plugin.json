@@ -11,7 +11,7 @@
   "homepage": "https://github.com/Technoetic/node-pg-defense",
   "repository": "https://github.com/Technoetic/node-pg-defense",
   "suggestedPrompts": [
-    "Review the 73 Node.js and PostgreSQL defense controls (including PQC) in this project.",
+    "Find the SQL injection holes in this Node.js PostgreSQL project and check it against the 73 defense controls. Do not change anything yet.",
     "Apply the supported Node.js PostgreSQL refactorings and show what needs a policy decision."
   ]
 }

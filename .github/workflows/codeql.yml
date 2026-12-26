@@ -31,6 +31,11 @@ jobs:
             paths-ignore:
               - test
               - vendor
+            # Files are checked by name, opened, and checked again on the open descriptor before they are
+            # read. The query does not see the second check and reports every such place.
+            query-filters:
+              - exclude:
+                  id: js/file-system-race
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:javascript-typescript

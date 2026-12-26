@@ -9,7 +9,7 @@ Antigravity CLI(`agy`), Claude Code(`claude`), Codex(`codex`)에 플러그인을
 `node scripts/install.cjs`는 다음 두 가지를 차례로 합니다.
 
 1. 플러그인 폴더를 호스트에 등록합니다.
-2. `--project`로 지정한 앱의 코드를 고칩니다. 고치는 범위는 [README의 적용 범위](../README.md#coverage)에 있습니다. 고치기 전 파일은 앱의 `.node-pg-defense/` 폴더에 보관합니다.
+2. `--project`로 지정한 앱의 코드를 고칩니다. 고치는 범위는 [README의 "자동으로 고치는 코드"](../README.md#자동으로-고치는-코드)에 있습니다. 고치기 전 파일은 앱의 `.node-pg-defense/` 폴더에 보관합니다.
 
 앱을 고치지 않고 등록만 하려면 `--no-apply`를 붙입니다. v0.32.0에서 추가한 옵션입니다.
 

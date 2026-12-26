@@ -84,6 +84,7 @@ Pull request마다 다음을 돌립니다.
 - PostgreSQL 17에서 자동 수정 전과 후의 조회 결과 비교, PostgreSQL 18에서 양자내성 TLS 연결
 - TypeScript 구문 분석기와 검사 결과 비교
 - 워크플로 파일의 문법과 보안 점검(actionlint, zizmor)
+- 이 도구의 코드에 대한 CodeQL 검사
 
 `scripts/verify-rls.cjs`나 `scripts/verify-postgres.cjs`를 바꾸면 테넌트 분리 시험도 돕니다.
 

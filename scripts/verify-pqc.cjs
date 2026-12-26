@@ -1072,14 +1072,15 @@ async function runRuntimeVerification() {
   const base = {
     ...collectPqcRuntimeEvidence(),
     fipsActive: fipsMode === 1,
-    pqcNativeSupported: probeNativePqcSupport(),
+    // The checks below use raw key formats, which came later than the key types themselves.
+    pqcNativeSupported: probeNativePqcSupport() && pqcKit.isNativePqcSupported(),
   };
   if (!base.pqcNativeSupported) {
     return {
       ...base,
       status: 'unsupported-runtime',
       guidance:
-        'Native ML-KEM/ML-DSA/SLH-DSA in node:crypto requires Node.js >= 24.8.0 (or 26.x) bundled with OpenSSL 3.5+.',
+        'Native ML-KEM/ML-DSA/SLH-DSA with raw key formats in node:crypto requires Node.js >= 24.15.0 (or 26.x) bundled with OpenSSL 3.5+.',
       checks: {},
     };
   }
@@ -2254,16 +2255,22 @@ function readSmallFile(filePath, what, maxBytes) {
     throw safeError(`${what} must be a regular file`);
   }
   const resolved = path.resolve(filePath);
-  let stat;
+  const limit = maxBytes || 256 * 1024;
+  const requireSmallFile = (stat) => {
+    if (!stat.isFile() || stat.size > limit) throw safeError(`${what} must be a regular file within ${limit} bytes`);
+  };
+  let fd;
   try {
-    stat = fs.lstatSync(resolved);
-  } catch {
+    requireSmallFile(fs.lstatSync(resolved));
+    fd = fs.openSync(resolved, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    requireSmallFile(fs.fstatSync(fd));
+    return fs.readFileSync(fd);
+  } catch (e) {
+    if (e && e.safeMessage) throw e;
     throw safeError(`${what} cannot be opened`);
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
-  if (!stat.isFile() || stat.size > (maxBytes || 256 * 1024)) {
-    throw safeError(`${what} must be a regular file within ${maxBytes || 256 * 1024} bytes`);
-  }
-  return fs.readFileSync(resolved);
 }
 
 function runAttestation(opts, report) {

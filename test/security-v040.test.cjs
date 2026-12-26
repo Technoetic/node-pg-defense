@@ -205,7 +205,9 @@ test('B3: covers modern Node.js PG drivers, ORM CVE sinks, and offline Control 3
   assert.ok(f30.some((f) => /CVE-2026-30951/.test(f.message)));
   assert.ok(f30.some((f) => /CVE-2026-84993/.test(f.message)));
   assert.ok(f30.some((f) => /pg-format/.test(f.message)));
-  assert.ok(f30.some((f) => /verify-full/.test(f.message)));
+  // Since v0.32.0 pg-connection-string 2.x gets no standing sslmode warning, because no 2.x release has the weaker meaning.
+  assert.ok(f30.some((f) => /pg-connection-string version is below 2\.13\.0/.test(f.message)));
+  assert.ok(!f30.some((f) => /verify-full/.test(f.message)));
   assert.ok(f30.some((f) => /CVE-2026-120154/.test(f.message)));
   assert.ok(f30.some((f) => /CVE-2026-107350/.test(f.message)));
 

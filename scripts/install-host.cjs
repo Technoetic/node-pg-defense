@@ -19,10 +19,11 @@ function reviewPrompt(host) {
   const count = controls.assessControls([]).length;
   return [
     skillNames[host],
-    `Review all ${count} defense controls for the Node.js and PostgreSQL application in the current directory.`,
-    'The installer already applied the deterministic edits. Recheck the project and preserve its existing changes.',
-    'Use existing policies and code evidence to refactor applicable paths. Ask before choosing missing business or tenant permissions.',
-    'Run relevant local tests and report each control, evidence, changes, and open decisions. Use synthetic fixtures for database tests.',
+    `Review the Node.js and PostgreSQL application in the current directory with the ${count} defense controls.`,
+    'The installer already made the automatic edits: check for each one that the value was not escaped before, and preserve the existing changes.',
+    'Find every place where SQL text is built, also behind the helper functions of the application, and fix the confirmed holes.',
+    'Use existing policies and code evidence. Ask before choosing missing business or tenant permissions.',
+    'Run the relevant local tests with synthetic data. Report on about one page: confirmed holes, changes, test results, open decisions and what you did not look at.',
   ].join(' ');
 }
 

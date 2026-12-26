@@ -478,6 +478,8 @@ test('a journal that names another place or has been altered is not followed', (
     { ...good, files: [{ ...file, temp: [file.temp] }] },
     { ...good, phase: 'done' },
     { ...good, version: 2 },
+    { ...good, files: [null] },
+    null,
   ];
   for (const data of altered) {
     writeJournal(root, id, data);

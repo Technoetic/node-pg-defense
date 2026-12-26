@@ -83,7 +83,7 @@ node scripts/install.cjs --host codex --project "../my-service"
 node scripts/install.cjs --host agy --project "../my-service"
 ```
 
-쓰는 프로그램에 맞는 한 줄만 실행하세요. `--start-agent`를 붙이면 등록이 끝난 뒤 앱 폴더에서 에이전트가 바로 시작합니다. 새 판으로 올리기, 설치된 판 확인, 지우기는 [올리기와 지우기](docs/upgrade.md)에 있습니다.
+쓰는 프로그램에 맞는 한 줄만 실행하세요. 앱을 고치지 않고 등록만 하려면 `--project` 대신 `--no-apply`를 붙입니다. `--start-agent`를 붙이면 등록이 끝난 뒤 앱 폴더에서 에이전트가 바로 시작합니다. Claude Code와 Codex는 등록한 플러그인 폴더를 계속 읽으므로 그 폴더를 지우거나 옮기지 마세요. 새 판으로 올리기, 설치된 판 확인, 지우기는 [올리기와 지우기](docs/upgrade.md)에 있습니다.
 
 설치한 뒤에는 앱 폴더에서 이렇게 부탁합니다.
 
@@ -102,8 +102,8 @@ node scripts/install.cjs --host agy --project "../my-service"
 | 명령 | 하는 일 |
 | --- | --- |
 | `check` | 검사하고 보고합니다. 아무것도 바꾸지 않습니다. |
-| `apply` | 자동 수정을 적용합니다. 원본은 앱의 `.node-pg-defense/`에 보관합니다. |
-| `restore` | 마지막 `apply`를 되돌립니다. 그 뒤에 사람이 고친 파일이 있으면 덮어쓰지 않고 멈춥니다. |
+| `apply` | 자동 수정을 적용합니다. 원본은 앱의 `.node-pg-defense/`에 보관합니다. 읽기 전용이거나 하드 링크가 있는 파일은 건드리지 않고 이름을 알립니다. |
+| `restore` | 마지막 `apply`를 되돌립니다. 그 뒤에 고친 파일이 하나라도 있으면 그 이름을 모두 알리고 아무 파일도 바꾸지 않습니다. |
 | `diff` | `check --json` 보고서 두 개를 견줍니다. |
 
 ```sh

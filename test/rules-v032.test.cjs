@@ -339,6 +339,23 @@ test('control 59: DoT, DoH, DoQ and QUIC settings are still reported', () => {
   assert.deepEqual(control('59', "const resolver = { doh: 'https://dns.example', ecdhCurve: 'X25519MLKEM768' };", 'src/a.js'), []);
 });
 
+test('control 59: the classical group list rule reads the same DNS context', () => {
+  const list = "const tls = { ecdhCurve: 'X25519:P-256' };\n";
+  for (const [file, tail] of [
+    ['src/a.js', ''],
+    ['src/a.ts', 'const typed: number = 1;\n'],
+  ]) {
+    const lines = (code) =>
+      inspectJsSecurity(code + list + tail, file)
+        .findings.filter((f) => f.control === '59')
+        .map((f) => f.line);
+    assert.deepEqual(lines("const help = 'Use dot notation';\n"), [], file);
+    assert.deepEqual(lines("const files = glob('**/*', { dot: true });\n"), [], file);
+    assert.deepEqual(lines("const resolver = { dot: true, port: 853 };\n"), [1], file);
+    assert.deepEqual(lines("const transport = { quic: true, alpn: 'h3' };\n"), [1], file);
+  }
+});
+
 const HAPROXY_OK = 'global\n  ssl-default-bind-curves X25519MLKEM768:X25519\n  ssl-default-bind-options ssl-min-ver TLSv1.3\n';
 const haproxy = (text) => control('39', text, 'haproxy.cfg');
 

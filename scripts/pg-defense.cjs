@@ -36,7 +36,7 @@ const {
 const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
 const { buildOverview, formatReport, formatDiff } = require('../lib/report-text.cjs');
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
-const { scanProject, atomicApply, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
+const { scanProject, atomicApply, editBlocker, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
 
 const MAX_DIFF_REPORT_BYTES = 16 * 1024 * 1024;
 const usage = `node scripts/pg-defense.cjs <command> [options]
@@ -60,6 +60,10 @@ diff --before <before.json> --after <after.json>   compare two check --json repo
 
 Exit codes: 0 done, 1 error, 2 possible edit, 3 incomplete, 4 warning. Of 2, 3 and 4 the first match of 3, 4, 2 counts.`;
 const MAX_TIMING_SERIES_BYTES = 4 * 1024 * 1024;
+// Each part of a name can be read in one way only. With a second way the time for a name such as
+// nginx-------! doubles with every character.
+const PROXY_FILE =
+  /(?:^|\/)(?:pgbouncer\.ini|nginx(?:[.-][\w-]+(?:\.[\w-]+)*)?\.conf|haproxy(?:[.-][\w-]+(?:\.[\w-]+)*)?\.cfg|envoy(?:[.-][\w-]+(?:\.[\w-]+)*)?\.ya?ml)$/i;
 
 // v0.27.0: opt-in offline timing series for periodicTimingSignal (check --timing-series <file>).
 // Accepts a JSON array of {id, timestampsMs[], durationsMs[]} or {series:[...]}; no network probe.
@@ -69,20 +73,26 @@ function loadTimingSeriesFile(filePath) {
     err.code = 'INVALID_OPTIONS';
     throw err;
   }
+  const requireSmallFile = (stat) => {
+    if (stat.isFile() && stat.size <= MAX_TIMING_SERIES_BYTES) return;
+    const err = new Error('--timing-series must be a regular JSON file within 4 MiB');
+    err.code = 'INVALID_REPORT';
+    throw err;
+  };
   let raw;
+  let fd;
   try {
-    const lst = fs.lstatSync(filePath);
-    if (!lst.isFile() || lst.isSymbolicLink() || lst.size > MAX_TIMING_SERIES_BYTES) {
-      const err = new Error('--timing-series must be a regular JSON file within 4 MiB');
-      err.code = 'INVALID_REPORT';
-      throw err;
-    }
-    raw = fs.readFileSync(filePath, 'utf8');
+    requireSmallFile(fs.lstatSync(filePath));
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    requireSmallFile(fs.fstatSync(fd));
+    raw = fs.readFileSync(fd, 'utf8');
   } catch (e) {
     if (e && e.code === 'INVALID_REPORT') throw e;
     const err = new Error('Unable to read --timing-series file');
     err.code = 'INVALID_REPORT';
     throw err;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
   let parsed;
   try {
@@ -136,9 +146,9 @@ const NEXT_LEGAL_STEPS = Object.freeze(
       'Run node scripts/pg-defense.cjs restore --project <package-directory> --json to finish rollback.',
     ],
     CONFLICT_CHANGED: [
-      'The named file was changed after this tool read or wrote it, so nothing was overwritten.',
-      'After apply: run apply again; it reads the file as it is now.',
-      'After restore: keep a copy of your later edit, take that edit out of the file, run restore again, then put it back.',
+      'The named files were changed after this tool read or wrote them, so nothing was overwritten.',
+      'After apply: run check again, then apply; both read the files as they are now.',
+      'After restore: keep a copy of the later edits, take them out of the named files, run restore again, then put them back.',
     ],
     BACKUP_INTEGRITY: [
       'Do not overwrite source files; inspect .node-pg-defense/ backups and recover originals from git.',
@@ -151,6 +161,7 @@ const NEXT_LEGAL_STEPS = Object.freeze(
     ],
     UNSAFE_PATH: [
       'Ensure all target paths stay inside the package root without symlinks or special filenames.',
+      'For a hard-linked or read-only file named in the error, remove the second name or the read-only attribute, or edit the file by hand.',
     ],
     DUPLICATE_TARGET: [
       'Ensure each target file path appears at most once in a single apply change set.',
@@ -470,6 +481,17 @@ function runDefense(command, project, opts = {}) {
     }
     if (replay.edits.length || replay.parseFailed || replay.findings.some((x) => x.kind === 'notice'))
       throw Error('Edit validation failed for ' + f.path);
+    // A hard-linked or protected file is named and left alone; the other files are still edited.
+    const blocker = editBlocker(root, f.path);
+    if (blocker) {
+      pushFinding(
+        f.path,
+        '01',
+        result.edits[0].line,
+        'Automatic edit skipped (' + blocker + '); edit this file by hand.',
+      );
+      continue;
+    }
     changes.push({ path: f.path, before: f.text, after });
     locations.push(
       ...result.edits.map((e) => ({
@@ -548,7 +570,7 @@ function runDefense(command, project, opts = {}) {
     loopbackTls: null,
   });
   const surfaceMarkers = {
-    proxy: files.some((f) => /(?:^|\/)(?:pgbouncer\.ini|nginx(?:[.-][\w-]+)*(?:\.[\w-]+)*\.conf|haproxy(?:[.-][\w-]+)*(?:\.[\w-]+)*\.cfg|envoy(?:[.-][\w-]+)*(?:\.[\w-]+)*\.ya?ml)$/i.test(f.path)),
+    proxy: files.some((f) => PROXY_FILE.test(f.path)),
     auth: files.some((f) => /(?:^|\/)(?:pg_hba\.conf|postgresql(?:\.auto)?\.conf)$/i.test(f.path)),
   };
   const surfaceHealthGate = buildSurfaceHealthGate({
@@ -622,7 +644,10 @@ function format(report, options) {
       'Restored ' +
       report.count +
       ' file(s).' +
-      (report.transaction ? ' Transaction ' + report.transaction : '')
+      (report.transaction ? ' Transaction ' + report.transaction : '') +
+      (report.removedTemporaryFiles.length
+        ? '\nRemoved temporary files of an interrupted run: ' + report.removedTemporaryFiles.join(', ')
+        : '')
     );
   return formatReport(report, options);
 }
@@ -704,7 +729,7 @@ function main(argv) {
     const nextLegalSteps = nextLegalStepsFor(errorCode);
     console.error(
       argv.includes('--json')
-        ? JSON.stringify({ error: e.message, errorCode, nextLegalSteps })
+        ? JSON.stringify({ error: e.message, errorCode, ...(Array.isArray(e.files) ? { files: e.files } : {}), nextLegalSteps })
         : e.message + '\nNext legal steps: ' + nextLegalSteps.join(' '),
     );
     process.exitCode = 1;

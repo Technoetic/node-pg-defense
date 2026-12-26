@@ -445,7 +445,8 @@ test('v0.23.0: KNVD 2026-12 advisories, PgBouncer auth_query, Knex .enu(), Node 
       `const { KnexInstrumentation } = require('@opentelemetry/instrumentation-knex');\n`,
       'otel' + ext,
     ).findings;
-    assert.ok(otel.some((f) => f.control === '27' && /CVE-2026-104872/.test(f.message)), 'OTel Knex ' + ext);
+    // Since v0.32.0 the installed version decides (lib/advisories.cjs), not the import.
+    assert.ok(!otel.some((f) => f.control === '27'), 'OTel Knex ' + ext);
 
     const adhoc = inspectJsSecurity(
       `async function run(req${ann}) { return db.query(req.body.sql); }\n`,
