@@ -1515,3 +1515,68 @@ app.get('/', async (req, res) => {
   await Reflect.apply(db.pool.query, db.pool, ['SELECT * FROM t WHERE b = ' + req.query.b]); //> first | req.query.b | a condition
   await Reflect.apply(db.pool.query, db.pool, ['SELECT * FROM t WHERE b = $1', [req.query.b]]);
 });
+
+=== lists and copies that lodash makes of a request
+--- a.js
+%app
+const _ = require('lodash');
+app.get('/', async (req, res) => {
+  await pool.query(`SELECT ${_.sortBy(_.uniq(req.query.columns)).join(', ')} FROM t`); //> first | _.sortBy(_.uniq(req.query.columns)) | a select list
+  const o = _.cloneDeep(req.query);
+  await pool.query(`SELECT * FROM t ORDER BY ${o.sort}`); //> first | o.sort | ORDER BY
+});
+
+=== a path of lodash and Reflect.set write into an object with defaults
+--- a.js
+%app
+const _ = require('lodash');
+app.get('/', async (req, res) => {
+  const o = { sort: 'id', dir: 'asc', size: 10, page: { by: 'id', no: 1 } };
+  _.set(o, 'page.by', req.query.by);
+  Reflect.set(o, 'size', req.query.size);
+  await pool.query(`SELECT * FROM t ORDER BY ${o.page.by}, ${o.sort} LIMIT ${o.size} OFFSET ${o.page.no}`); //> first | o.page.by | ORDER BY ;; first | o.size | LIMIT
+  for (const name of Object.keys(req.body)) _.set(o, name, req.body[name]);
+  await pool.query(`SELECT * FROM t ORDER BY ${o.sort} ${o.dir}`); //> first | o.sort | ORDER BY ;; first | o.dir | ORDER BY
+});
+
+=== lodash hands over the names of the fields of a request, and the numbers of a list
+--- a.js
+%app
+const _ = require('lodash');
+app.put('/', async (req, res) => {
+  const sets = _.map(req.body, (value, column) => `${column} = $1`); //> first | column | a column name in a SET list
+  await pool.query(`UPDATE t SET ${sets.join(', ')}`);
+  // A sender can put an object there, and then i is a name that the sender chose.
+  const marks = _.map(req.body.ids, (id, i) => `$${i + 1}`); //> first | i | an IN list
+  await pool.query(`SELECT * FROM t WHERE id IN (${marks.join(', ')})`, req.body.ids);
+  const names = _.reduce(req.body, (all, value, name) => `${all}, ${name}`, 'id'); //> first | name | a select list
+  await pool.query(`SELECT ${names} FROM t`);
+});
+
+=== a map and an object from the pairs of defaults and of a request
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const m = new Map([['sort', 'id'], ...Object.entries(req.query)]);
+  await pool.query(`SELECT * FROM t ORDER BY ${m.get('sort')}`); //> first | m.get("sort") | ORDER BY
+  const o = Object.fromEntries([...Object.entries({ sort: 'id', dir: 'asc' }), ...Object.entries(req.query), ['dir', 'desc']]);
+  await pool.query(`SELECT * FROM t ORDER BY ${o.sort} ${o.dir}`); //> first | o.sort | ORDER BY
+  const fixed = new Map([['sort', 'id']]);
+  fixed.set('page', req.query.page);
+  await pool.query(`SELECT * FROM t ORDER BY ${fixed.get('sort')}`);
+  fixed.set(req.query.key, req.query.value);
+  await pool.query(`SELECT * FROM t ORDER BY ${fixed.get('sort')}`); //> first | fixed.get("sort") | ORDER BY
+});
+
+=== a package that is not read copies a request into the options
+--- a.js
+%app
+const extend = require('extend');
+app.get('/', async (req, res) => {
+  const o = { sort: 'id', limit: req.query.limit };
+  extend(true, o, req.query);
+  await pool.query(`SELECT * FROM t ORDER BY ${o.sort}`); //> check | o.sort | ORDER BY
+  const p = { sort: 'id' };
+  extend(p, { page: 2 });
+  await pool.query(`SELECT * FROM t ORDER BY ${p.sort}`);
+});

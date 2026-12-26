@@ -50,6 +50,12 @@ const GROWING = {
   'instances that hold each other': (n) => route('class S { constructor(p, v) { this.p = p; this.v = v; } }\nlet s = new S(null, req.query.z);\n' + rep(n, (i) => `s = new S(s, ${i});\n`) + "await pool.query('SELECT ' + JSON.stringify(s));"),
   'items of a list': (n) => route('const o = [' + rep(n, (i) => `'k${i}',`) + "req.query.a]; await pool.query('SELECT ' + o.join(','));"),
   'objects in a list': (n) => route('const o = [' + rep(n, (i) => `{ a: 'k${i}' },`) + "{ a: req.query.a }]; await pool.query('SELECT ' + o.map((x) => x.a).join(','));"),
+  'fixed keys in front of the names in a request': (n) => route('const w = [];\nfor (const [k, v] of Object.entries({ ' + rep(n, (i) => `k${i}: ${i}, `) + "...req.body })) w.push(k); await pool.query('SELECT ' + w.join(','));"),
+  'pairs in front of the pairs of a request': (n) => route('const m = new Map([' + rep(n, (i) => `['k${i}', ${i}], `) + "...Object.entries(req.query)]); await pool.query('SELECT ' + m.get('k0'));"),
+  'checked values in front of one without a check': (n) => route('const okay = (v) => (/^\\w+$/.test(v) ? v : null);\nconst o = { ' + rep(n, (i) => `k${i}: okay(req.body.k${i}), `) + "z: req.body.z }; for (const v of Object.values(o)) await pool.query('SELECT ' + v);"),
+  'rows with a fixed name in front of one of the request': (n) => route('const t = { ' + rep(n, (i) => `k${i}: { name: 'k${i}', value: req.body.k${i} }, `) + "z: { name: req.body.z, value: 1 } }; for (const c of Object.values(t)) await pool.query('SELECT ' + c.name);"),
+  'loops of lodash inside each other': (n) => js(`const _ = require('lodash');\n${route(rep(n, (i) => `_.forEach(${i ? `v${i - 1}` : 'req.body'}, (v${i}, k${i}) => {\n`) + `pool.query('SELECT ' + k${n - 1});` + '});'.repeat(n)).text}`),
+  'names in a path of lodash': (n) => js(`const _ = require('lodash');\n${route(`const o = {}; _.set(o, 'a${'.a'.repeat(n)}', req.query.z); await pool.query('SELECT ' + o${'.a'.repeat(n + 1)});`).text}`),
   'objects inside each other': (n) => route('const o = ' + '{ a: '.repeat(n) + 'req.query.a' + ' }'.repeat(n) + "; await pool.query('SELECT ' + JSON.stringify(o));"),
   'pushes': (n) => route('const w = [];\n' + rep(n, (i) => `w.push('a${i} = 1');\n`) + "w.push(req.query.a); await pool.query('SELECT ' + w.join(' AND '));"),
   'doubled text': (n) => route('let q = req.query.a;\n' + rep(n, () => 'q = q + q;\n') + "await pool.query('SELECT ' + q);"),
@@ -89,7 +95,7 @@ const GROWING = {
 };
 // These two cost seconds for each size: every loop is run again, and every part has two versions.
 // Functions that are more than 12 calls away from SQL are not looked for.
-const SIZES = { 'nested loops': [1, 8, 65], 'open conditions': [1, 26, 130, 420], 'optional parts of a pg-promise text': [1, 26, 130, 420], 'optional marks of a format text': [1, 26, 130, 420], 'values of a text that is formatted again': [1, 26, 130, 420], 'functions down to a call that another handler reaches': [1, 12, 26, 34] };
+const SIZES = { 'nested loops': [1, 8, 65], 'open conditions': [1, 26, 130, 420], 'loops of lodash inside each other': [1, 8, 26, 65], 'optional parts of a pg-promise text': [1, 26, 130, 420], 'optional marks of a format text': [1, 26, 130, 420], 'values of a text that is formatted again': [1, 26, 130, 420], 'functions down to a call that another handler reaches': [1, 12, 26, 34] };
 for (const [name, make] of Object.entries(GROWING)) {
   test(`a place does not disappear behind many ${name}`, () => {
     for (const n of SIZES[name] ?? [1, 12, 26, 65, 130, 420, 1100]) {
@@ -120,7 +126,7 @@ test('a function that seems to have nothing to do with SQL is run again when mor
 });
 
 test('the steps grow no faster than the input', () => {
-  for (const name of ['conditions with else', 'parts with a number', 'pushes', 'cases of a switch', 'callers of one helper', 'checks in front', 'handlers in one file', 'keys of an object', 'replacements', 'keys under a spread', 'writes with a key of the request', 'deleted keys', 'setters', 'methods on a prototype']) {
+  for (const name of ['conditions with else', 'parts with a number', 'pushes', 'cases of a switch', 'callers of one helper', 'checks in front', 'handlers in one file', 'keys of an object', 'replacements', 'keys under a spread', 'fixed keys in front of the names in a request', 'pairs in front of the pairs of a request', 'rows with a fixed name in front of one of the request', 'writes with a key of the request', 'deleted keys', 'setters', 'methods on a prototype']) {
     const [small, large] = [200, 800].map((n) => run(GROWING[name](n)));
     assert.deepEqual(small.problems, [], name);
     assert.deepEqual(large.problems, [], name);
