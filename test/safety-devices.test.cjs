@@ -558,6 +558,24 @@ test('a file that got a second name after apply stops restore before anything is
   assert.equal(restoreLatest(root).count, 2);
 });
 
+test('a file that was made read-only after apply does not leave the project half restored', (t) => {
+  const all = ['src/a.js', 'src/b.js', 'src/c.js'];
+  const root = project(t, olds(...all));
+  atomicApply(root, edits(...all));
+  fs.chmodSync(path.join(root, 'src/b.js'), 0o444);
+  if (process.platform === 'win32') {
+    // Windows does not replace a read-only file. Other systems do, and restore goes on there.
+    const before = snapshot(root);
+    const err = refusal(() => restoreLatest(root));
+    assert.equal(err.code, 'UNSAFE_PATH');
+    assert.deepEqual(err.files, ['src/b.js']);
+    assert.deepEqual(snapshot(root), before);
+    fs.chmodSync(path.join(root, 'src/b.js'), 0o644);
+  }
+  assert.equal(restoreLatest(root).count, 3);
+  assert.deepEqual(texts(root, ...all), all.map((p) => 'old ' + p));
+});
+
 test('restore does not follow a folder that was moved and linked after apply', (t) => {
   const root = project(t, olds('src/a.js'));
   atomicApply(root, edits('src/a.js'));
