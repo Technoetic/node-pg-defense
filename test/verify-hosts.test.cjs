@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { isolatedEnv, installation } = require('../scripts/verify-hosts.cjs');
+const { age, isolatedEnv, installation } = require('../scripts/verify-hosts.cjs');
 const { name, version } = require('../package.json');
 
 function temporary(t) {
@@ -43,6 +43,38 @@ test('host registration needs the exact enabled version under the test home', (t
   assert.throws(() => installation('agy', [{ ...row, enabled: false }], home));
   assert.throws(() => installation('agy', [row, row], home));
   assert.throws(() => installation('agy', [{ ...row, skills: [] }], home));
+});
+
+test('the earlier copy for the upgrade check differs in every version field and in the skill', (t) => {
+  const root = path.resolve(__dirname, '..');
+  const copy = temporary(t);
+  const skill = 'skills/' + name + '/SKILL.md';
+  const files = ['package.json', 'plugin.json', '.claude-plugin/plugin.json',
+    '.claude-plugin/marketplace.json', '.codex-plugin/plugin.json', skill];
+  const read = (folder, rel) => fs.readFileSync(path.join(folder, rel), 'utf8');
+  for (const rel of files) {
+    fs.mkdirSync(path.dirname(path.join(copy, rel)), { recursive: true });
+    fs.copyFileSync(path.join(root, rel), path.join(copy, rel));
+  }
+  age(copy);
+  for (const rel of files.slice(0, -1)) {
+    const text = read(copy, rel);
+    assert.ok(!text.includes(version), rel);
+    // Nothing else in the manifest may change.
+    assert.equal(text.replaceAll('0.0.1', version), read(root, rel));
+  }
+  assert.ok(read(copy, skill).startsWith(read(root, skill)) && read(copy, skill) !== read(root, skill));
+  assert.throws(() => age(copy), /version missing/);
+});
+
+test('the version of an earlier installation is accepted only when it is asked for', (t) => {
+  const home = temporary(t);
+  const dir = path.join(home, 'plugin');
+  fs.mkdirSync(dir);
+  const row = { name, version: '0.0.1', enabled: true, path: dir, skills: [name] };
+  assert.equal(installation('agy', [row], home, '0.0.1'), fs.realpathSync(dir));
+  assert.throws(() => installation('agy', [row], home));
+  assert.throws(() => installation('agy', [{ ...row, version }], home, '0.0.1'));
 });
 
 test('native marketplace checks select only the requested installed plugin', (t) => {

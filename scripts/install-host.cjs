@@ -6,7 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const controls = require('../lib/controls.cjs');
 
-const selector = 'node-pg-defense@node-pg-defense-local';
+const marketplace = 'node-pg-defense-local';
+const selector = 'node-pg-defense@' + marketplace;
 const skillNames = {
   agy: 'Use the installed node-pg-defense skill.',
   claude: '/node-pg-defense:node-pg-defense',
@@ -46,30 +47,195 @@ function nativeProgram(host) {
   );
 }
 
-function runNative(host, args, { cwd } = {}) {
+// capture: return stdout instead of showing it, and put stderr into the error.
+function runNative(host, args, { cwd, capture = false } = {}) {
   const [binary, ...prefix] = nativeProgram(host);
   const result = spawnSync(binary, [...prefix, ...args], {
     cwd,
-    stdio: 'inherit',
+    encoding: 'utf8',
+    stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
     windowsHide: true,
     shell: false,
   });
   if (result.error) throw result.error;
-  const operation = cwd ? 'interactive session' : args.slice(0, 2).join(' ');
-  if (result.status !== 0)
-    throw new Error(`${host} ${operation} failed (${result.signal || result.status}).`);
+  const words = args[1] === 'marketplace' ? 3 : 2;
+  const operation = cwd ? 'interactive session' : args.slice(0, words).join(' ');
+  if (result.status !== 0) {
+    const detail = capture && result.stderr ? ' ' + result.stderr.trim() : '';
+    throw new Error(`${host} ${operation} failed (${result.signal || result.status}).${detail}`);
+  }
+  return result.stdout;
+}
+
+// Printed for the user to paste: cmd.exe knows only double quotes, and a POSIX shell expands $ inside them.
+function commandLines(host, commands) {
+  const quote = (text) =>
+    process.platform === 'win32' ? `"${text}"` : "'" + text.replaceAll("'", "'\\''") + "'";
+  const word = (text) => (/^[\w@./:-]+$/.test(text) ? text : quote(text));
+  return commands.map((args) => '  ' + [host, ...args].map(word).join(' '));
+}
+
+function failure(...lines) {
+  return new Error(lines.flat().join('\n'));
+}
+
+const codex = {
+  list: ['plugin', 'list', '--json', '--available', '--marketplace', marketplace],
+  unregister: ['plugin', 'marketplace', 'remove', marketplace],
+  upgrade: ['plugin', 'marketplace', 'upgrade', marketplace],
+  install: ['plugin', 'add', selector],
+  register: (folder) => ['plugin', 'marketplace', 'add', folder],
+};
+
+// Codex stores local folders as Windows verbatim paths (\\?\D:\folder, \\?\UNC\server\share).
+function plainPath(value) {
+  return value.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '');
+}
+
+function sameFolder(left, right) {
+  try {
+    return fs.realpathSync.native(left) === fs.realpathSync.native(right);
+  } catch {
+    return false; // one of them is gone
+  }
+}
+
+// What does Codex have under our marketplace name? No `source` means no registration.
+// `unknown` holds the reason when Codex cannot say: an older CLI without this listing, or a registered
+// folder that is gone. One missing folder, also of another marketplace, makes the whole listing fail.
+async function codexState(run) {
+  let list;
+  try {
+    list = JSON.parse(await run('codex', codex.list, { capture: true }));
+  } catch (error) {
+    return { unknown: error.message };
+  }
+  if (!Array.isArray(list?.installed)) return { unknown: 'the plugin list has an unexpected format.' };
+  const row = [...list.installed, ...(list.available ?? [])].find(
+    (item) => item?.marketplaceName === marketplace,
+  );
+  if (!row) return {};
+  const { sourceType, source } = row.marketplaceSource ?? {};
+  if (typeof source !== 'string') return { unknown: 'the plugin list does not name the source.' };
+  return { local: sourceType === 'local', source: plainPath(source), version: row.installed && row.version };
+}
+
+function describeCodex(state) {
+  if (state.unknown) return 'Codex could not say what it has registered: ' + state.unknown;
+  if (!state.source) return `Codex has no ${marketplace} registration now and does not offer the plugin.`;
+  const copy = state.version ? `version ${state.version} is installed` : 'the plugin is not installed';
+  return `Codex has ${marketplace} registered from ${state.source}; ${copy}.`;
+}
+
+// The commands that lead from this state to the plugin installed from `folder`.
+function finishCodex(state, folder) {
+  const commands = [codex.install];
+  if (state.source && sameFolder(state.source, folder)) return commandLines('codex', commands);
+  commands.unshift(codex.register(folder));
+  if (state.source) commands.unshift(codex.unregister);
+  const lines = commandLines('codex', commands);
+  if (state.unknown)
+    lines.push(
+      'If Codex answers that the name is already added from a different source, run this first:',
+      ...commandLines('codex', [codex.unregister]),
+    );
+  return lines;
+}
+
+// Codex keeps one source per marketplace name and refuses a second one, so a release in a new folder
+// needs the earlier registration removed first. Only our own name is ever removed.
+async function installCodex(folder, run) {
+  const before = await codexState(run);
+  if (before.source && !before.local)
+    throw failure(
+      `Nothing was changed. ${describeCodex(before)}`,
+      'That source is not a folder, so the installer does not replace it. To update it, run:',
+      commandLines('codex', [codex.upgrade, codex.install]),
+      'To use this folder instead, run:',
+      finishCodex(before, folder),
+    );
+  const stopped = async (what) => {
+    const now = await codexState(run);
+    return failure(what, describeCodex(now), 'To finish by hand, run:', finishCodex(now, folder));
+  };
+  const replace = Boolean(before.source) && !sameFolder(before.source, folder);
+  if (replace) {
+    // Look before removing: an incomplete copy must not cost the user the registration that works.
+    const catalog = path.join(folder, '.agents', 'plugins', 'marketplace.json');
+    let name;
+    try {
+      ({ name } = JSON.parse(fs.readFileSync(catalog, 'utf8')));
+    } catch {
+      // reported on the next line
+    }
+    if (name !== marketplace)
+      throw failure(`Nothing was changed. ${catalog} is missing or damaged; unpack the plugin again.`);
+    console.log(`${describeCodex(before)} Replacing this registration with ${folder}.`);
+    try {
+      await run('codex', codex.unregister);
+    } catch (error) {
+      throw await stopped('The earlier registration was not removed: ' + error.message);
+    }
+  }
+  try {
+    await run('codex', codex.register(folder));
+  } catch (error) {
+    let what = `Codex did not register ${folder}: ${error.message}`;
+    if (replace) {
+      // Codex does not offer the installed copy without a registration, so put the earlier one back.
+      try {
+        await run('codex', codex.register(before.source));
+        what += ' The earlier registration was put back.';
+      } catch (again) {
+        what += ' The earlier registration was not put back: ' + again.message;
+      }
+    }
+    throw await stopped(what);
+  }
+  try {
+    await run('codex', codex.install);
+  } catch (error) {
+    throw await stopped('The folder is registered, but the plugin was not installed from it: ' + error.message);
+  }
+}
+
+// `marketplace add` points an existing registration at the new folder. `install` then keeps the recorded
+// version of an installed plugin and only `update` writes the new one (seen with 2.1.330 and 2.1.358).
+async function installClaude(folder, run) {
+  const commands = [
+    ['plugin', 'marketplace', 'add', folder],
+    ['plugin', 'install', selector],
+    ['plugin', 'update', selector],
+  ];
+  const states = [
+    'Claude Code did not register the folder.',
+    `Claude Code has ${marketplace} registered from ${folder}, but the plugin was not installed from it.`,
+    `Claude Code reads the plugin from ${folder}, but its recorded version was not updated.`,
+  ];
+  for (const [index, args] of commands.entries()) {
+    try {
+      await run('claude', args);
+    } catch (error) {
+      throw failure(
+        `${states[index]} ${error.message}`,
+        'To see what is installed now, run:',
+        commandLines('claude', [['plugin', 'list']]),
+        'To finish by hand, run:',
+        commandLines('claude', commands.slice(index)),
+      );
+    }
+  }
 }
 
 async function installHost(host, { root, run = runNative }) {
   if (!['agy', 'claude', 'codex'].includes(host)) throw new Error(`Unsupported plugin host: ${host}`);
   if (!path.isAbsolute(root)) throw new Error('Plugin distribution root must be an absolute path.');
   const source = fs.realpathSync(root);
-  if (host === 'agy') {
-    await run(host, ['plugin', 'install', source]);
-    return;
-  }
-  await run(host, ['plugin', 'marketplace', 'add', source]);
-  await run(host, ['plugin', host === 'claude' ? 'install' : 'add', selector]);
+  if (run === runNative) nativeProgram(host); // a missing CLI needs one line, not repair commands
+  if (host === 'codex') return installCodex(source, run);
+  if (host === 'claude') return installClaude(source, run);
+  // Antigravity replaces an installed copy by itself.
+  await run(host, ['plugin', 'install', source]);
 }
 
 async function launchReview(host, { project, run = runNative }) {

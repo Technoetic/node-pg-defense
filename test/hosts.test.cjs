@@ -41,8 +41,10 @@ test('native installation uses separate argv and registers only the requested ho
     claude: [
       ['claude', ['plugin', 'marketplace', 'add', root]],
       ['claude', ['plugin', 'install', name + '@' + catalog]],
+      ['claude', ['plugin', 'update', name + '@' + catalog]],
     ],
     codex: [
+      ['codex', ['plugin', 'list', '--json', '--available', '--marketplace', catalog]],
       ['codex', ['plugin', 'marketplace', 'add', root]],
       ['codex', ['plugin', 'add', name + '@' + catalog]],
     ],
@@ -71,19 +73,20 @@ test('unsupported host and registration errors stop installation', async () => {
       }),
     /host/i,
   );
-  let calls = 0;
+  const calls = [];
   await assert.rejects(
     async () =>
       installHost('codex', {
         root,
-        run() {
-          calls++;
+        run(command, args) {
+          calls.push(args.slice(0, 3).join(' '));
           throw new Error('native host denied');
         },
       }),
     /native host denied/,
   );
-  assert.equal(calls, 1);
+  // The listing only reads. A refused registration stops before the plugin is installed.
+  assert.deepEqual(calls, ['plugin list --json', 'plugin marketplace add', 'plugin list --json']);
 });
 
 test('agent handoff sends one interactive prompt in the selected application directory', async () => {
