@@ -6,6 +6,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 
 const kit = require('../lib/pqc-kit.cjs');
 
@@ -571,4 +572,138 @@ const beforeNode24 = Number(process.versions.node.split('.')[0]) < 24;
 test('the backup signature functions refuse a runtime without native signatures', { skip: !beforeNode24 && 'only for Node.js before 24' }, async () => {
   await assert.rejects(kit.signBackupArtifact({}, {}), hasCode('PQC_UNSUPPORTED_RUNTIME'));
   await assert.rejects(kit.verifyBackupArtifact({}, {}, Buffer.alloc(1)), hasCode('PQC_UNSUPPORTED_RUNTIME'));
+});
+
+function cacheWithClock(options) {
+  const clock = { now: 1_000 };
+  const cache = new kit.ZeroizingDekCache({ ttlMs: 500, now: () => clock.now, ...options });
+  return { clock, cache };
+}
+
+test('expired DEKs are wiped without anybody asking for them', () => {
+  const dek = Buffer.alloc(32, 7);
+  for (const [name, touch] of [
+    ['set', (cache) => cache.set('other', dek)], ['get', (cache) => cache.get('other')], ['size', (cache) => cache.size],
+  ]) {
+    const { clock, cache } = cacheWithClock();
+    cache.set('k1', dek);
+    const stored = cache._map.get('k1').dek;
+    clock.now = 1_499;
+    touch(cache);
+    assert.ok(stored.equals(dek), name + ' keeps a key that has not expired');
+    clock.now = 1_500;
+    touch(cache);
+    assert.ok(stored.equals(Buffer.alloc(32)), name + ' wipes an expired key');
+    assert.equal(cache._map.has('k1'), false);
+  }
+  assert.ok(dek.equals(Buffer.alloc(32, 7)), 'the caller keeps its own buffer');
+});
+
+test('wiping expired DEKs leaves the others alone, whatever their order of use', () => {
+  const { clock, cache } = cacheWithClock();
+  const dek = (n) => Buffer.alloc(32, n);
+  cache.set('first', dek(1));
+  clock.now = 1_200;
+  cache.set('second', dek(2));
+  clock.now = 1_300;
+  cache.set('third', dek(3));
+  cache.get('first'); // now the most recently used, still the first to expire
+  clock.now = 1_500;
+  assert.equal(cache.size, 2);
+  assert.equal(cache.get('first'), null);
+  assert.ok(cache.get('second').equals(dek(2)));
+  clock.now = 1_700;
+  assert.equal(cache.get('second'), null);
+  assert.ok(cache.get('third').equals(dek(3)));
+  cache.set('third', dek(4)); // replacing a key starts its time again
+  clock.now = 2_199;
+  assert.ok(cache.get('third').equals(dek(4)));
+  clock.now = Number.NaN;
+  assert.equal(cache.get('third'), null, 'a broken clock wipes instead of keeping');
+  assert.equal(cache.wipedCount, 4);
+});
+
+test('the DEK cache still evicts the least recently used key and hands out copies', () => {
+  const { cache } = cacheWithClock({ maxEntries: 2 });
+  cache.set('a', Buffer.alloc(32, 1));
+  cache.set('b', Buffer.alloc(32, 2));
+  const copy = cache.get('a');
+  cache.set('c', Buffer.alloc(32, 3));
+  assert.equal(cache.get('b'), null);
+  copy.fill(0);
+  assert.ok(cache.get('a').equals(Buffer.alloc(32, 1)));
+  assert.equal(cache.delete('a'), true);
+  assert.equal(cache.delete('a'), false);
+  assert.equal(cache.size, 1);
+});
+
+test('a real DEK cache wipes on its own timer, and clear and dispose stop it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const cache = new kit.ZeroizingDekCache({ ttlMs: 1_000 });
+  const keep = (id) => {
+    cache.set(id, Buffer.alloc(32, 7));
+    return cache._map.get(id).dek;
+  };
+  const wiped = (dek) => dek.equals(Buffer.alloc(32));
+  const first = keep('first');
+  t.mock.timers.tick(600);
+  const second = keep('second');
+  t.mock.timers.tick(399);
+  assert.equal(wiped(first), false);
+  t.mock.timers.tick(1);
+  assert.equal(wiped(first), true, 'wiped by the timer: nobody touched the cache');
+  assert.equal(wiped(second), false);
+  t.mock.timers.tick(600);
+  assert.equal(wiped(second), true, 'the timer goes on while keys are left');
+
+  const third = keep('third');
+  cache.clear();
+  assert.equal(wiped(third), true);
+  const fourth = keep('fourth');
+  assert.ok(cache.get('fourth').equals(Buffer.alloc(32, 7)), 'clear leaves a usable cache');
+  cache.dispose();
+  assert.equal(wiped(fourth), true);
+  assert.equal(cache.size, 0);
+  assert.equal(cache.get('fourth'), null);
+  assert.throws(() => cache.set('fifth', Buffer.alloc(32, 7)), hasCode('PQC_CACHE_DISPOSED'));
+  cache.dispose();
+});
+
+test('a time to live longer than a timer can wait does not wipe early', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const cache = new kit.ZeroizingDekCache({ ttlMs: 2 ** 31 + 5_000 });
+  cache.set('k', Buffer.alloc(32, 7));
+  const stored = cache._map.get('k').dek;
+  t.mock.timers.tick(2 ** 31 - 1);
+  assert.equal(stored[0], 7);
+  t.mock.timers.tick(5_001);
+  assert.equal(stored[0], 0);
+});
+
+test('the DEK cache timer works in real time and does not keep the process alive', () => {
+  const run = (ttlMs, waitMs) => {
+    const script = [
+      'const { ZeroizingDekCache } = require(process.argv[1]);',
+      'const cache = new ZeroizingDekCache({ ttlMs: ' + ttlMs + ' });',
+      "cache.set('k', Buffer.alloc(32, 7));",
+      "const stored = cache._map.get('k').dek;",
+      'const end = Date.now() + ' + waitMs + ';',
+      '(function wait() { if (stored[0] !== 0 && Date.now() < end) setTimeout(wait, 5); })();',
+      "process.on('exit', () => console.log(stored[0]));",
+    ].join('\n');
+    return spawnSync(process.execPath, ['-e', script, require.resolve('../lib/pqc-kit.cjs')], { encoding: 'utf8', timeout: 60_000 });
+  };
+  const wiped = run(20, 30_000);
+  assert.equal(wiped.status, 0, wiped.stderr);
+  assert.equal(wiped.stdout.trim(), '0', 'wiped by the timer');
+  // An hour left on the clock: if the timer held the process, this would run into the 60 s limit.
+  const ended = run(3_600_000, 0);
+  assert.equal(ended.status, 0, String(ended.error || ended.stderr));
+  assert.equal(ended.stdout.trim(), '7', 'the process ended before the key expired');
+});
+
+test('the DEK cache refuses options it cannot use', () => {
+  for (const options of [{ maxEntries: 0 }, { maxEntries: 1.5 }, { ttlMs: 0 }, { ttlMs: Number.NaN }, { ttlMs: Infinity }, { now: null }, { now: 5 }]) {
+    assert.throws(() => new kit.ZeroizingDekCache(options), hasCode('PQC_INVALID_INPUT'));
+  }
 });
