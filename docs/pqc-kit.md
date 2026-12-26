@@ -45,7 +45,7 @@
 
 **†가 붙은 함수는 반드시 `await`를 붙여 부르십시오.** 이 함수들은 답 대신 Promise를 먼저 돌려줍니다. `if (!kit.verifyBackupArtifact(...))`처럼 `await`를 빠뜨리면 서명이 틀려도 늘 통과합니다. `if`는 Promise를 언제나 참으로 보기 때문입니다. `verifyPqAsync`도 같습니다.
 
-확인에 실패했을 때 `verifyPqAsync`, `verifyBackupArtifact`, `verifyOpaqueSessionToken`, `verifyKeyPairConsistency`는 `false`를, `verifyKeyDirectoryEntry`는 `{ ok: false, reason }`을 돌려주고, 나머지는 오류를 던집니다. **이 다섯 함수는 오류를 내지 않으니 돌려받은 값을 꼭 확인하십시오.** 예를 들어 `verifyOpaqueSessionToken`의 답을 보지 않는 로그인 코드는 지어낸 쿠키도 통과시킵니다.
+확인에 실패했을 때 `verifyPqAsync`, `verifyBackupArtifact`, `verifyOpaqueSessionToken`, `verifyKeyPairConsistency`는 `false`를, `verifyKeyDirectoryEntry`는 `{ ok: false, reason }`을 돌려주고, 나머지는 오류를 던집니다. **이 다섯 함수는 서명이나 값이 틀렸을 때 오류를 내지 않으니 돌려받은 값을 꼭 확인하십시오.** 다만 `verifyPqAsync`는 서명이나 데이터가 아예 없으면 `PQC_INVALID_INPUT` 오류를 냅니다. 예를 들어 `verifyOpaqueSessionToken`의 답을 보지 않는 로그인 코드는 지어낸 쿠키도 통과시킵니다.
 
 키트가 거절하며 던지는 오류에는 `PQC_`로 시작하는 `code`가 있습니다. 암호문이 바뀌거나 잘렸으면 `PQC_AUTHENTICATION_FAILED`, 봉투를 다른 키나 다른 행의 값으로 열면 `PQC_COMMITMENT_MISMATCH`입니다. `hpkeOpen`은 키, `aad`, `info`가 다를 때도 `PQC_AUTHENTICATION_FAILED`를 냅니다. 옵션 자리에 `null`을 넘기는 것처럼 호출 자체가 틀리면 `PQC_` 코드가 없는 Node.js의 `TypeError`가 나올 수도 있습니다. 모르는 오류도 실패로 다루십시오.
 
@@ -253,6 +253,8 @@ async function main() {
 
 main();
 ```
+
+`.bin`만 있고 같은 이름의 `.json`이 없으면 두 파일을 쓰는 사이에 멈춘 것입니다. 푸는 데 필요한 값과 서명이 `.json`에 있으므로 그 `.bin`만으로는 되돌릴 수 없습니다. 지우고 백업을 다시 만드십시오.
 
 `openVerifiedBackupArtifact`는 서명이 맞을 때만 그 묶음을 열어 원문을 `Buffer`로 돌려줍니다. `backupId`에는 찾는 백업의 이름을 적습니다. 같은 키로 서명한 다른 백업도 서명은 맞기 때문입니다.
 
@@ -474,7 +476,7 @@ v0.31.0에서 값을 바르게 주고 만든 DEK, 백업, 디렉터리 항목은
 | --- | --- | --- |
 | `wrapTenantDek(pub, dek, { tenant: 'acme', epoch, keyId })`처럼 이름이 틀리거나 빠짐 | 빠진 이름을 알리는 `PQC_INVALID_INPUT` | `{ tenantId: 'acme', epoch, keyId }`. 이미 저장한 DEK는 [아래 절차](#테넌트-없이-감싼-dek-옮기기)로 옮깁니다. |
 | `epoch`에 `Date` 같은 객체 | `PQC_INVALID_INPUT` | 새로 감쌀 때는 `toISOString()` 문자열을 씁니다. 전에 `Date`로 감싼 DEK는 `String(그 Date)`를 주면 열리는데, 시간대와 **언어 설정**이 감쌀 때와 같아야 합니다. 이 글자는 `GMT+0900 (한국 표준시)`나 `GMT+0900 (Korean Standard Time)`처럼 그 컴퓨터의 언어로 적은 시간대 이름으로 끝나기 때문입니다. 열리지 않으면 감싼 컴퓨터의 언어로 적은 이름을 넣어 보십시오. |
-| `tenantId`, `epoch`, `keyId`에 빈 문자열이나 빈칸 | 감쌀 때 `PQC_INVALID_INPUT`. 여는 것은 됩니다. | 값이 빠진 곳을 찾아 고칩니다. 이미 그렇게 감싼 DEK는 [아래 절차](#테넌트-없이-감싼-dek-옮기기)로 옮깁니다. |
+| `tenantId`나 `epoch`에 빈 문자열이나 빈칸 | 감쌀 때 `PQC_INVALID_INPUT`. 여는 것은 됩니다. `keyId`의 빈칸은 v0.31.0도 거절했습니다. | 값이 빠진 곳을 찾아 고칩니다. 이미 그렇게 감싼 DEK는 [아래 절차](#테넌트-없이-감싼-dek-옮기기)로 옮깁니다. |
 | `tenantId`에 글자 `'undefined'`, `'null'`, `'NaN'`, `'[object Object]'` | 감쌀 때 `PQC_INVALID_INPUT`. 여는 것은 됩니다. | 값이 빠진 곳을 찾아 고칩니다. 이미 그렇게 감싼 DEK는 [아래 절차](#테넌트-없이-감싼-dek-옮기기)로 옮깁니다. |
 | `encryptEnvelope`의 `table`, `rowId`, `column`, `keyVersion`에 객체, `NaN`, `true` | `PQC_INVALID_INPUT`. 전에는 객체가 모두 `[object Object]`로 묶여, 값을 다른 행으로 옮겨도 열렸습니다. | `row`가 아니라 `row.id`를 넘깁니다. 이미 저장한 값은 `decryptEnvelope`에 전과 같은 값을 주면 열리니, 바른 값으로 다시 암호화합니다. |
 | `fill(0)`으로 지운 DEK를 넘김 | `PQC_DEGENERATE_SECRET`. 전에는 모두 0인 키로 암호화했습니다. | 지우기 전에 넘깁니다. 이미 그렇게 암호화한 값은 누구나 열 수 있으니, `decryptEnvelope`로 열어 새 DEK로 다시 암호화합니다. |

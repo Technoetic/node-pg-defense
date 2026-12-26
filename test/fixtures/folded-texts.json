@@ -70,7 +70,6 @@
     "PQC ciphertext/signature column uses TEXT/VARCHAR (Base64 adds ~33% st",
     "Percona pg_tde block-level TDE extension detected; TDE protects physic",
     "Single table stores both per-row KEM ciphertext and PQC signature (~4.",
-    "pgcrypto database-side encryption function detected; move encryption t",
     "{} is an AEAD cipher with a 128-bit key. The project policy calls for "
   ],
   "43": [
