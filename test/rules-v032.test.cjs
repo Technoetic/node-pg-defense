@@ -5,7 +5,12 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { inspectAdvisories, listAdvisoryMeasurements, PG_MIN_MINOR_BY_MAJOR } = require('../lib/advisories.cjs');
+const {
+  inspectAdvisories,
+  listAdvisoryMeasurements,
+  NODE_MIN_VERSION_BY_MAJOR,
+  PG_MIN_MINOR_BY_MAJOR,
+} = require('../lib/advisories.cjs');
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 const { inspectPqcSecurity } = require('../lib/pqc-scan.cjs');
 
@@ -180,6 +185,16 @@ test('an image without a readable version says that the version check did not ru
   }
 });
 
+test('the advice for an unknown image version names the current floors', () => {
+  for (const [major, minor] of Object.entries(PG_MIN_MINOR_BY_MAJOR)) {
+    assert.match(from('postgres')[0].message, new RegExp('[ /]' + major + '\\.' + minor + '[ .]'));
+  }
+  for (const { major, minor, patch } of Object.values(NODE_MIN_VERSION_BY_MAJOR)) {
+    assert.match(from('node:lts')[0].message, new RegExp('[ /]' + [major, minor, patch].join('\\.') + '[ .]'));
+  }
+  assert.match(from('pgbouncer')[0].message, / 1\.26\.2 or later\.$/);
+});
+
 test('images with a readable version keep their own answer, and other images stay quiet', () => {
   for (const image of [
     'postgres:18.7',
@@ -195,6 +210,10 @@ test('images with a readable version keep their own answer, and other images sta
     'scratch',
     '${BASE_IMAGE}',
     'my-node',
+    // Called "node", but not Node.js.
+    'calico/node:v3.27.0',
+    'quay.io/calico/node:latest',
+    'kindest/node:v1.31.0' + DIGEST,
     'example/postgres-exporter:latest',
     'prom/node-exporter',
     'postgresql-client:latest',
@@ -208,6 +227,7 @@ test('images with a readable version keep their own answer, and other images sta
   }
   assert.match(from('bitnami/postgresql:14.1.0')[0].message, /end-of-life major release/);
   assert.match(from('${REGISTRY}/node:20')[0].message, /end-of-life or unsupported release line/);
+  assert.match(from('cimg/node:18.20')[0].message, /end-of-life or unsupported release line/);
   assert.match(from('postgis/postgis:15-3.4')[0].message, /does not establish the deployed minor version/);
   // Prose and comments are not image lines.
   assert.deepEqual(inspectAdvisories('RUN echo "from postgres"\n# FROM postgres\nENV X=image: node\n', 'Dockerfile'), []);
