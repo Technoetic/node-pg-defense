@@ -462,6 +462,20 @@ app.get('/', async (req, res) => {
   await pool.query(`SELECT * FROM t WHERE n = $1 ORDER BY ${o.sort}`, [o.n]);
 });
 
+=== the type of this in TypeScript is no parameter
+--- list.ts
+import type { Pool } from 'pg';
+export function list(this: { db: Pool }, by: string, limit: number) {
+  return this.db.query(`SELECT * FROM t ORDER BY ${by} LIMIT ${Number(limit)}`); //> first | by | ORDER BY
+}
+--- a.ts
+import express from 'express';
+import { Pool } from 'pg';
+import { list } from './list';
+const app = express();
+const pool = new Pool();
+app.get('/', async (req, res) => { res.json(await list.call({ db: pool }, req.query.by as string, 10)); });
+
 === copies of an object
 --- a.js
 %app
