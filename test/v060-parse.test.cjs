@@ -1714,8 +1714,9 @@ function editCheckChild() {
       seen.add(filename);
       return real(source, filename);
     }
-    const findings = [{ control: '01', line: 1, kind: 'review', message: 'The JavaScript source could not be parsed; review it manually.' }];
-    return mode === 'fault' ? { edits: [], findings } : { edits: [], findings, parseLimit: true };
+    const findings = [{ control: '01', line: 1, kind: 'notice', message: 'The JavaScript source could not be parsed; review it manually.' }];
+    const failed = { edits: [], findings, parseFailed: true };
+    return mode === 'fault' ? failed : { ...failed, parseLimit: true };
   };
   const { runDefense } = require(process.argv[2]);
   const report = runDefense('check', process.argv[3]);

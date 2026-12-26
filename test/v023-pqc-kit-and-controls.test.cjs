@@ -43,7 +43,6 @@ test('v0.23.0: catalogue grew to 73 controls with category 12 at 72-73 (manifest
   assert.equal(cat12[0].category, 'PQC 실구현·키 무결성과 사이드채널 경계');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.31.0');
   assert.equal(pkg.dependencies, undefined);
 
   const controlsMd = fs.readFileSync(path.join(root, 'docs', 'controls.md'), 'utf8');
@@ -489,7 +488,8 @@ test('v0.23.0: offline contracts, pg-defense diff, CycloneDX 1.6 CBOM, --cbom-di
   assert.equal(report.controls.length, 73);
   assert.equal(report.positiveControl.passed, true);
   assert.equal(report.positiveControl.passedCount, report.positiveControl.total);
-  assert.equal(report.absenceProof.absentEverywhereIsProven, true);
+  assert.equal(report.absenceProof.absentEverywhereIsProven, false);
+  assert.equal(report.absenceProof.noKnownGapInSelectedFiles, true);
   assert.match(report.scanFingerprint.sha256, /^[0-9a-f]{64}$/);
   assert.equal(report.pqcFeasibility.verdict, 'ready_now');
   assert.equal(report.evidenceTruncation.truncated, false);
@@ -732,6 +732,7 @@ test('v0.23.0: independent audit regressions (MAJOR-1..4, MINOR-1..6)', async (t
   assert.equal(tsOnlyReport.absenceProof.layers.jsAst, 'not_applicable');
   assert.equal(tsOnlyReport.absenceProof.layers.tsFallback, 'fallback_only');
   assert.equal(tsOnlyReport.absenceProof.absentEverywhereIsProven, false);
+  assert.equal(tsOnlyReport.absenceProof.noKnownGapInSelectedFiles, false);
 
   // MINOR-6: SQL SECURITY DEFINER string literal '::ffff:127.0.0.1' and builtin ::tsvector do not FP
   const sqlClean = sqlControls(

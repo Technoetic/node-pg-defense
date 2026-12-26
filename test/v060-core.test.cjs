@@ -763,10 +763,10 @@ test('CLAIMS-2: only package.json pins and npm lock files are compared with the 
   assert.equal(inspectAdvisories(npm, 'package-lock.json').length, 2);
   assert.equal(inspectAdvisories(npm, 'npm-shrinkwrap.json').length, 2);
 
-  const readme = readDoc('README.md');
+  const scopeMd = readDoc('docs/scope.md');
   const controlsMd = readDoc('docs/controls.md');
   for (const [label, text] of [
-    ['README.md', readme],
+    ['docs/scope.md', scopeMd],
     ['docs/controls.md', controlsMd],
     ['control 30 action', byId(assessControls([]), '30').action],
   ]) {
@@ -774,7 +774,7 @@ test('CLAIMS-2: only package.json pins and npm lock files are compared with the 
     assert.match(text, /pnpm-lock\.yaml`?·`?yarn\.lock[^.]*대조하지 않/, label);
   }
   // The earlier unqualified sentences are gone.
-  assert.doesNotMatch(readme, /잠금 파일·컨테이너 설정의 2023–2026/);
+  assert.doesNotMatch(scopeMd, /잠금 파일·컨테이너 설정의 2023–2026/);
   assert.doesNotMatch(controlsMd, /잠금 파일의 오프라인 패치 하한/);
 });
 
@@ -853,7 +853,7 @@ test('CLAIMS-5 / PLAT-4: committed libpq client files are read at the root and o
   assert.deepEqual(files.map((f) => f.path).sort(), ['.pgpass', 'deploy/.pgpass', 'etc/db/pg_service.conf', 'package.json']);
   assert.deepEqual(skipped, []);
   for (const [label, text] of [
-    ['README.md', readDoc('README.md')],
+    ['docs/scope.md', readDoc('docs/scope.md')],
     ['docs/controls.md', readDoc('docs/controls.md')],
   ]) {
     assert.match(text, /점\(`\.`\)으로 시작하는 디렉터리가 없는 하위 디렉터리에서만 읽/, label);
@@ -861,9 +861,9 @@ test('CLAIMS-5 / PLAT-4: committed libpq client files are read at the root and o
       assert.ok(text.includes(dir), label + ' names ' + dir);
     }
   }
-  // The README summary of controls 31-38 carries the same location qualifier.
+  // The summary of control 35 carries the same location qualifier.
   assert.match(
-    readDoc('README.md'),
+    readDoc('docs/scope.md'),
     /패키지 루트나 경로에 점\(`\.`\)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `\.pgpass`/,
   );
 });
@@ -887,5 +887,5 @@ test('control 36 text and the docs describe the Sequelize ssl key per major, unr
   assert.match(controlsMd, /psql `COPY \.\.\. FROM stdin` 뒤의 데이터 블록\(`\\\.` 줄까지\)을 앞뒤 문장과 끊어 읽으므로/);
   assert.match(controlsMd, /블록의 행은 건너뛰지 않고 그대로 문장 검사를 받는다/);
   assert.doesNotMatch(controlsMd, /SQL 문장이 아닌 데이터로 보고 건너뛴다/);
-  assert.match(readDoc('README.md'), /node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값/);
+  assert.match(readDoc('docs/scope.md'), /node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값/);
 });

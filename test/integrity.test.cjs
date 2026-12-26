@@ -75,9 +75,13 @@ test('manifests, release badge, README and package tree membership stay aligned 
 
   const badge = fs.readFileSync(path.join(root, 'docs', 'art', 'badge-release.svg'), 'utf8');
   assert.ok(badge.includes('v' + version), 'release badge must match package version');
-  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-  assert.ok(readme.includes('releases/tag/v' + version), 'README badge link must match version');
-  assert.ok(readme.includes('--branch v' + version), 'README clone command must match version');
+  for (const name of ['README.md', 'README.en.md']) {
+    const readme = fs.readFileSync(path.join(root, name), 'utf8');
+    assert.ok(readme.includes('releases/tag/v' + version), name + ' badge link must match version');
+    assert.ok(readme.includes('--branch v' + version), name + ' clone command must match version');
+    // The sample report names the version that printed it.
+    assert.ok(readme.includes('node-pg-defense ' + version + ' check'), name + ' sample report must match version');
+  }
   assert.ok(fs.existsSync(path.join(root, 'SECURITY.md')));
 
   const expectedRootEntries = new Set([
@@ -88,7 +92,10 @@ test('manifests, release badge, README and package tree membership stay aligned 
     '.gitattributes',
     '.github',
     '.gitignore',
+    'CHANGELOG.md',
+    'CONTRIBUTING.md',
     'LICENSE',
+    'README.en.md',
     'README.md',
     'SECURITY.md',
     'docs',

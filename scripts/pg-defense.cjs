@@ -33,11 +33,32 @@ const {
   buildSurfaceHealthGate,
   collectOperationalWarnings,
 } = require('../lib/contracts.cjs');
+const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
+const { buildOverview, formatReport, formatDiff } = require('../lib/report-text.cjs');
+const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
 const { scanProject, atomicApply, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
 
 const MAX_DIFF_REPORT_BYTES = 16 * 1024 * 1024;
-const usage =
-  'node scripts/pg-defense.cjs check|apply|restore --project <package-directory> [--timing-series <file>] [--json] [--fail-on-candidate] [--fail-on-incomplete] | diff --before <before.json> --after <after.json> [--json]';
+const usage = `node scripts/pg-defense.cjs <command> [options]
+
+check --project <package-directory>    read the package and report; changes nothing
+  --all                   every line and the checklist (the default report stays below 10 KB)
+  --pqc                   include the post-quantum checks
+  --json                  full data
+  --sarif                 warnings in SARIF 2.1.0 for code-scanning pages and editors
+  --fail-on-warning       exit 4 when there is a warning or a possible edit (post-quantum only with --pqc)
+  --fail-on-candidate     exit 2 when an automatic edit is possible
+  --fail-on-incomplete    exit 3 when a selected file was skipped or not analysed
+  --timing-series <file>  timing data for the periodic-signal block of --json
+apply --project <package-directory>    make the automatic edits; commit your work first
+  --all, --pqc, --json
+restore --project <package-directory>  undo the last apply
+  --json
+diff --before <before.json> --after <after.json>   compare two check --json reports
+  --all, --json
+  --fail-on-new-warning   exit 4 when the later report has a warning that the earlier one does not have
+
+Exit codes: 0 done, 1 error, 2 possible edit, 3 incomplete, 4 warning. Of 2, 3 and 4 the first match of 3, 4, 2 counts.`;
 const MAX_TIMING_SERIES_BYTES = 4 * 1024 * 1024;
 
 // v0.27.0: opt-in offline timing series for periodicTimingSignal (check --timing-series <file>).
@@ -115,8 +136,9 @@ const NEXT_LEGAL_STEPS = Object.freeze(
       'Run node scripts/pg-defense.cjs restore --project <package-directory> --json to finish rollback.',
     ],
     CONFLICT_CHANGED: [
-      'Review recent edits to the conflicting file with git diff.',
-      'Re-run check to refresh analysis before re-running apply or restore.',
+      'The named file was changed after this tool read or wrote it, so nothing was overwritten.',
+      'After apply: run apply again; it reads the file as it is now.',
+      'After restore: keep a copy of your later edit, take that edit out of the file, run restore again, then put it back.',
     ],
     BACKUP_INTEGRITY: [
       'Do not overwrite source files; inspect .node-pg-defense/ backups and recover originals from git.',
@@ -320,7 +342,7 @@ function runDefense(command, project, opts = {}) {
     err.code = 'INVALID_OPTIONS';
     throw err;
   }
-  const { root, files, skipped, stack, canTransformPg } = scanProject(path.resolve(project));
+  const { root, files, skipped, notRead, stack, canTransformPg } = scanProject(path.resolve(project));
   // Server/session-wide read-only surface declared by configuration files (default_transaction_read_only=on).
   // It applies to SQL files scanned in the same project; per-file JS surfaces are detected in js-scan.cjs.
   const projectReadOnlySurface = files.some((f) => {
@@ -337,6 +359,12 @@ function runDefense(command, project, opts = {}) {
   function pushFinding(file, control, line, message, detail) {
     findings.push({ file, control, line, message });
     controlFindings.push(detail ? { file, control, line, detail } : { file, control, line });
+  }
+  // What the scan did not do in a file. It stays in the list of findings for readers of the JSON report,
+  // but it is marked, and neither the warnings nor the evidence of a control count it.
+  function pushNotice(file, control, line, message) {
+    findings.push({ file, control, line, message, kind: 'notice' });
+    controlFindings.push({ file, control, line, evidence: false });
   }
   for (const f of files) {
     const unicodeHits = scanInvisibleUnicode(f.text);
@@ -377,18 +405,17 @@ function runDefense(command, project, opts = {}) {
     if (f.text !== '' && !/\.[cm]?tsx?$/i.test(f.path) && (!jsSec.parsed || result.parseFailed)) {
       parseFailedPaths.add(f.path);
     }
-    for (const r of result.findings) pushFinding(f.path, r.control, r.line, r.message);
+    for (const r of result.findings) {
+      if (r.kind === 'notice') pushNotice(f.path, r.control, r.line, r.message);
+      else pushFinding(f.path, r.control, r.line, r.message);
+    }
     // The scanner and the codemod analysis parse the file separately, and at the edge of the
     // stack one can fail where the other succeeds. When the scanner could not read the tree of
     // a file that is not empty, its tree rules did not run: unless the analysis already asks
     // for a review of the file (it could not parse it either, or it is TypeScript or JSX), the
     // file gets the manual-review finding whatever the other parse did.
-    if (
-      !jsSec.parsed &&
-      f.text !== '' &&
-      !result.findings.some((r) => /could not be parsed|require a project-aware review/.test(r.message))
-    ) {
-      pushFinding(f.path, '01', 1, 'The JavaScript source could not be parsed; review it manually.');
+    if (!jsSec.parsed && f.text !== '' && !result.findings.some((r) => r.kind === 'notice')) {
+      pushNotice(f.path, '01', 1, 'The JavaScript source could not be parsed; review it manually.');
     }
     if (!result.edits.length) continue;
     if (hasUnicodeHazard) {
@@ -441,15 +468,23 @@ function runDefense(command, project, opts = {}) {
       );
       continue;
     }
-    if (replay.edits.length || replay.findings.some((x) => /could not be parsed/.test(x.message)))
+    if (replay.edits.length || replay.parseFailed || replay.findings.some((x) => x.kind === 'notice'))
       throw Error('Edit validation failed for ' + f.path);
     changes.push({ path: f.path, before: f.text, after });
-    locations.push(...result.edits.map((e) => ({ file: f.path, control: e.control, line: e.line })));
+    locations.push(
+      ...result.edits.map((e) => ({
+        file: f.path,
+        control: e.control,
+        line: e.line,
+        check: 'value_not_already_quote_doubled',
+      })),
+    );
   }
+  const warnings = findings.filter((f) => f.kind !== 'notice');
   const controls = assessControls(files, { changes: locations, findings: controlFindings });
   const hndlInventory = buildHndlInventory(files);
   const advisoryVintage = assessAdvisoryVintage();
-  const cbom = buildCbom(files);
+  const cbom = { ...buildCbom(files), tlsHybridGroupSettings: hybridGroupSettings(files) };
   const positiveControl = runPositiveControlCanary({
     analyzeSource,
     inspectJsSecurity,
@@ -466,20 +501,20 @@ function runDefense(command, project, opts = {}) {
     version: PKG_VERSION,
     advisoryBaselineAsOf: advisoryVintage.asOf,
   });
-  const pqcFeasibility = assessPqcFeasibility({ cbom, findings });
+  const pqcFeasibility = assessPqcFeasibility({ cbom, findings: warnings });
   const evidenceTruncation = computeEvidenceTruncation(controls, [...locations, ...controlFindings]);
   // v0.24.0 offline report contracts: every one is computed from the scan result alone and makes
   // no network or runtime probe. `measured` stays empty here because check has no measurement
   // channel; verify-pqc --kat/--runtime output is the source of measured evidence.
-  const replacementChain = buildReplacementChain({ cbom, findings });
-  const crossLayerConvergence = assessCrossLayerConvergence({ findings });
-  const measuredVsPredicted = compareMeasuredAndPredicted({ findings, measured: [] });
-  const neighbourDensityAnomaly = scoreNeighbourDensity({ findings, cbom });
+  const replacementChain = buildReplacementChain({ cbom, findings: warnings });
+  const crossLayerConvergence = assessCrossLayerConvergence({ findings: warnings, cbom });
+  const measuredVsPredicted = compareMeasuredAndPredicted({ findings: warnings, measured: [] });
+  const neighbourDensityAnomaly = scoreNeighbourDensity({ findings: warnings, cbom });
   // v0.25.0 contracts (BioQ /pathway·/ot_target·/gdsc·/tox_measured·/eggnog·/hprc and AstroQ
   // /freshness·/revisit/ladder shapes). All inputs are the scan result; no network or runtime probe.
-  const specificFirstPathway = buildSpecificFirstPathway({ findings, cbom, controls });
+  const specificFirstPathway = buildSpecificFirstPathway({ findings: warnings, cbom, controls });
   const unitConsensusEnvelope = buildUnitConsensusEnvelope({
-    findings,
+    findings: warnings,
     measurements: listAdvisoryMeasurements(),
     advisoryVintage,
     evidenceTruncation,
@@ -489,12 +524,12 @@ function runDefense(command, project, opts = {}) {
   // v0.27.0 contracts (BioQ /ot_evidence·/gtex_demography·/codon/health and AstroQ /periodogram·/health
   // shapes). All inputs come from this scan or an explicit offline --timing-series file; no network.
   const evidenceTriangulation = buildEvidenceTriangulation({
-    findings, measured: [], cbom, controls,
+    findings: warnings, measured: [], cbom, controls,
     subject: { scanSha256: scanFingerprint.sha256, coverageSha256: coverageFingerprint.sha256 },
   });
   const cohortBiasSlice = buildCohortBiasSlice({
     files,
-    findings,
+    findings: warnings,
     controls,
     skipped,
     parseFailed: [...parseFailedPaths],
@@ -534,6 +569,15 @@ function runDefense(command, project, opts = {}) {
     stack,
     driverEligibleForAutomaticEdit: canTransformPg,
     assessment: 'source-before-edit',
+    overview: buildOverview({
+      files,
+      skipped,
+      notRead,
+      parseFailedPaths,
+      findings,
+      candidates: locations,
+      applied: tx !== null,
+    }),
     advisoryVintage,
     positiveControl,
     absenceProof,
@@ -567,32 +611,12 @@ function runDefense(command, project, opts = {}) {
     candidates: locations,
     findings,
     skipped,
+    notRead,
     controls,
   };
 }
-function format(report) {
-  if (report.command === 'diff') {
-    const s = report.diff.summary;
-    const lines = [
-      `diff | revealed=${s.revealed} appeared=${s.appeared} disappeared=${s.disappeared} moved=${s.moved} unchanged=${s.unchanged} unassessed=${s.unassessed ?? 0} ambiguous=${s.ambiguous ?? 0}`,
-      `coverage changed=${report.diff.coverage.changed ?? 'unknown'}`,
-    ];
-    if (report.diff.addedControlIds.length) {
-      lines.push('added controls: ' + report.diff.addedControlIds.join(', '));
-    }
-    for (const r of report.diff.revealed) lines.push(`revealed ${r.file}:${r.line} [${r.control}] ${r.message}`);
-    for (const a of report.diff.appeared) lines.push(`appeared ${a.file}:${a.line} [${a.control}] ${a.message}`);
-    for (const d of report.diff.disappeared) lines.push(`disappeared ${d.file}:${d.line} [${d.control}] ${d.message}`);
-    for (const m of report.diff.moved) lines.push(`moved ${m.file}:${m.beforeLine}->${m.afterLine} [${m.control}] ${m.message}`);
-    for (const u of report.diff.unassessed) {
-      lines.push(`unassessed ${u.file}:${u.line} [${u.control}] ${u.side}=${u.reason} ${u.message}`);
-    }
-    for (const group of report.diff.ambiguous) {
-      const list = (rows) => rows.map((row) => row.line).join(',');
-      lines.push(`ambiguous ${group.file} [${group.control}] ${group.reason} before=${list(group.before)} after=${list(group.after)}`);
-    }
-    return lines.join('\n');
-  }
+function format(report, options) {
+  if (report.command === 'diff') return formatDiff(report, options);
   if (report.command === 'restore')
     return (
       'Restored ' +
@@ -600,41 +624,54 @@ function format(report) {
       ' file(s).' +
       (report.transaction ? ' Transaction ' + report.transaction : '')
     );
-  const s = report.summary;
-  const header =
-    report.command +
-    ' | ' +
-    report.stack +
-    ' | ' +
-    s.scannedFiles +
-    ' files | ' +
-    s.plannedEdits +
-    ' proposed, ' +
-    s.appliedEdits +
-    ' applied; ' +
-    s.skippedFiles +
-    ' skipped.';
-  const coverage = report.coverageFingerprint.complete
-    ? 'coverage complete within scan scope'
-    : 'coverage incomplete: ' + report.absenceProof.incompleteReasons.join(', ');
-  const lines = [header, coverage, ...report.controls.map((c) => c.id + '  ' + c.status + '  ' + c.title)];
-  for (const c of report.candidates) lines.push('candidate ' + c.file + ':' + c.line);
-  for (const f of report.findings) lines.push('review ' + f.file + ':' + f.line + ' ' + f.message);
-  for (const sk of report.skipped)
-    lines.push('skipped ' + sk.file + ' [' + (sk.reasonCode || 'unreadable') + '] — ' + sk.reason);
-  if (report.transaction) lines.push('Local change set ' + report.transaction);
-  if (report.hndlInventory) {
-    const h = report.hndlInventory.summary;
-    lines.push(
-      'HNDL inventory: ' + h.total + ' long-term item(s), ' + h.pqProtected + ' PQ-protected, ' + h.unprotected + ' unprotected.',
-    );
-    for (const item of report.hndlInventory.items) {
-      lines.push('hndl ' + item.file + ' [' + item.category + '] ' + (item.pqProtected ? 'pq-protected' : 'unprotected'));
-    }
-  }
-  lines.push('Use --json for evidence, next actions and verification for all 73 controls.');
-  return lines.join('\n');
+  return formatReport(report, options);
 }
+
+// Text from the scanned project can hold characters that are invisible or that turn the reading direction.
+// Inside JSON they are written as escapes: the value stays the same and the reader sees that they are there.
+function toJson(value) {
+  return JSON.stringify(value, null, 2).replace(
+    /[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g,
+    (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'),
+  );
+}
+
+function invalidOptions(message) {
+  const err = new Error(message);
+  err.code = 'INVALID_OPTIONS';
+  throw err;
+}
+
+// Which options a command takes. Everything else is refused, so that a gate which was meant to fail a
+// build cannot be written after a command that ignores it.
+const COMMAND_OPTIONS = Object.freeze({
+  check: ['--project', '--timing-series', '--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-candidate', '--fail-on-incomplete'],
+  apply: ['--project', '--json', '--all', '--pqc'],
+  restore: ['--project', '--json'],
+  diff: ['--before', '--after', '--json', '--all', '--fail-on-new-warning'],
+});
+
+function requireAllowed(command, opts) {
+  const allowed = Object.hasOwn(COMMAND_OPTIONS, command) ? COMMAND_OPTIONS[command] : null;
+  if (!allowed) invalidOptions(usage);
+  for (const key of Object.keys(opts)) {
+    if (allowed.includes(key)) continue;
+    const owners = Object.keys(COMMAND_OPTIONS).filter((name) => COMMAND_OPTIONS[name].includes(key));
+    invalidOptions(`${key} is for ${owners.join(', ')} only`);
+  }
+  if (opts['--json'] && opts['--sarif']) invalidOptions('Choose one of --json and --sarif');
+}
+
+function exitCodeFor(report, opts) {
+  if (report.command === 'diff') return opts['--fail-on-new-warning'] && report.diff.newWarnings.total ? 4 : 0;
+  if (report.command === 'restore') return 0;
+  if (opts['--fail-on-incomplete'] && !report.coverageFingerprint.complete) return 3;
+  const { total, postQuantum } = report.overview.warnings;
+  const places = total + report.candidates.length + (opts['--pqc'] ? postQuantum : 0);
+  if (opts['--fail-on-warning'] && places) return 4;
+  return opts['--fail-on-candidate'] && report.candidates.length ? 2 : 0;
+}
+
 function main(argv) {
   if (argv.includes('--help') || argv.includes('-h')) {
     console.log(usage);
@@ -645,40 +682,23 @@ function main(argv) {
     const opts = parseOptions(
       rest,
       ['--project', '--before', '--after', '--timing-series'],
-      ['--json', '--fail-on-candidate', '--fail-on-incomplete'],
+      ['--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-new-warning', '--fail-on-candidate', '--fail-on-incomplete'],
     );
-    if (opts['--timing-series'] && command !== 'check') {
-      const err = new Error('--timing-series is for check only');
-      err.code = 'INVALID_OPTIONS';
-      throw err;
+    requireAllowed(command, opts);
+    let report;
+    if (command === 'diff') report = runDiff(opts['--before'], opts['--after']);
+    else {
+      const timingSeries = opts['--timing-series'] ? loadTimingSeriesFile(path.resolve(opts['--timing-series'])) : undefined;
+      report = runDefense(command, opts['--project'], timingSeries ? { timingSeries } : {});
     }
-    if (command === 'diff') {
-      if (opts['--project'] || opts['--fail-on-candidate'] || opts['--fail-on-incomplete']) {
-        const err = new Error('diff only accepts --before, --after, and --json');
-        err.code = 'INVALID_OPTIONS';
-        throw err;
-      }
-      const report = runDiff(opts['--before'], opts['--after']);
-      console.log(opts['--json'] ? JSON.stringify(report, null, 2) : format(report));
-      return;
+    const postQuantum = Boolean(opts['--pqc']);
+    if (opts['--json']) console.log(toJson(report));
+    else if (opts['--sarif']) {
+      const prefix = repositoryPrefix(path.resolve(opts['--project']));
+      console.log(toJson(toSarif(report, { postQuantum, prefix })));
     }
-    if (opts['--before'] || opts['--after']) {
-      const err = new Error('--before and --after are for diff only');
-      err.code = 'INVALID_OPTIONS';
-      throw err;
-    }
-    for (const flag of ['--fail-on-candidate', '--fail-on-incomplete']) {
-      if (opts[flag] && command !== 'check') {
-        const err = new Error(flag + ' is for check only');
-        err.code = 'INVALID_OPTIONS';
-        throw err;
-      }
-    }
-    const timingSeries = opts['--timing-series'] ? loadTimingSeriesFile(path.resolve(opts['--timing-series'])) : undefined;
-    const report = runDefense(command, opts['--project'], timingSeries ? { timingSeries } : {});
-    console.log(opts['--json'] ? JSON.stringify(report, null, 2) : format(report));
-    if (opts['--fail-on-incomplete'] && !report.coverageFingerprint.complete) process.exitCode = 3;
-    else if (opts['--fail-on-candidate'] && report.summary.plannedEdits) process.exitCode = 2;
+    else console.log(format(report, { all: Boolean(opts['--all']), postQuantum, project: opts['--project'] }));
+    process.exitCode = exitCodeFor(report, opts);
   } catch (e) {
     const errorCode = typeof e.code === 'string' ? e.code : 'ENGINE_ERROR';
     const nextLegalSteps = nextLegalStepsFor(errorCode);
@@ -691,4 +711,4 @@ function main(argv) {
   }
 }
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { runDefense, runDiff, parseOptions, format, nextLegalStepsFor, NEXT_LEGAL_STEPS, buildHndlInventory, loadTimingSeriesFile };
+module.exports = { runDefense, runDiff, parseOptions, format, toJson, exitCodeFor, nextLegalStepsFor, NEXT_LEGAL_STEPS, buildHndlInventory, loadTimingSeriesFile };

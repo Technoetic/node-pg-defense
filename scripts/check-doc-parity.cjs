@@ -48,6 +48,9 @@ const REQUIRED_SECURITY_MODULES = Object.freeze([
   'scripts/verify-evidence.cjs',
   'scripts/accept-evidence.cjs',
   'lib/report-coverage.cjs',
+  'lib/report-text.cjs',
+  'lib/sarif.cjs',
+  'lib/tls-groups.cjs',
   'lib/mlkem-kat.cjs',
   'lib/cctv-kat.cjs',
   'lib/xwing-kat.cjs',
@@ -117,7 +120,7 @@ function iterFencedBlocks(markdown) {
 
 function activeDocs(root) {
   const out = [];
-  for (const rel of ['README.md', 'SECURITY.md', 'skills/node-pg-defense/SKILL.md']) {
+  for (const rel of ['README.md', 'README.en.md', 'SECURITY.md', 'CONTRIBUTING.md', 'skills/node-pg-defense/SKILL.md']) {
     const p = path.join(root, rel);
     if (fs.existsSync(p)) out.push({ rel, full: p });
   }
@@ -346,7 +349,7 @@ function checkHostControlParity(root) {
   for (const host of ['agy', 'claude', 'codex']) {
     check('scripts/install-host.cjs#' + host, installer.reviewPrompt(host));
   }
-  for (const rel of ['README.md', 'skills/node-pg-defense/SKILL.md']) {
+  for (const rel of ['README.md', 'README.en.md', 'skills/node-pg-defense/SKILL.md']) {
     check(rel, readText(path.join(root, rel)));
   }
   for (const rel of ['plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json',

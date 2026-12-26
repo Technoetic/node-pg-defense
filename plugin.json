@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "node-pg-defense",
   "displayName": "Node PG Defense",
-  "version": "0.31.0",
-  "description": "Refactor Node.js PostgreSQL access and review 73 defense controls including NIST/IETF PQC.",
+  "version": "0.32.0",
+  "description": "Review 73 Node.js and PostgreSQL defense controls (SQL injection, roles, TLS, credentials, versions, post-quantum cryptography) and apply one narrow, reversible query edit.",
   "author": {
     "name": "Technoetic"
   },

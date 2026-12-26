@@ -162,8 +162,9 @@ test('v0.27.0: surfaceHealthGate separates liveness/readiness/gate and fails clo
   assert.equal(ready.liveness, 'serving');
   assert.equal(ready.readiness.state, 'ready');
   assert.equal(ready.readiness.ok, true);
-  assert.equal(ready.gate.state, 'passed');
-  assert.equal(ready.gate.passed, true);
+  // The gate describes the tool. It never says that the scanned app passed something.
+  assert.equal(ready.gate.state, 'no_tool_problem');
+  assert.equal(ready.gate.passed, false);
   assert.equal(ready.confidence, 'normal');
   assert.equal(ready.surfaces.find((s) => s.surface === 'scanner').state, 'ready');
   assert.equal(ready.surfaces.find((s) => s.surface === 'proxy').state, 'ready');

@@ -1,0 +1,78 @@
+# 무엇을 보고, 무엇을 보지 않나
+
+`check`는 `--project`로 고른 패키지 하나의 파일을 읽습니다. 앱의 코드를 실행하지 않고, 데이터베이스나 네트워크에 연결하지 않습니다. 보지 않은 것은 보고서의 `Not followed`, `Not parsed`, `Skipped`, `Not read` 줄에 나옵니다.
+
+## 따라가지 않는 것
+
+경고는 규칙에 맞는 줄에만 붙습니다. 이 도구는 자기가 놓친 것을 알지 못하므로, 경고가 0건이어도 안전하다는 뜻이 아닙니다. 특히 다음은 사람이나 에이전트가 코드를 읽어야 합니다.
+
+- **앱이 만든 도우미 함수.** `query(text)`처럼 SQL 글을 받아 넘기는 함수가 있으면, 그 함수 안의 한 줄에만 경고가 붙거나 아무 데도 붙지 않습니다. 함수를 부르는 자리는 알려 주지 않습니다.
+- **다른 파일에서 온 값.** 값이 어디서 왔고 중간에 무엇으로 걸러졌는지 따지지 않습니다.
+- **TypeScript의 SQL 글.** TypeScript 파일에서는 이름으로 알아볼 수 있는 호출과 설정만 봅니다. 글을 이어 붙였는지는 보지 않습니다.
+- **저장 함수 안의 이어 붙이기.** `EXECUTE`에 글을 이어 붙인 곳에 경고가 없을 수 있습니다.
+- **운영 중인 서버.** 파일에 적힌 설정만 봅니다. 실제 역할, 권한, 서버 설정은 서버에서 확인해야 합니다.
+
+얼마나 찾고 얼마나 놓치는지 잰 값은 [측정 결과](measurements.md)에 있습니다.
+
+## 검사할 수 있는 패키지
+
+- `package.json`의 실행, 선택, 피어 의존성에 다음 가운데 하나가 있어야 합니다: `pg`, `postgres`, `pg-promise`, `slonik`, `@neondatabase/serverless`, `@prisma/adapter-pg`, `pg-native`, `@mikro-orm/postgresql`, `@sequelize/postgres`. 또는 Prisma 설정의 데이터소스가 PostgreSQL이어야 합니다.
+- 둘 다 아니면 `MISSING_PG_EVIDENCE` 오류로 멈춥니다. 여러 패키지로 나뉜 저장소에서는 SQL이 든 공용 패키지가 여기에 걸릴 수 있습니다. 그런 패키지는 아직 검사하지 못합니다.
+- 자체 `package.json`이 있는 하위 폴더는 다른 패키지로 보고 읽지 않습니다. 보고서에 이름이 나오니 따로 검사하세요.
+- 자동 수정은 `pg`의 출처가 확실할 때만 합니다. 상위 워크스페이스, `overrides`, 잠금 파일이 다른 패키지를 가리키면 고치지 않고 경고만 남깁니다.
+
+## 읽는 파일
+
+- JavaScript, TypeScript, SQL, Prisma 소스
+- `package.json`과 잠금 파일(`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`)
+- 컨테이너 설정: `Dockerfile`, `Dockerfile.<이름>`, `<이름>.Dockerfile`, `compose.yml`과 `docker-compose.yml`(`docker-compose.prod.yml` 같은 변형과 `.yaml` 포함)
+- PostgreSQL과 풀러 설정: `postgresql.conf`, `postgresql.auto.conf`, `pg_hba.conf`, `pg_ident.conf`, `pgbouncer.ini`
+- 앞단 서버와 암호 설정: `nginx*.conf`, `haproxy*.cfg`, `envoy*.yaml`, `openssl*.cnf`, `fipsmodule.cnf`, `sshd_config`, `ssh_config`, `ipsec.conf`, `strongswan.conf`, `swanctl.conf`, `named.conf`, `unbound.conf`
+- 커밋된 libpq 클라이언트 파일(`.pgpass`, `pg_service.conf`, `.pg_service.conf`). 패키지 루트와 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에서만 읽습니다. 값은 보고서에 싣지 않습니다.
+
+Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다.
+
+## 읽지 않는 파일
+
+- 점으로 시작하는 폴더. `.github/workflows`, `.github/codeql`, `.semgrep`의 YAML과 JSON만 읽습니다. `.devcontainer/`, `.config/` 같은 나머지 폴더는 보고서의 `Not read` 줄에 이름이 나옵니다.
+- `.env` 파일. 이름만 알려 주고 열지 않습니다.
+- `node_modules`와 빌드 결과(`dist`, `build`, `out`, `coverage`, `generated`, `target`, `vendor`, `bower_components`)
+- 심볼릭 링크, 압축된 JavaScript(`*.min.js`), TypeScript 선언 파일(`*.d.ts`)
+- 4 MiB를 넘는 파일, UTF-8이 아닌 파일, 바이너리 파일. `Skipped` 줄에 이유와 함께 나옵니다.
+
+파일이 15,000개를 넘거나 합이 64 MiB를 넘으면 검사를 멈춥니다. 더 작은 패키지를 고르세요.
+
+## 버전을 견주는 범위
+
+`package.json`에 정확한 버전으로 고정한 패키지, npm 잠금 파일(`package-lock.json`·`npm-shrinkwrap.json`), 컨테이너 설정의 이미지 태그를 기준표와 견줍니다. `pnpm-lock.yaml`·`yarn.lock`은 버전 단서로만 읽고 기준표와 대조하지 않습니다. pnpm과 Yarn을 쓰면 [OSV-Scanner 결과를 확인하는 방법](dependency-evidence.md)을 함께 쓰세요. 기준표는 이 도구를 공개한 날까지의 공지를 담고, 검사할 때 인터넷에서 새로 받지 않습니다. 기준 날짜는 JSON 보고서의 `advisoryVintage`에 있습니다.
+
+## 12개 분류
+
+| 분류 | 항목 | 보는 것 |
+| --- | --- | --- |
+| 1. SQL 값 바인딩 | 01–03 | 값을 SQL 글에 이어 붙인 자리, 준비된 문장, 풀러와 드라이버 설정 |
+| 2. 안전한 데이터 접근 API | 04–06 | ORM과 쿼리 빌더, 원시 SQL을 받는 호출, SQL 이스케이프 함수 |
+| 3. 입력 검증 | 07–09 | 받을 필드, 형식, 크기, 한 번에 여러 문장을 보내는 호출 |
+| 4. 동적 SQL 처리 | 10–16 | 열 이름과 정렬 방향, 목록, 검색, JSON 경로, 세션 설정, 저장 함수 |
+| 5. DB 권한과 피해 범위 | 17–21 | 런타임 역할, 상속 권한, 행 수준 보안, 테넌트 연결, 시간 제한 |
+| 6. 배포 전 검증 | 22–26 | 스키마 대조, 린트, 데이터 흐름 검사, 회귀 시험, 실제 DB 시험 |
+| 7. 운영 탐지와 유지관리 | 27–30 | 오류 응답과 로그, 감사, 쿼리 지문, 패키지와 서버의 알려진 취약 버전 |
+| 8. 서버 기능과 권한 상승 경로 | 31–34 | 서버 파일과 프로그램 실행, 서버 밖에 닿는 확장, 위험한 역할 속성, `ALTER SYSTEM` |
+| 9. 전송 암호화·인증·자격증명과 백업 경계 | 35–38 | 코드에 적힌 비밀번호, TLS 검증, 호스트 인증, 논리 복제와 덤프 |
+| 10. 포스트퀀텀 암호(PQC) 전환과 암호 민첩성 | 39–69 | 하이브리드 키 교환, 인증서와 서명, 키 수명, 백업 암호화 |
+| 11. 확장 공급망과 Node 런타임 경계 | 70–71 | PostgreSQL 확장의 출처와 버전, Node.js 권한 모델 |
+| 12. PQC 실구현·키 무결성과 사이드채널 경계 | 72–73 | 이 저장소의 [암호 키트](pqc-kit.md)와 같은 구현이 지켜야 할 조건 |
+
+항목마다 할 일과 확인 방법은 [73개 항목](controls.md)에 있습니다. 10번과 12번 분류(33개 항목)는 기본 보고서에서 한 줄로 접히고 `--pqc`를 붙이면 펼쳐집니다.
+
+35번은 연결 문자열과 컨테이너 설정의 비밀번호, 패키지 루트나 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `.pgpass`와 `pg_service.conf`, `package.json` 스크립트의 `PGPASSWORD`를 봅니다. 36번은 `rejectUnauthorized: false`, 약한 `sslmode`, 그리고 node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값을 봅니다.
+
+## JavaScript를 읽는 한도
+
+JavaScript는 저장소에 든 Acorn 파서로 읽습니다([출처와 라이선스](../vendor/README.md)). 일부러 만든 거친 파일 때문에 검사가 끝없이 길어지지 않도록 한도를 둡니다.
+
+- 동시에 열린 함수나 블록이 128개, 동시에 열린 라벨·반복문·`switch`가 128개, 동시에 열린 클래스 본문이 32개를 넘는 파일은 읽지 않습니다.
+- 글자당 16단계를 넘게 쓰는 파일도 읽다가 멈춥니다. 보통 코드는 글자당 1단계가 되지 않습니다.
+- 정규식 리터럴의 안쪽 문법은 검사하지 않습니다.
+
+읽지 못한 파일은 `Not parsed`로 세고, 이름으로 알아볼 수 있는 것만 봅니다. 자세한 근거는 [보안 정책](../SECURITY.md)에 있습니다.

@@ -274,8 +274,11 @@ test('v0.18.0: pg-defense check reports the HNDL inventory with PQ protection st
   assert.ok(report.findings.some((f) => f.control === '57'));
   assert.ok(report.findings.some((f) => f.control === '59'));
   assert.ok(report.findings.some((f) => f.control === '60'));
-  const text = format(report);
-  assert.ok(text.includes('HNDL inventory: 2 long-term item(s), 0 PQ-protected, 2 unprotected.'));
-  assert.ok(text.includes('hndl backup.js [backup] unprotected'));
-  assert.ok(text.includes('all 73 controls'));
+  // The default report folds the post-quantum part into one line; --all --pqc lists it.
+  assert.match(format(report), /^Post-quantum cryptography: \d+ warnings? folded\. Show: /m);
+  assert.doesNotMatch(format(report), /backup\.js|ipsec\.conf/);
+  const text = format(report, { all: true, postQuantum: true });
+  assert.ok(text.includes('long-term data backup.js [backup] no post-quantum wrapping seen'));
+  assert.ok(text.includes('long-term data postgresql.conf [wal-archive] no post-quantum wrapping seen'));
+  assert.equal((text.match(/^  \d\d  /gm) || []).length, 73);
 });
