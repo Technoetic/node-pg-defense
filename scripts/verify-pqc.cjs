@@ -937,14 +937,20 @@ async function verifyPqcKitRuntime() {
 
   // 6. RFC 9964 PQ-JWT + AKP JWK + BFF 32 B opaque session token.
   const jwk = pqcKit.exportAkpJwk(dirKey.publicKey, 'ML-DSA-65');
-  const jwtOut = await pqcKit.signPqJwt({ sub: 'u1' }, dirKey.privateKey, { alg: 'ML-DSA-65', kid: 'k1' });
-  const jwtVerified = await pqcKit.verifyPqJwt(jwtOut.token, dirKey.publicKey, { algorithms: ['ML-DSA-65'] });
-  let disallowedAlgRejected = false;
-  try {
-    await pqcKit.verifyPqJwt(jwtOut.token, dirKey.publicKey, { algorithms: ['ML-DSA-44'] });
-  } catch (e) {
-    disallowedAlgRejected = e && e.code === 'PQC_DISALLOWED_ALG';
-  }
+  const jwtOut = await pqcKit.signPqJwt({ sub: 'u1', aud: 'api' }, dirKey.privateKey, { alg: 'ML-DSA-65', kid: 'k1' });
+  const jwtVerified = await pqcKit.verifyPqJwt(jwtOut.token, dirKey.publicKey, { algorithms: ['ML-DSA-65'], audience: 'api' });
+  const jwtRejection = async (options) => {
+    try {
+      await pqcKit.verifyPqJwt(jwtOut.token, dirKey.publicKey, options);
+      return null;
+    } catch (e) {
+      return e && e.code;
+    }
+  };
+  const disallowedAlgRejected =
+    (await jwtRejection({ algorithms: ['ML-DSA-44'], audience: 'api' })) === 'PQC_DISALLOWED_ALG';
+  const otherAudienceRejected =
+    (await jwtRejection({ algorithms: ['ML-DSA-65'], audience: 'other-api' })) === 'PQC_AUDIENCE_MISMATCH';
   const opaqueTok = pqcKit.generateOpaqueSessionToken(32);
   const opaqueOk = pqcKit.verifyOpaqueSessionToken(opaqueTok, pqcKit.hashOpaqueSessionToken(opaqueTok));
   const pqJwtBffOk =
@@ -952,6 +958,7 @@ async function verifyPqcKitRuntime() {
     jwtOut.exceedsCookieLimit === true &&
     jwtVerified.payload.sub === 'u1' &&
     disallowedAlgRejected &&
+    otherAudienceRejected &&
     opaqueOk;
 
   // 7. Control 57: Backup / WAL wrapper kit.

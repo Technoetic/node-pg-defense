@@ -300,3 +300,94 @@ test('wrapTenantDekForDirectoryEntry encrypts to the key it checked', needsNativ
   Object.assign(moving, attacker.publicBundle);
   assert.ok(kit.unwrapTenantDek(kp.privateBundle, await pending, binding).equals(dek));
 });
+
+// A token with a valid signature and any claims, as a careless or older issuer could make it.
+async function signRawJwt(privateKey, payload, header) {
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const input = `${part({ alg: 'ML-DSA-65', typ: 'JWT', ...header })}.${part(payload)}`;
+  return `${input}.${(await kit.signPqAsync(privateKey, input)).toString('base64url')}`;
+}
+
+const NOW = 1_800_000_000;
+
+test('verifyPqJwt refuses to work without an expected audience', needsNative, async () => {
+  const signer = crypto.generateKeyPairSync('ml-dsa-65');
+  const token = await signRawJwt(signer.privateKey, { aud: 'api', exp: NOW + 60 });
+  const verify = (audience) => kit.verifyPqJwt(token, signer.publicKey, { algorithms: ['ML-DSA-65'], nowSeconds: NOW, audience });
+  for (const audience of [undefined, null, '', '  ', [], [''], ['api', ''], [1], 5, {}, true]) {
+    await assert.rejects(verify(audience), hasCode('PQC_AUDIENCE_REQUIRED'));
+  }
+  await assert.rejects(
+    kit.verifyPqJwt(token, signer.publicKey, { algorithms: ['ML-DSA-65'], nowSeconds: NOW, audiance: 'api' }),
+    hasCode('PQC_AUDIENCE_REQUIRED'),
+  );
+  assert.equal((await verify('api')).payload.aud, 'api');
+  assert.equal((await verify(['web', 'api'])).payload.aud, 'api');
+});
+
+test('verifyPqJwt accepts only tokens for this audience that expire', needsNative, async () => {
+  const signer = crypto.generateKeyPairSync('ml-dsa-65');
+  const verify = async (payload, options) => kit.verifyPqJwt(await signRawJwt(signer.privateKey, payload), signer.publicKey, {
+    algorithms: ['ML-DSA-65'], nowSeconds: NOW, audience: 'api', ...options,
+  });
+  for (const aud of ['api', ['api'], ['web', 'api']]) {
+    assert.deepEqual((await verify({ aud, exp: NOW + 60 })).payload, { aud, exp: NOW + 60 });
+  }
+  for (const exp of [undefined, null, '1800000060', true, [NOW + 60], {}]) {
+    await assert.rejects(verify({ aud: 'api', exp }), hasCode('PQC_INVALID_JWT', /exp/));
+  }
+  await assert.rejects(verify({ aud: 'api', exp: NOW - 31 }), hasCode('PQC_TOKEN_EXPIRED'));
+  for (const aud of [undefined, 'web', ['web'], [], 'API', 'api ', '']) {
+    await assert.rejects(verify({ aud, exp: NOW + 60 }), hasCode('PQC_AUDIENCE_MISMATCH'));
+  }
+  for (const aud of [null, 5, {}, true, ['api', 1], [['api']]]) {
+    await assert.rejects(verify({ aud, exp: NOW + 60 }), hasCode('PQC_INVALID_JWT', /aud/));
+  }
+});
+
+test('an exp that JSON reads as Infinity is not an expiry date', needsNative, async () => {
+  const signer = crypto.generateKeyPairSync('ml-dsa-65');
+  const part = (text) => Buffer.from(text).toString('base64url');
+  const input = `${part('{"alg":"ML-DSA-65"}')}.${part('{"aud":"api","exp":1e999}')}`;
+  const token = `${input}.${(await kit.signPqAsync(signer.privateKey, input)).toString('base64url')}`;
+  await assert.rejects(
+    kit.verifyPqJwt(token, signer.publicKey, { algorithms: ['ML-DSA-65'], audience: 'api' }), hasCode('PQC_INVALID_JWT', /exp/),
+  );
+});
+
+test('verifyPqJwt checks the signature before it looks at any claim', needsNative, async () => {
+  const signer = crypto.generateKeyPairSync('ml-dsa-65');
+  const other = crypto.generateKeyPairSync('ml-dsa-65');
+  for (const payload of [{ aud: 'web', exp: NOW + 60 }, { aud: 'api' }, { aud: 'api', exp: NOW - 3600 }, {}]) {
+    const token = await signRawJwt(other.privateKey, payload);
+    await assert.rejects(
+      kit.verifyPqJwt(token, signer.publicKey, { algorithms: ['ML-DSA-65'], nowSeconds: NOW, audience: 'api' }),
+      hasCode('PQC_INVALID_SIGNATURE'),
+    );
+  }
+});
+
+test('signPqJwt refuses a token without an audience', needsNative, async () => {
+  const signer = crypto.generateKeyPairSync('ml-dsa-65');
+  const sign = (claims, options) => kit.signPqJwt(claims, signer.privateKey, { nowSeconds: NOW, ...options });
+  for (const [claims, options] of [
+    [{ sub: 'u' }, {}], [{ aud: '' }, {}], [{ aud: ' ' }, {}], [{ aud: [] }, {}], [{ aud: null }, {}], [{}, { audience: '' }], [{}, { audience: [] }],
+  ]) {
+    await assert.rejects(sign(claims, options), hasCode('PQC_AUDIENCE_REQUIRED'));
+  }
+  for (const [claims, options] of [
+    [{ aud: 5 }, {}], [{ aud: {} }, {}], [{ aud: ['a', 1] }, {}], [{ aud: ['a', ''] }, {}], [{}, { audience: 5 }],
+    [{ aud: 'api' }, { audience: 'web' }], [{ aud: ['api', 'web'] }, { audience: 'api' }], [{ aud: 'api' }, { audience: ['api', 'web'] }],
+  ]) {
+    await assert.rejects(sign(claims, options), hasCode('PQC_INVALID_INPUT', /aud/));
+  }
+  for (const [claims, options, aud] of [
+    [{ aud: 'api' }, {}, 'api'], [{}, { audience: 'api' }, 'api'], [{ aud: null }, { audience: 'api' }, 'api'],
+    [{ aud: 'api' }, { audience: 'api' }, 'api'], [{ aud: ['api', 'web'] }, { audience: ['web', 'api'] }, ['api', 'web']],
+    [{ aud: 'api' }, { audience: ['api'] }, 'api'], [{}, { audience: ['api', 'web'] }, ['api', 'web']],
+  ]) {
+    const { token } = await sign({ sub: 'u', ...claims }, options);
+    const { payload } = await kit.verifyPqJwt(token, signer.publicKey, { algorithms: ['ML-DSA-65'], nowSeconds: NOW, audience: 'api' });
+    assert.deepEqual(payload, { sub: 'u', aud, iat: NOW, exp: NOW + 900 });
+  }
+});
