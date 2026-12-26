@@ -146,7 +146,7 @@ pool.query(`SELECT id FROM people WHERE email = '${email}'`);
 pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 ```
 
-JavaScript 파일에서 그 파일이 직접 만든 `pg`의 `Pool`이나 `Client`에 인자 하나로 넘긴 단순한 `SELECT`만 고칩니다. 값이 등호로 비교되는 자리여야 하고, 조건은 `AND`로 여러 개 이을 수 있습니다. `new Pool()`의 옵션은 없거나, 값이 글자, 숫자, 변수 하나(`process.env.DATABASE_URL` 포함)로만 되어 있어야 합니다. `ssl: { … }`처럼 객체가 들었거나 옵션을 변수로 넘긴 풀의 쿼리는 고치지 않습니다. 나머지는 경고로 남깁니다.
+JavaScript 파일에서 그 파일이 직접 만든 `pg`의 `Pool`이나 `Client`에 인자 하나로 넘긴 단순한 `SELECT`만 고칩니다. 값이 등호로 비교되는 자리여야 하고, 조건은 `AND`로 여러 개 이을 수 있습니다. `new Pool()`의 옵션은 없거나, 값이 글자, 숫자, `true`와 `false`, 변수 하나(`process.env.DATABASE_URL` 포함)로만 되어 있어야 합니다. `ssl: { … }`처럼 객체가 들었거나, `maxUses`처럼 이 도구가 모르는 옵션이 있거나, 옵션을 변수로 넘긴 풀의 쿼리는 고치지 않습니다. 나머지는 경고로 남깁니다.
 
 > [!WARNING]
 > 값의 따옴표를 다른 곳에서 이미 겹쳐 두었다면(`'` → `''`) 고친 뒤 `O'Brien` 같은 값을 찾지 못합니다. `apply`의 보고서가 고친 줄을 맨 앞에 알려 주니, 그 줄마다 값이 어디서 왔는지 확인하세요.

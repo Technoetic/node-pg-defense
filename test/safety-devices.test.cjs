@@ -564,6 +564,7 @@ test('the printed steps after a killed apply keep an older, finished change set'
 test('the printed steps after a killed restore finish it and keep an older, finished change set', (t) => {
   const steps = nextLegalStepsFor('LOCK_PRESENT').join(' ');
   assert.match(steps, /After restore: run .* restore .* again, but not if .* is already restored\./);
+  assert.match(steps, /If writer\.lock is gone after that, the named run has finished by itself; if it was a restore, do not run restore again\./);
   const all = ['src/a.js', 'src/b.js', 'src/c.js'];
   // Stopped before it writes its journal, at the first and at the last file, and after the last one.
   for (const stop of [0, 1, 2, -1]) {
@@ -710,10 +711,27 @@ test('a damaged journal is named, and the others work once its folder is moved a
     const { code, message } = refusal(run);
     assert.deepEqual([code, message], ['INVALID_JOURNAL', `Invalid recovery journal: ${state}/${older}/journal.json`]);
   }
-  assert.match(nextLegalStepsFor('INVALID_JOURNAL')[0], /Move its folder out of \.node-pg-defense\/ and run the command again/);
+  assert.match(nextLegalStepsFor('INVALID_JOURNAL')[0], /Move its folder out of \.node-pg-defense\/ and keep it\. Apply can then be run again\./);
   fs.renameSync(path.join(root, state, older), path.join(path.dirname(root), older));
   assert.equal(restoreLatest(root).transaction, newer);
   assert.deepEqual(texts(root, ...all), ['new src/a.js', 'old src/b.js']);
+});
+
+test('without the damaged newest change set, restore takes back the one before it, as the steps say', (t) => {
+  const all = ['src/a.js', 'src/b.js'];
+  const root = project(t, olds(...all));
+  const older = atomicApply(root, edits('src/a.js'));
+  const newest = atomicApply(root, edits('src/b.js'));
+  fs.writeFileSync(journalFile(root, newest), '{"version":1,');
+  assert.match(refusal(() => restoreLatest(root)).message, new RegExp(newest));
+  const away = path.join(path.dirname(root), newest);
+  fs.renameSync(path.join(root, state, newest), away);
+  assert.match(nextLegalStepsFor('INVALID_JOURNAL').join(' '), /Run restore again only to take back another change set: without the damaged folder it takes back the last finished apply that is left\./);
+  assert.equal(restoreLatest(root).transaction, older);
+  assert.deepEqual(texts(root, ...all), ['old src/a.js', 'new src/b.js']);
+  // The copies in the folder are the sources before the damaged apply.
+  const copies = fs.readdirSync(away).filter((name) => name.endsWith('.bak'));
+  assert.deepEqual(copies.map((name) => fs.readFileSync(path.join(away, name), 'utf8')), ['old src/b.js']);
 });
 
 // --- Restore -----------------------------------------------------------------------------------

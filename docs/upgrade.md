@@ -97,20 +97,20 @@ Claude Code에서 `claude plugin update` 줄을 빼면 `claude plugin list`에�
 
 실행 중에 강제로 끝나면 앱의 `.node-pg-defense/writer.lock` 파일이 남습니다. 그러면 다음 `apply`와 `restore`는 `Another apply or restore is running in this project, or an earlier one was stopped.`라고 알리고 아무것도 바꾸지 않습니다. 이어지는 글에 멈춘 명령, 프로세스 번호, 컴퓨터 이름이 나옵니다.
 
-1. 그 컴퓨터에서 그 번호의 `node` 프로세스가 아직 도는지 봅니다. Windows에서는 `tasklist /FI "PID eq <번호>"`, macOS와 Linux에서는 `ps -p <번호>`입니다. 돌고 있으면 끝날 때까지 기다립니다.
-2. 끝났으면 `writer.lock` 파일만 지웁니다. 같은 폴더에 되돌릴 때 쓰는 원본이 있으니 폴더를 지우지 마세요.
-3. 멈춘 명령을 다시 실행합니다. 어느 명령이었는지는 `names apply`나 `names restore`로 나옵니다. 이름이 나오지 않으면 v0.31.0 이하가 남긴 파일이니, 그때 실행했던 명령을 고르세요.
+1. 그 컴퓨터에서 그 번호의 `node` 프로세스가 아직 도는지 봅니다. Windows에서는 `tasklist /FI "PID eq <번호>"`, macOS와 Linux에서는 `ps -p <번호>`입니다. 돌고 있으면 끝날 때까지 기다립니다. 그 뒤에 `writer.lock`이 없어졌으면 그 실행이 스스로 끝까지 마친 것이니 아래 순서는 필요 없습니다. 그것이 `restore`였다면 다시 실행하지 마세요. 그 앞에 끝난 수정까지 되돌려집니다.
+2. 끝났는데 `writer.lock`이 남아 있으면 그 파일만 지웁니다. 같은 폴더에 되돌릴 때 쓰는 원본이 있으니 폴더를 지우지 마세요.
+3. 멈춘 명령을 다시 실행합니다. 어느 명령이었는지는 `names apply`나 `names restore`로 나옵니다. 이름이 나오지 않으면 v0.31.0 이하가 남긴 파일이거나 실행이 시작하자마자 멈춘 것이니, 그때 실행했던 명령을 고르세요.
    - **`apply`가 멈췄을 때**: `apply`를 다시 실행합니다. `An unfinished change set needs restore`가 나오면 `restore`를 한 번 실행하고 `apply`를 다시 실행합니다. 이 말이 없을 때 `restore`를 실행하면 전에 제대로 끝난 수정이 되돌려집니다.
-   - **`restore`가 멈췄을 때**: 오류 글에 `That change set is already restored`가 있었으면 이미 다 되돌린 것이니 더 실행하지 않습니다. 없었으면 `restore`를 다시 실행합니다.
+   - **`restore`가 멈췄을 때**: 오류 글에 `That change set is already restored`가 있었으면 이미 다 되돌린 것이니 더 실행하지 않습니다. 없었으면 `restore`를 다시 실행합니다. v0.31.0 이하의 `restore`가 멈췄을 때는 이 말이 나오지 않으니, 코드가 이미 원래대로인지 먼저 보고 그렇다면 다시 실행하지 않습니다.
 4. `Restored`가 나온 뒤에는 `restore`를 또 실행하지 마세요. 그 앞에 끝난 수정까지 되돌려집니다.
 
 | 화면에 나온 말 | 지금 상태 | 할 일 |
 | --- | --- | --- |
 | `The edits before it were taken back, so no file is changed.` | 고친 파일이 없음 | 괄호 안의 이유를 없애고 `apply`를 다시 실행합니다. |
 | `Its edits could not all be taken back` | 일부 파일이 고쳐진 채 남음 | 적힌 파일의 문제를 풀고 `restore`를 실행합니다. |
-| `2 of 3 file(s) have their original text. Run restore again.` | 일부 파일만 되돌아옴 | 적힌 파일을 열어 둔 프로그램을 닫고 `restore`를 다시 실행합니다. |
+| `2 of 3 file(s) have their original text. Run restore again.` | 일부 파일만 되돌아옴 | 괄호 안의 이유를 없애고 `restore`를 다시 실행합니다. 대개는 그 파일을 열어 둔 프로그램을 닫으면 됩니다. |
 | `missing or renamed` | 되돌린 파일이 없음 | 파일을 원래 이름으로 돌려놓거나 함께 적힌 `.bak` 파일을 원래 자리에 복사한 뒤 `restore`를 다시 실행합니다. 일부러 지우거나 이름을 바꾼 파일이면 그 뒤에 다시 하면 됩니다. |
-| `Invalid recovery journal` 또는 `Invalid change set in journal` | 이번 실행이 바꾼 파일은 없음. 적힌 폴더의 기록이 깨짐 | 적힌 폴더 하나만 `.node-pg-defense/` 밖으로 옮기고 다시 실행합니다. 중간에 멈춘 수정의 폴더였다면, 그 안의 `.bak` 파일(고치기 전 원본)과 지금 코드를 견줘 봅니다. |
+| `Invalid recovery journal` 또는 `Invalid change set in journal` | 이번 실행이 바꾼 파일은 없음. 적힌 폴더의 기록이 깨짐 | 적힌 폴더 하나만 `.node-pg-defense/` 밖으로 옮겨 보관합니다. 그러면 `apply`를 다시 실행할 수 있습니다. 그 폴더의 수정을 되돌리려던 것이면 `restore`를 다시 실행하지 말고, 폴더 안의 `.bak` 파일(고치기 전 원본)과 지금 코드를 견줘 손으로 되돌립니다. `restore`를 실행하면 남은 것 가운데 마지막으로 끝난 수정이 되돌려집니다. |
 | `edited after apply` | 되돌린 파일이 없음 | 나중에 고친 내용을 따로 보관하고 파일에서 뺀 뒤 `restore`를 다시 실행합니다. 그다음 그 내용을 다시 넣습니다. |
 
 ## 지운 뒤에 남는 것

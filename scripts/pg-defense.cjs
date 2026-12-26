@@ -140,7 +140,7 @@ const NEXT_LEGAL_STEPS = Object.freeze(
       'Ensure git is installed and readable for this repository so .gitignore rules are respected.',
     ],
     LOCK_PRESENT: [
-      'Check whether the named process still runs on the named host, and wait while it does.',
+      'Check whether the named process still runs on the named host, and wait while it does. If writer.lock is gone after that, the named run has finished by itself; if it was a restore, do not run restore again.',
       'Only after it has ended, delete .node-pg-defense/writer.lock and nothing else in that folder. Then run the command that was stopped again.',
       'After apply: run node scripts/pg-defense.cjs apply --project <package-directory> again. Run restore only if apply then reports an unfinished change set; otherwise restore takes back the last finished apply.',
       'After restore: run node scripts/pg-defense.cjs restore --project <package-directory> again, but not if the error above says that its change set is already restored.',
@@ -169,8 +169,9 @@ const NEXT_LEGAL_STEPS = Object.freeze(
       'Do not overwrite source files; inspect .node-pg-defense/ backups and recover originals from git.',
     ],
     INVALID_JOURNAL: [
-      'The journal of the named change set is damaged. Move its folder out of .node-pg-defense/ and run the command again; the other change sets are not affected.',
-      'If that apply or restore was stopped, some sources can still hold its edits. The .bak files in the folder are the sources before that apply: compare them before you take anything from git.',
+      'The journal of the named change set is damaged. Move its folder out of .node-pg-defense/ and keep it. Apply can then be run again.',
+      'Some sources can still hold the edits of that change set. To take them back, compare the sources with the .bak files in the folder, which are the sources before that apply, before you take anything from git.',
+      'Run restore again only to take back another change set: without the damaged folder it takes back the last finished apply that is left.',
     ],
     UNSAFE_STATE_DIR: [
       'Inspect .node-pg-defense/ for unexpected files or symlinks before retrying apply or restore.',

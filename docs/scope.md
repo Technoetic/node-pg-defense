@@ -31,7 +31,7 @@
 - 앞단 서버와 암호 설정: `nginx*.conf`, `haproxy*.cfg`, `envoy*.yaml`, `openssl*.cnf`, `fipsmodule.cnf`, `sshd_config`, `ssh_config`, `ipsec.conf`, `strongswan.conf`, `swanctl.conf`, `named.conf`, `unbound.conf`
 - 커밋된 libpq 클라이언트 파일(`.pgpass`, `pg_service.conf`, `.pg_service.conf`). 패키지 루트와 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에서만 읽습니다. 값은 보고서에 싣지 않습니다.
 
-Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다.
+Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다. 앱 폴더와 그 위에 `.git`이 없고 환경 변수 `GIT_DIR`로만 저장소를 가리키면 Git을 쓰지 않는 폴더로 보고 무시 규칙도 따르지 않습니다. 이때는 `GIT_WORK_TREE`도 함께 주세요.
 
 ## 읽지 않는 파일
 
