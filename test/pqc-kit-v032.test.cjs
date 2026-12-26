@@ -391,3 +391,54 @@ test('signPqJwt refuses a token without an audience', needsNative, async () => {
     assert.deepEqual(payload, { sub: 'u', aud, iat: NOW, exp: NOW + 900 });
   }
 });
+
+test('verifyPqJwt refuses critical header extensions it does not know', needsNative, async () => {
+  const signer = crypto.generateKeyPairSync('ml-dsa-65');
+  const verify = async (header) => kit.verifyPqJwt(
+    await signRawJwt(signer.privateKey, { aud: 'api', exp: NOW + 60 }, header), signer.publicKey,
+    { algorithms: ['ML-DSA-65'], nowSeconds: NOW, audience: 'api' },
+  );
+  for (const crit of [['b64'], ['x'], [], null, 'x']) {
+    await assert.rejects(verify({ crit, b64: false }), hasCode('PQC_INVALID_JWT', /critical/));
+  }
+  assert.equal((await verify({ kid: 'k', x: 1 })).header.x, 1);
+});
+
+test('verifyPqJwt checks the issuer when one is asked for', needsNative, async () => {
+  const signer = crypto.generateKeyPairSync('ml-dsa-65');
+  const verify = async (claims, options) => kit.verifyPqJwt(
+    await signRawJwt(signer.privateKey, { aud: 'api', exp: NOW + 60, ...claims }), signer.publicKey,
+    { algorithms: ['ML-DSA-65'], nowSeconds: NOW, audience: 'api', ...options },
+  );
+  assert.equal((await verify({ iss: 'login' }, { issuer: 'login' })).payload.iss, 'login');
+  assert.equal((await verify({ iss: 'login' }, { issuer: ['old-login', 'login'] })).payload.iss, 'login');
+  assert.equal((await verify({ iss: 'anyone' }, {})).payload.iss, 'anyone');
+  for (const iss of ['other', undefined, null, ['login'], 'LOGIN']) {
+    await assert.rejects(verify({ iss }, { issuer: 'login' }), hasCode('PQC_ISSUER_MISMATCH'));
+  }
+  for (const issuer of [undefined, null, '', [], 5, ['login', '']]) {
+    await assert.rejects(verify({ iss: 'login' }, { issuer }), hasCode('PQC_INVALID_INPUT', /^issuer /));
+  }
+});
+
+test('the JWT functions name an option they do not know', needsNative, async () => {
+  const signer = crypto.generateKeyPairSync('ml-dsa-65');
+  await assert.rejects(kit.signPqJwt({ aud: 'api' }, signer.privateKey, { issuer: 'login' }), hasCode('PQC_INVALID_INPUT', /signPqJwt.*"issuer"/));
+  const { token } = await kit.signPqJwt({ aud: 'api' }, signer.privateKey);
+  await assert.rejects(
+    kit.verifyPqJwt(token, signer.publicKey, { algorithms: ['ML-DSA-65'], audience: 'api', iss: 'login' }),
+    hasCode('PQC_INVALID_INPUT', /verifyPqJwt.*"iss"/),
+  );
+});
+
+test('a token is not accepted on or after its expiry time plus the allowed skew', needsNative, async () => {
+  const signer = crypto.generateKeyPairSync('ml-dsa-65');
+  const token = await signRawJwt(signer.privateKey, { aud: 'api', exp: NOW });
+  const verify = (nowSeconds, maxClockSkewSeconds) => kit.verifyPqJwt(token, signer.publicKey, {
+    algorithms: ['ML-DSA-65'], audience: 'api', nowSeconds, maxClockSkewSeconds,
+  });
+  await verify(NOW - 1, 0);
+  await assert.rejects(verify(NOW, 0), hasCode('PQC_TOKEN_EXPIRED'));
+  await verify(NOW + 29);
+  await assert.rejects(verify(NOW + 30), hasCode('PQC_TOKEN_EXPIRED'));
+});
