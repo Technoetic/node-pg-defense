@@ -7,13 +7,14 @@ const path = require('node:path');
 const test = require('node:test');
 const { spawnSync } = require('node:child_process');
 const { findOpensslBinary, runPqcCertificateLoopback } = require('../scripts/verify-pqc.cjs');
+const { HANG_STOP_MS } = require('./linear-time.test.cjs');
 
 const CLI = path.join(__dirname, '..', 'scripts', 'verify-pqc.cjs');
 const openssl = findOpensslBinary();
 
 function runCli(args) {
   const res = spawnSync(process.execPath, [CLI, ...args], {
-    encoding: 'utf8', windowsHide: true, timeout: 60000,
+    encoding: 'utf8', windowsHide: true, timeout: HANG_STOP_MS,
     env: { ...process.env, PATH: `${path.dirname(openssl || '')}${path.delimiter}${process.env.PATH}` },
   });
   return { status: res.status, stdout: res.stdout || '', stderr: res.stderr || '' };
@@ -35,7 +36,7 @@ function opensslSignsMlDsa() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-openssl-'));
   try {
     const res = spawnSync(openssl, ['genpkey', '-algorithm', 'ML-DSA-65', '-out', path.join(dir, 'k.pem')], {
-      encoding: 'utf8', windowsHide: true, timeout: 30000,
+      encoding: 'utf8', windowsHide: true, timeout: HANG_STOP_MS,
     });
     const opensslVersion = spawnSync(openssl, ['version'], { encoding: 'utf8', windowsHide: true });
     console.log(`probe: openssl=${(opensslVersion.stdout || '').trim()} ml-dsa-keygen=${res.status === 0} nativePqc=${nativePqc}`);

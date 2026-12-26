@@ -30,6 +30,7 @@ const {
   runLoopbackTlsVerification,
   runAcvpVerification,
 } = require('../scripts/verify-pqc.cjs');
+const { assertLinear } = require('./linear-time.test.cjs');
 
 const nativePqc = typeof crypto.decapsulate === 'function';
 
@@ -307,10 +308,10 @@ test('C2: inspectAdvisories flags EOL/unpatched Node.js images and keeps support
   assert.equal(collectPqcRuntimeEvidence().nodeAdvisories.branchAdvisories[0].major, 26);
 
   // Linear-time stress check for NODE_IMAGE_RE
-  const longLine = 'FROM ' + 'a/'.repeat(65536) + 'node:24.22.1';
-  const start = process.hrtime.bigint();
-  inspectAdvisories(longLine, 'Dockerfile');
-  assert.ok(Number(process.hrtime.bigint() - start) / 1e6 < 2000);
+  assertLinear(65536, (parts, measure) => {
+    const longLine = 'FROM ' + 'a/'.repeat(parts) + 'node:24.22.1';
+    measure('NODE_IMAGE_RE', () => inspectAdvisories(longLine, 'Dockerfile'));
+  });
 });
 
 test('C2: PQC DEFAULT group tuple flattening (CVE-2026-2673) and non-canonical IPv4/NUL host checks (CVE-2026-105482/105483/106069)', () => {
