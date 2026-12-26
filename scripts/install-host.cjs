@@ -5,8 +5,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const controls = require('../lib/controls.cjs');
+const { version } = require('../package.json');
 
 const marketplace = 'node-pg-defense-local';
+const repository = 'Technoetic/node-pg-defense';
 const selector = 'node-pg-defense@' + marketplace;
 const skillNames = {
   agy: 'Use the installed node-pg-defense skill.',
@@ -70,10 +72,22 @@ function runNative(host, args, { cwd, capture = false } = {}) {
 
 // Printed for the user to paste: cmd.exe knows only double quotes, and a POSIX shell expands $ inside them.
 function commandLines(host, commands) {
-  const quote = (text) =>
-    process.platform === 'win32' ? `"${text}"` : "'" + text.replaceAll("'", "'\\''") + "'";
-  const word = (text) => (/^[\w@./:-]+$/.test(text) ? text : quote(text));
-  return commands.map((args) => '  ' + [host, ...args].map(word).join(' '));
+  const lines = (quote, indent = '  ') => {
+    const word = (text) => (/^[\w@./:-]+$/.test(text) ? text : quote(text));
+    return commands.map((args) => indent + [host, ...args].map(word).join(' '));
+  };
+  if (process.platform !== 'win32') return lines((text) => "'" + text.replaceAll("'", "'\\''") + "'");
+  // PowerShell expands $ and the backtick inside double quotes and ends them at a curly one, and cmd.exe
+  // replaces %NAME%. A path with one of these needs a line for each shell.
+  if (!commands.flat().some((text) => /[$`%\u201c-\u201e]/.test(text))) return lines((text) => `"${text}"`);
+  return [
+    '  In cmd.exe:',
+    // With a quote next to each % the name between two of them matches no variable. A backslash in front
+    // of a quote has to be doubled.
+    ...lines((text) => `"${text.replace(/(\\*)%/g, '$1$1"%"')}"`, '    '),
+    '  In PowerShell:',
+    ...lines((text) => `'${text.replace(/['\u2018-\u201b]/g, '$&$&')}'`, '    '),
+  ];
 }
 
 function failure(...lines) {
@@ -86,6 +100,7 @@ const codex = {
   upgrade: ['plugin', 'marketplace', 'upgrade', marketplace],
   install: ['plugin', 'add', selector],
   register: (folder) => ['plugin', 'marketplace', 'add', folder],
+  registerRelease: ['plugin', 'marketplace', 'add', repository, '--ref', 'v' + version],
 };
 
 // Codex stores local folders as Windows verbatim paths (\\?\D:\folder, \\?\UNC\server\share).
@@ -150,7 +165,10 @@ async function installCodex(folder, run) {
   if (before.source && !before.local)
     throw failure(
       `Nothing was changed. ${describeCodex(before)}`,
-      'That source is not a folder, so the installer does not replace it. To update it, run:',
+      `That source is not a folder, so the installer does not replace it. To get version ${version} from GitHub, run:`,
+      commandLines('codex', [codex.unregister, codex.registerRelease, codex.install]),
+      // Codex does not show the tag of a registration, and for a fixed one upgrade still reports success.
+      'Only if it was registered without --ref, this also gets the newest version; a fixed tag stays as it is:',
       commandLines('codex', [codex.upgrade, codex.install]),
       'To use this folder instead, run:',
       finishCodex(before, folder),

@@ -91,6 +91,25 @@ Claude Code에서 `claude plugin update` 줄을 빼면 `claude plugin list`에�
 | `Codex could not say what it has registered` | 확인하지 못함 | 다른 마켓플레이스의 폴더가 없어지면 이렇게 나옵니다. 오류에 적힌 이름을 `codex plugin marketplace remove <이름>`으로 지우거나 그 폴더를 되살린 뒤 다시 실행합니다. |
 | `already added from a different source; remove it before adding this source` | 이전 판이 그대로 남아 있음 | v0.31.0까지의 설치기를 새 폴더에서 실행하면 나옵니다. v0.32.0 이상의 설치기를 쓰거나 위의 Codex 명령 세 줄을 실행합니다. |
 
+### 앱의 코드를 고치다가 멈췄을 때
+
+설치기가 `Plugin registered. Application update did not complete`라고 하면 플러그인 등록은 끝났고 앱을 고치다가 멈춘 것입니다. `apply`와 `restore`를 직접 실행했을 때도 아래를 따르면 됩니다.
+
+실행 중에 강제로 끝나면 앱의 `.node-pg-defense/writer.lock` 파일이 남습니다. 그러면 다음 `apply`와 `restore`는 `Another apply or restore is running in this project, or an earlier one was stopped.`라고 알리고 아무것도 바꾸지 않습니다. 이어지는 글에 멈춘 명령, 프로세스 번호, 컴퓨터 이름이 나옵니다.
+
+1. 그 컴퓨터에서 그 번호의 `node` 프로세스가 아직 도는지 봅니다. Windows에서는 `tasklist /FI "PID eq <번호>"`, macOS와 Linux에서는 `ps -p <번호>`입니다. 돌고 있으면 끝날 때까지 기다립니다.
+2. 끝났으면 `writer.lock` 파일만 지웁니다. 같은 폴더에 되돌릴 때 쓰는 원본이 있으니 폴더를 지우지 마세요.
+3. `apply`를 다시 실행합니다.
+4. `An unfinished change set needs restore`가 나오면 `restore`를 실행하고 `apply`를 다시 실행합니다. 이 말이 없을 때 `restore`를 실행하면 전에 제대로 끝난 수정이 되돌려집니다.
+
+| 화면에 나온 말 | 지금 상태 | 할 일 |
+| --- | --- | --- |
+| `The edits before it were taken back, so no file is changed.` | 고친 파일이 없음 | 괄호 안의 이유를 없애고 `apply`를 다시 실행합니다. |
+| `Its edits could not all be taken back` | 일부 파일이 고쳐진 채 남음 | 적힌 파일의 문제를 풀고 `restore`를 실행합니다. |
+| `2 of 3 file(s) have their original text. Run restore again.` | 일부 파일만 되돌아옴 | 적힌 파일을 열어 둔 프로그램을 닫고 `restore`를 다시 실행합니다. |
+| `missing or renamed` | 되돌린 파일이 없음 | 파일을 원래 이름으로 돌려놓거나 함께 적힌 `.bak` 파일을 원래 자리에 복사한 뒤 `restore`를 다시 실행합니다. 일부러 지우거나 이름을 바꾼 파일이면 그 뒤에 다시 하면 됩니다. |
+| `edited after apply` | 되돌린 파일이 없음 | 나중에 고친 내용을 따로 보관하고 파일에서 뺀 뒤 `restore`를 다시 실행합니다. 그다음 그 내용을 다시 넣습니다. |
+
 ## 지운 뒤에 남는 것
 
 - **앱**: 고친 코드와 `.node-pg-defense/` 폴더는 그대로입니다. 고친 코드를 되돌리려면 플러그인 폴더를 지우기 전에 `restore`를 실행하세요. `.node-pg-defense/`를 지우면 `restore`로 되돌릴 수 없습니다. 이때는 앱의 Git 기록으로 되돌립니다.
@@ -114,6 +133,7 @@ codex plugin add node-pg-defense@node-pg-defense-local
 ```
 
 - 다른 판으로 바꿀 때는 등록을 먼저 지웁니다. `claude plugin marketplace remove node-pg-defense-local` 또는 `codex plugin marketplace remove node-pg-defense-local`을 실행하고 위 두 줄을 다시 실행하세요. 지우지 않고 다른 태그를 더하면 두 호스트 모두 거절합니다.
+- `--ref`로 태그를 고정한 Codex 등록은 `codex plugin marketplace upgrade`로 올라가지 않습니다. 성공했다고 나와도 같은 태그를 다시 받을 뿐입니다.
 - `@v<버전>`이나 `--ref v<버전>`을 빼면 릴리스가 아니라 그때의 `main` 브랜치를 받습니다.
 - 이렇게 등록한 뒤 폴더에서 설치기를 실행하면 Claude Code는 그 폴더로 바뀝니다. Codex에서는 아무것도 바꾸지 않고 필요한 명령을 보여 줍니다.
 

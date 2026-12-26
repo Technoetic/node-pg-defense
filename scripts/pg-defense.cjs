@@ -140,12 +140,24 @@ const NEXT_LEGAL_STEPS = Object.freeze(
       'Ensure git is installed and readable for this repository so .gitignore rules are respected.',
     ],
     LOCK_PRESENT: [
-      'Inspect .node-pg-defense/writer.lock PID and host to confirm no other pg-defense process is active.',
-      'Only after confirming the prior process exited, remove writer.lock and run restore.',
+      'Check whether the named process still runs on the named host, and wait while it does.',
+      'Only after it has ended, delete .node-pg-defense/writer.lock and run node scripts/pg-defense.cjs apply --project <package-directory> again.',
+      'Run restore only if apply then reports an unfinished change set; otherwise restore takes back the last finished apply.',
     ],
     UNFINISHED_CHANGESET: [
-      'Inspect git status/diff in the target project and resolve any conflicting manual edits.',
-      'Run node scripts/pg-defense.cjs restore --project <package-directory> --json to finish rollback.',
+      'If a file is named, close the program that holds it open, or keep a copy of a later edit and take it out of the file.',
+      'Then run node scripts/pg-defense.cjs restore --project <package-directory>; it takes back only the unfinished change set and can be repeated.',
+      'Run apply again after that if you still want the edits.',
+    ],
+    FILE_MISSING: [
+      'The named file was deleted, moved or renamed after this tool read or wrote it.',
+      'After apply: run check again, then apply.',
+      'After restore: put the file back under its old path, or copy the .bak file named in the error to that path, and run restore again. Then move or delete it again if you want.',
+    ],
+    NOTHING_TO_READ: [
+      'Run git check-ignore -v package.json in the package directory to see the ignore rule that leaves it out.',
+      'If the directory is build output, pass the source package instead. Otherwise change the rule, or check a copy outside the repository.',
+      'If no rule is shown, check that you may open the directory and its files.',
     ],
     CONFLICT_CHANGED: [
       'The named files were changed after this tool read or wrote them, so nothing was overwritten.',
