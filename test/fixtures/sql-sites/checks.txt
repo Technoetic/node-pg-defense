@@ -873,3 +873,57 @@ app.get('/', async (req, res) => {
   const { rows: stored } = await pool.query('SELECT channel FROM listeners');
   await pool.query('LISTEN "' + stored[0].channel + '"'); //> first | stored[0].channel | a quoted name
 });
+
+=== a time zone that Intl accepts
+--- src/zone.js
+const app = require('express')();
+const pool = new (require('pg').Pool)();
+const { z } = require('zod');
+function known(zone) {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+const schema = z.object({ zone: z.string().refine((v) => known(v)) });
+app.get('/a', async (req, res) => {
+  const { zone } = schema.parse(req.query);
+  res.json(await pool.query(`SELECT now() AT TIME ZONE '${zone}'`)); //> low | zone | a value between quotes
+});
+app.get('/b', async (req, res) => {
+  const { zone } = req.query;
+  if (known(zone)) return res.status(400).end();
+  res.json(await pool.query(`SELECT now() AT TIME ZONE '${zone}'`)); //> first | zone | a value between quotes
+});
+app.get('/c', async (req, res) => {
+  const { zone } = req.query;
+  try {
+    Intl.DateTimeFormat('en', { timeZone: zone });
+  } catch {
+    console.log('unknown zone');
+  }
+  res.json(await pool.query(`SELECT now() AT TIME ZONE '${zone}'`)); //> first | zone | a value between quotes
+});
+
+=== names that a pattern lets through are written back next to checked fields
+--- src/names.js
+const app = require('express')();
+const pool = new (require('pg').Pool)();
+const { z } = require('zod');
+const schema = z.object({ kind: z.enum(['a', 'b']).optional() });
+app.get('/a', async (req, res) => {
+  const query = schema.parse(req.query);
+  for (const key of Object.keys(req.query)) {
+    if ((/\d+$/.test(key) || key.startsWith('pf_')) && !(key in query)) query[key] = req.query[key];
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE kind = '${query.kind}'`)); //> low | query.kind | a value between quotes
+  res.json(await pool.query(`SELECT * FROM t WHERE kind = '${query.kind2}'`)); //> first | query.kind2 | a value between quotes
+  res.json(await pool.query(`SELECT * FROM t WHERE kind = '${query.pf_kind}'`)); //> first | query.pf_kind | a value between quotes
+});
+app.get('/b', async (req, res) => {
+  const query = schema.parse(req.query);
+  for (const key of Object.keys(req.query)) if (/^\w+$/.test(key)) query[key] = req.query[key];
+  res.json(await pool.query(`SELECT * FROM t WHERE kind = '${query.kind}'`)); //> first | query.kind | a value between quotes
+});

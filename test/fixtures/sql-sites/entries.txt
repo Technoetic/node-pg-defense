@@ -870,3 +870,74 @@ export const pool = new Pool();
 --- src/list.js
 const { Pool } = require('pg');
 exports.names = async (c, table) => c.all(`SELECT name FROM ${table}`); //> check | table | a table or schema name
+
+=== a helper that checks the query of a GET and the body of any other request
+--- app/api/request.ts
+import { z } from 'zod';
+export async function parseRequest(request, schema) {
+  const url = new URL(request.url);
+  let query = Object.fromEntries(url.searchParams);
+  let body = await request.json();
+  let error;
+  if (schema) {
+    const isGet = request.method === 'GET';
+    const result = schema.safeParse(isGet ? query : body);
+    if (!result.success) {
+      error = () => new Response('bad');
+    } else if (isGet) {
+      query = result.data;
+    } else {
+      body = result.data;
+    }
+  }
+  return { url, query, body, error };
+}
+--- app/api/get/route.ts
+import { Pool } from 'pg';
+import { z } from 'zod';
+import { parseRequest } from '../request';
+const pool = new Pool();
+const s = z.object({ kind: z.enum(['a', 'b']) });
+export async function GET(request) {
+  const { query, error } = await parseRequest(request, s);
+  if (error) return error();
+  const { rows } = await pool.query(`SELECT * FROM t WHERE k = '${query.kind}'`); //> low | query.kind | a value between quotes
+  return Response.json(rows);
+}
+--- app/api/post/route.ts
+import { Pool } from 'pg';
+import { z } from 'zod';
+import { parseRequest } from '../request';
+const pool = new Pool();
+const s = z.object({ kind: z.enum(['a', 'b']) });
+export async function POST(request) {
+  const { body, error } = await parseRequest(request, s);
+  if (error) return error();
+  const { rows } = await pool.query(`SELECT * FROM t WHERE k = '${body.kind}'`); //> low | body.kind | a value between quotes
+  return Response.json(rows);
+}
+--- app/api/raw/route.ts
+import { Pool } from 'pg';
+import { z } from 'zod';
+import { parseRequest } from '../request';
+const pool = new Pool();
+const s = z.object({ kind: z.enum(['a', 'b']) });
+export async function POST(request) {
+  const { query, error } = await parseRequest(request, s);
+  if (error) return error();
+  const { rows } = await pool.query(`SELECT * FROM t WHERE k = '${query.kind}'`); //> first | query.kind | a value between quotes
+  return Response.json(rows);
+}
+--- app/api/both/route.ts
+import { Pool } from 'pg';
+import { z } from 'zod';
+import { parseRequest } from '../request';
+const pool = new Pool();
+const s = z.object({ kind: z.enum(['a', 'b']) });
+async function answer(request) {
+  const { query, error } = await parseRequest(request, s);
+  if (error) return error();
+  const { rows } = await pool.query(`SELECT * FROM t WHERE k = '${query.kind}'`); //> first | query.kind | a value between quotes
+  return Response.json(rows);
+}
+export { answer as GET, answer as POST };
