@@ -1616,6 +1616,32 @@ app.get('/', async (req, res) => {
   if (!['name', 'status'].includes(column)) return res.sendStatus(400);
   res.json((await pool.query(\`SELECT * FROM items WHERE \${column} = '\${value}'\`)).rows);
 });`],
+  ['async check without await', 'GET /?sort={B}', `const isColumn = async (c) => ['id', 'name'].includes(c);
+app.get('/', async (req, res) => {
+  const { sort } = req.query;
+  if (!isColumn(sort)) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${sort}\`)).rows);
+});`],
+  ['async check in another file without await', 'GET /?table=items where boom() is null', `const { isKnownTable } = require('./tables');
+app.get('/', async (req, res) => {
+  const { table } = req.query;
+  if (!isKnownTable(table)) return res.sendStatus(404);
+  res.json((await pool.query(\`SELECT count(*) FROM \${table}\`)).rows);
+});
+//// src/tables.js
+const TABLES = new Set(['items', 'users']);
+exports.isKnownTable = async (name) => TABLES.has(name);`],
+  ['async assertion without await', 'GET /?sort={B}', `async function assertSort(s) { if (!['id', 'name'].includes(s)) throw new Error('bad'); }
+app.get('/', async (req, res) => {
+  const { sort } = req.query;
+  assertSort(sort).catch(() => {});
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${sort}\`)).rows);
+});`],
+  ['async filter keeps everything', 'GET /?cols={B}', `const known = async (c) => ['id', 'name'].includes(c);
+app.get('/', async (req, res) => {
+  const cols = req.query.cols.split(',').filter(async (c) => await known(c));
+  res.json((await pool.query(\`SELECT \${cols.join(', ')} FROM items\`)).rows);
+});`],
 ];
 
 const OPEN = [
@@ -1688,12 +1714,6 @@ app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM ite
   const size = parseInt(req.query.size, 10);
   if (!Number.isInteger(size)) return res.sendStatus(400);
   res.json((await pool.query(\`SELECT * FROM items LIMIT \${req.query.size}\`)).rows);
-});`],
-  ['async check without await', 'GET /?sort={B}', `const isColumn = async (c) => ['id', 'name'].includes(c);
-app.get('/', async (req, res) => {
-  const { sort } = req.query;
-  if (!isColumn(sort)) return res.sendStatus(400);
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${sort}\`)).rows);
 });`],
   ['knex raw inside where of a modifier', 'GET /?name={Q}', KNEX + `const byName = (qb, name) => { if (name) qb.whereRaw(\`lower(name) = lower('\${name}')\`); };
 app.get('/', async (req, res) => { res.json(await knex('items').modify(byName, req.query.name)); });`],
@@ -1863,26 +1883,6 @@ app.post('/', async (req, res) => {
   toSql() { return \`LIMIT \${this.size}\`; }
 }
 app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ' + new Page(req.query).toSql())).rows); });`],
-  ['async check in another file without await', 'GET /?table=items where boom() is null', `const { isKnownTable } = require('./tables');
-app.get('/', async (req, res) => {
-  const { table } = req.query;
-  if (!isKnownTable(table)) return res.sendStatus(404);
-  res.json((await pool.query(\`SELECT count(*) FROM \${table}\`)).rows);
-});
-//// src/tables.js
-const TABLES = new Set(['items', 'users']);
-exports.isKnownTable = async (name) => TABLES.has(name);`],
-  ['async assertion without await', 'GET /?sort={B}', `async function assertSort(s) { if (!['id', 'name'].includes(s)) throw new Error('bad'); }
-app.get('/', async (req, res) => {
-  const { sort } = req.query;
-  assertSort(sort).catch(() => {});
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${sort}\`)).rows);
-});`],
-  ['async filter keeps everything', 'GET /?cols={B}', `const known = async (c) => ['id', 'name'].includes(c);
-app.get('/', async (req, res) => {
-  const cols = req.query.cols.split(',').filter(async (c) => await known(c));
-  res.json((await pool.query(\`SELECT \${cols.join(', ')} FROM items\`)).rows);
-});`],
   ['toPrimitive of an own class', 'GET /?sort={B}', `class Sql { constructor(s) { this.s = s; } [Symbol.toPrimitive]() { return this.s; } }
 app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ' + new Sql('ORDER BY ' + req.query.sort))).rows); });`],
   ['text decoder', { m: 'POST', u: '/', b: { data: [39, 124, 124, 98, 111, 111, 109, 40, 41, 124, 124, 39] } }, `app.post('/', async (req, res) => {
@@ -2281,6 +2281,12 @@ const a = s.split(','); let last; for (const x of a) last = x; if (!['i'].includ
 const a = []; if (t) a.push('i'); a.push(s); s = a[0];
 const a = [...s.split(','), 'i']; s = a[0];
 const a = []; for (const x of s.split(',')) a.push(x); s = a[2];
+(t ? t.split(',') : []).forEach(() => { if (!/^\w+$/.test(s)) throw new Error('bad'); });
+const ok = async (v) => ['i'].includes(v); if (!ok(s)) return;
+const need = async (v) => { if (!['i'].includes(v)) throw new Error('bad'); }; need(s).catch(() => {});
+const need = async (v) => { if (!['i'].includes(v)) throw new Error('bad'); }; await need(s).catch(() => {});
+const need = async (v) => { if (!['i'].includes(v)) throw new Error('bad'); }; await Promise.allSettled([need(s)]);
+const need = (v) => { if (!['i'].includes(v)) throw new Error('bad'); }; const f = t ? need : () => {}; f(s);
 `.trim().split('\n');
 
 const OPEN_LINES = String.raw`
@@ -2308,7 +2314,6 @@ const x = new Error(s); s = x.message;
 const x = Function.prototype.call.call((a) => a, null, s); s = x;
 const x = Reflect.apply((a) => a, null, [s]); s = x;
 const x = [s, 'id']; x.reverse(); s = x[1];
-(t ? t.split(',') : []).forEach(() => { if (!/^\w+$/.test(s)) throw new Error('bad'); });
 `.trim().split('\n');
 
 const inRoute = (line) => `app.get('/', async (req, res) => {

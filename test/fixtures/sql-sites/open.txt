@@ -143,35 +143,6 @@ setInterval(async () => {
   for (const b of batch) await pool.query(`INSERT INTO log VALUES ('${b.name}')`); //> first | b.name | a value between quotes
 }, 1000);
 
-=== 05 an async check without await
---- a.js
-%app
-async function check(s) { if (!['a'].includes(s)) throw new Error('x'); }
-app.get('/', async (req, res) => {
-  check(req.query.s);
-  await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> first | req.query.s | ORDER BY
-  await check(req.query.d);
-  await pool.query('SELECT * FROM t ORDER BY ' + req.query.d); //> low | req.query.d | ORDER BY
-});
-
-=== 05 the promise of an async check is read as true
---- a.js
-%app
-async function ok(s) { return ['a'].includes(s); }
-app.get('/', async (req, res) => {
-  if (!ok(req.query.s)) return res.end();
-  await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> first | req.query.s | ORDER BY
-});
-
-=== 05 an async check whose error arrives later
---- a.js
-%app
-const check = async (s) => { if (!['a'].includes(s)) throw new Error('x'); };
-app.get('/', (req, res) => {
-  check(req.query.s).catch(() => res.status(400).end());
-  pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> first | req.query.s | ORDER BY
-});
-
 === 06 a page of Next.js that has params only
 --- app/[id]/page.tsx
 import { pool } from '../../lib/pool';
