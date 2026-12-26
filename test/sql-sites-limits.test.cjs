@@ -34,6 +34,17 @@ const GROWING = {
   'parts with a number': (n) => route("let q = 'SELECT 1';\n" + rep(n, (i) => `q += ' AND a = ' + Number(req.query.b${i});\n`) + 'q += req.query.a; await pool.query(q);'),
   'brackets around the text': (n) => route('let q = req.query.a;\n' + rep(n, () => "q = '(' + q + ')';\n") + "await pool.query('SELECT ' + q);"),
   'keys of an object': (n) => route('const o = {' + rep(n, (i) => `k${i}: 1,`) + "z: req.query.a }; await pool.query('SELECT ' + o.z);"),
+  'keys under a spread': (n) => route('const o = { ' + rep(n, (i) => `k${i}: 1, `) + "z: 'id', ...req.query }; await pool.query('SELECT ' + o.z);"),
+  'spreads of the request': (n) => route("const o = { z: 'id'" + rep(n, (i) => `, k${i}: 1, ...req.query.a${i}`) + " }; await pool.query('SELECT ' + o.z);"),
+  'copies with one more key': (n) => route("let o = { z: 'id', ...req.query };\n" + rep(n, (i) => `o = { ...o, k${i}: ${i} };\n`) + "await pool.query('SELECT ' + o.z);"),
+  'writes with a key of the request': (n) => route("const o = { z: 'id' };\n" + rep(n, (i) => `o[req.query.a${i}] = req.query.b${i};\n`) + "await pool.query('SELECT ' + o.z);"),
+  'deleted keys': (n) => route('const o = { ...req.query };\n' + rep(n, (i) => `delete o.a${i};\n`) + "await pool.query('SELECT ' + o.z);"),
+  'setters': (n) => route("const o = { z: 'id'" + rep(n, (i) => `, set k${i}(v) { this.z = v; }`) + " }; Object.assign(o, req.query); await pool.query('SELECT ' + o.z);"),
+  'getters that read twice': (n) => route('const o = { ' + rep(n, (i) => `get k${i}() { return this.k${i + 1} || this.k${i + 1}; }, `) + `k${n}: req.query.z }; await pool.query('SELECT ' + o.k0);`),
+  'prototypes behind each other': (n) => route('let o = { z: req.query.z };\n' + rep(n, () => 'o = Object.create(o);\n') + "await pool.query('SELECT ' + o.z);"),
+  'methods on a prototype': (n) => js(`${APP}\nfunction M() {}\n` + rep(n, (i) => `M.prototype.f${i} = function (a) { return this.f${i + 1}(a); };\n`) + `M.prototype.f${n} = function (a) { return pool.query('SELECT ' + a); };\napp.get('/x', (req) => new M().f0(req.query.a));\n`),
+  'methods on a prototype that call each other': (n) => js(`${APP}\nfunction M() {}\n` + rep(n, (i) => `M.prototype.f${i} = function (a) { return this.f${(i * 7 + 1) % n}(a + ${i}) || new M().f${(i * 11 + 3) % n}('b' + a) || pool.query('SELECT ' + a); };\n`) + "app.get('/x', (req) => new M().f0(req.query.a));\n"),
+  'instances that hold each other': (n) => route('class S { constructor(p, v) { this.p = p; this.v = v; } }\nlet s = new S(null, req.query.z);\n' + rep(n, (i) => `s = new S(s, ${i});\n`) + "await pool.query('SELECT ' + JSON.stringify(s));"),
   'items of a list': (n) => route('const o = [' + rep(n, (i) => `'k${i}',`) + "req.query.a]; await pool.query('SELECT ' + o.join(','));"),
   'objects in a list': (n) => route('const o = [' + rep(n, (i) => `{ a: 'k${i}' },`) + "{ a: req.query.a }]; await pool.query('SELECT ' + o.map((x) => x.a).join(','));"),
   'objects inside each other': (n) => route('const o = ' + '{ a: '.repeat(n) + 'req.query.a' + ' }'.repeat(n) + "; await pool.query('SELECT ' + JSON.stringify(o));"),
@@ -69,7 +80,7 @@ for (const [name, make] of Object.entries(GROWING)) {
 }
 
 test('the steps grow no faster than the input', () => {
-  for (const name of ['conditions with else', 'parts with a number', 'pushes', 'cases of a switch', 'callers of one helper', 'checks in front', 'handlers in one file', 'keys of an object', 'replacements']) {
+  for (const name of ['conditions with else', 'parts with a number', 'pushes', 'cases of a switch', 'callers of one helper', 'checks in front', 'handlers in one file', 'keys of an object', 'replacements', 'keys under a spread', 'writes with a key of the request', 'deleted keys', 'setters', 'methods on a prototype']) {
     const [small, large] = [200, 800].map((n) => run(GROWING[name](n)));
     assert.deepEqual(small.problems, [], name);
     assert.deepEqual(large.problems, [], name);
