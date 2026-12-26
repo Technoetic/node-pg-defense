@@ -275,6 +275,8 @@ const BROKEN = {
   'comments that do not end': body(`BEGIN ${'/*'.repeat(N / 2)}`),
   'quotes that do not end': `create function f(p text) returns void as '${"''".repeat(N / 2)}execute`,
   'conditions with AND': body(`BEGIN IF ${"p = 'a' AND ".repeat(N / 12)}p = 'b' THEN EXECUTE p; END IF; END`),
+  'blocks without quotes that do not end': 'create function f(p text) returns text begin atomic select case '.repeat(N / 64),
+  'one block without quotes that does not end': `create function f(p text) returns text begin atomic ${'select case p when f(p) then 1 '.repeat(N / 31)}`,
   'NOT': body(`BEGIN IF ${'NOT '.repeat(N / 4)}p = 'b' THEN EXECUTE p; END IF; END`),
 };
 for (const [name, text] of Object.entries(BROKEN)) {
@@ -363,6 +365,28 @@ test('one signature is one function, however its types are written', () => {
   const first = { path: 'db/1.sql', text: 'CREATE FUNCTION f(p int, s text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE s; END $$;' };
   assert.deepEqual(openOf(scanSqlFunctions([first, { path: 'db/2.sql', text: other }])), ['f 1']);
   assert.deepEqual(openOf(scanSqlFunctions([first, { path: 'db/2.sql', text: `DROP FUNCTION f(int, text);\n${other}` }])), []);
+});
+
+test('functions of two directories do not replace each other', () => {
+  const runs = execute('p_a text', "'SELECT ' || p_a");
+  const quotes = execute('p_a text', "'SELECT ' || quote_ident(p_a)");
+  const open = (...files) => openOf(scanSqlFunctions(files.map(([path, text]) => ({ path, text }))));
+  // Two apps, and a dump beside the migrations.
+  assert.deepEqual(open(['apps/a/db/f.sql', runs], ['apps/b/db/f.sql', quotes]), ['f 0']);
+  assert.deepEqual(open(['db/migrations/1.sql', quotes], ['db/functions/f.sql', runs]), ['f 0']);
+  // Migrations with a directory for each step.
+  assert.deepEqual(open(['prisma/migrations/20260101_a/migration.sql', runs], ['prisma/migrations/20260202_b/migration.sql', quotes]), []);
+  assert.deepEqual(open(['db/v2/f.sql', runs], ['db/v10/f.sql', quotes]), []);
+  // The way back in a directory of its own.
+  assert.deepEqual(open(['deploy/f.sql', quotes], ['revert/f.sql', runs]), []);
+});
+
+test('a function whose body stands without quotes', () => {
+  const runs = `${execute('p text', 'p')}\n`;
+  for (const rest of ['LANGUAGE sql RETURN f(p);', 'RETURN f(p)', 'BEGIN ATOMIC SELECT f(p); END;', "BEGIN ATOMIC\n  SELECT CASE n WHEN 1 THEN 'a' ELSE 'b' END;\n  SELECT 1;\n  SELECT f(p);\nEND;"]) {
+    assert.deepEqual(openOf(scan(`${runs}CREATE FUNCTION g(n int, p text) RETURNS void ${rest}`)), ['f 0', 'g 1'], rest);
+  }
+  assert.deepEqual(openOf(scan(`${runs}CREATE FUNCTION g(p text) RETURNS void RETURN f('SELECT 1');\nCREATE FUNCTION h(p text) RETURNS void BEGIN ATOMIC SELECT 1; END;\nCREATE FUNCTION i(p text) RETURNS void LANGUAGE sql AS $$ SELECT f(p) $$;`)), ['f 0', 'i 0']);
 });
 
 test('the way back of a migration does not replace its way forward', () => {
