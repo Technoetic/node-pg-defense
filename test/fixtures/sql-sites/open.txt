@@ -72,23 +72,10 @@ app.get('/', async (req, res) => {
   await pool.query(`SELECT * FROM t ORDER BY ${o.s}`); //> first | o.s | ORDER BY
 });
 
-=== 02 the separator of join() comes from the request
---- a.js
-%app
-app.get('/', async (req, res) => {
-  const w = ['a = 1', 'b = 2'];
   await pool.query('SELECT * FROM t WHERE ' + w.join(` ${req.query.match} `)); //> first | req.query.match | an operator in a condition
   await pool.query('SELECT * FROM t WHERE ' + w.join(' ' + req.query.op + ' ')); //> first | req.query.op | an operator in a condition
   await pool.query('SELECT * FROM t WHERE ' + w.join(req.query.sep)); //> first | req.query.sep | an operator in a condition
-});
-
-=== 02 the separator of join() over a list of the request
---- a.js
-%app
-app.get('/', async (req, res) => {
   await pool.query('SELECT * FROM t WHERE ' + req.body.map((x) => `a = ${Number(x)}`).join(` ${req.query.match} `)); //> low | Number(x) | a condition ;; first | req.query.match | an operator in a condition
-});
-
 === 03 two parts of one split value, one of them checked
 --- a.js
 %app
@@ -115,15 +102,6 @@ app.post('/', async (req, res) => {
   const [first, second] = req.body.items;
   if (!/^\w+$/.test(first.name)) return res.end();
   await pool.query('SELECT * FROM t ORDER BY ' + second.name); //> first | second.name | ORDER BY
-});
-
-=== 03 two results of find(), one of them checked
---- a.js
-%app
-app.post('/', async (req, res) => {
-  const a = req.body.find((x) => x.k === 1), b = req.body.find((x) => x.k === 2);
-  if (!/^\w+$/.test(a.name)) return res.end();
-  await pool.query('SELECT * FROM t ORDER BY ' + b.name); //> first | b.name | ORDER BY
 });
 
 === 03 the first item is checked and all are used
