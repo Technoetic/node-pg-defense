@@ -1,0 +1,89 @@
+# SQL 글을 만드는 자리의 목록
+
+`check`는 패키지 안에서 SQL 글에 상수가 아닌 값이 들어가는 자리를 찾아, 먼저 볼 순서로 늘어놓습니다. 앱의 코드를 실행하지 않습니다. 함수와 파일을 따라가며 값이 어디서 왔고 SQL 글에 닿기 전에 무엇을 거쳤는지 읽습니다.
+
+목록은 읽는 순서를 정해 주는 것입니다. **목록에 있다고 취약점이 증명된 것이 아니고, 목록에 없다고 안전한 것도 아닙니다.** 얼마나 찾고 얼마나 놓치는지 잰 값은 [측정 결과](measurements.md)에 있습니다.
+
+## 읽는 법
+
+```text
+SQL text built from other values: 17 to look at first, 2 to check, 9 checked, converted or quoted on the way (--all lists them)
+  A value from a request, or one read back from the database, enters the SQL text here, and no check was seen that keeps it from changing the statement. The text runs in src/db/query.js:6 unless a line names another call.
+  [01] Bind these values: write $1 in the text and pass the value beside it
+    src/repositories/parts.js:19  sku (req.params.sku) -> a value between quotes
+  [10] A name or a sort direction cannot be bound: take it from a fixed list in the code
+    src/repositories/parts.js:10  sort || "sku" (req.query.sort) -> ORDER BY
+```
+
+첫 줄은 이런 뜻입니다. `src/repositories/parts.js` 19행에서 변수 `sku`가 SQL 글의 따옴표 사이에 들어갑니다. 그 값은 요청의 `req.params.sku`에서 왔고, 글을 실행하는 곳은 `src/db/query.js` 6행입니다.
+
+| 단계 | 뜻 | 경고 |
+| --- | --- | --- |
+| 먼저 볼 곳 `first` | 요청에서 온 값이나 DB에 저장됐던 글이 SQL 글에 들어가는데, 문장을 바꾸지 못하게 막는 검사를 보지 못했습니다. | 예. `--fail-on-warning`과 `--sarif`에 들어갑니다. |
+| 확인할 곳 `check` | 값이 어디서 왔는지 끝까지 알지 못했습니다. 읽지 않은 코드에서 왔거나, 모르는 함수를 거쳤거나, 부르는 곳이 이 패키지에 없는 함수의 인자입니다. | 아니요. 보고서에 따로 적습니다. |
+| 거른 곳 `low` | 숫자로 바꾸거나, 정해진 목록과 견주거나, 이름이나 값으로 따옴표를 씌운 것을 보았습니다. 줄마다 무엇을 보았는지 적습니다. | 아니요. `--all`과 `--json`에만 나옵니다. |
+
+대괄호 안의 숫자는 [73개 항목](controls.md)의 번호이고, 고치는 방법이 다르면 묶음도 다릅니다.
+
+| 묶음 | 고치는 방법 |
+| --- | --- |
+| 01 값 | 글에는 `$1`을 적고 값은 따로 넘깁니다. |
+| 11 목록 | 목록을 배열 하나로 넘깁니다. 예: `id = ANY($1)` |
+| 10 이름과 정렬 방향 | 매개변수로 넘길 수 없습니다. 코드에 정해 둔 목록에서 고르게 합니다. |
+| 06 문장 전체나 조각 | 정해 둔 문장을 실행합니다. |
+| 16 저장 함수 | 함수 안에서 이름은 `format('%I')`로, 값은 `EXECUTE ... USING`으로 넘기게 고칩니다. |
+
+## 따라가는 것
+
+- **이 패키지의 코드.** JavaScript와 TypeScript의 함수, 클래스, 모듈을 파일을 넘어 따라갑니다. `import`, `require`, `tsconfig.json`의 경로 별칭을 읽습니다. 갈래마다 따로 읽어서, 검사는 그 검사를 지난 코드에서만 효력이 있습니다.
+- **요청에서 온 값.** Express, Fastify, Koa, Hono, NestJS, Next.js 같은 프레임워크의 처리기, GraphQL 리졸버, tRPC 절차의 인자에서 시작합니다. 모르는 프레임워크도 `req`, `request`, `ctx`, `event` 같은 이름의 인자에서 `query`, `params`, `body`, `headers` 등을 읽으면 요청으로 봅니다.
+- **DB에서 다시 읽은 글.** 조회 결과의 글 열을 SQL 글에 이어 붙이면 먼저 볼 곳입니다. 이름이 번호나 시각처럼 보이는 열, 시스템 카탈로그에서 읽은 이름은 한 단계 낮춥니다.
+- **데이터베이스 호출.** `pg`(커서와 스트림 포함), `postgres`, `pg-promise`, `slonik`, Neon, Vercel Postgres, Knex, Sequelize, TypeORM, Prisma, Drizzle, Kysely, MikroORM의 원시 SQL 호출과, 이름이 `query`나 `execute`처럼 생긴 앱의 도우미 함수입니다. 매개변수로 넘긴 값은 자리로 치지 않습니다.
+- **저장 함수.** `.sql` 파일의 PL/pgSQL 함수가 인자를 `EXECUTE`에 이어 붙이면, 그 함수를 부르는 코드의 자리를 알려 줍니다.
+
+## 검사로 치는 것과 치지 않는 것
+
+값이 들어가는 자리에 따라 다르게 판정합니다. 따옴표 사이에서는 작은따옴표를 쓸 수 없으면 되고, 따옴표 밖에서는 이름이나 숫자 하나로만 이루어져야 합니다.
+
+| 거른 것으로 봄 | 거르지 못한 것으로 봄 |
+| --- | --- |
+| `Number()`, `parseInt()`, zod의 `z.number()`처럼 숫자로 바꿈 | TypeScript의 형 선언(`as number`, `x: number`). 실행할 때 확인하지 않습니다. |
+| 정해진 목록이나 객체에서 고름 | 목록과 견준 뒤 다른 변수를 씀 |
+| `^`와 `$`로 전체를 묶은 정규식 | 앞이나 뒤가 열린 정규식, `m` 깃발이 있는 정규식 |
+| 드라이버의 이름·값 따옴표 함수(`escapeIdentifier`, `pg-format`의 `%I`와 `%L` 등) | 따옴표를 씌운 값을 다시 따옴표 사이에 넣음 |
+| 작은따옴표를 겹친 값을 보통 따옴표 사이에 넣음 | 같은 값을 `E'...'` 안이나 따옴표 밖에 넣음 |
+
+거른 것으로 보아도 권하는 방법은 아닙니다. 값은 매개변수로 넘기는 편이 안전합니다.
+
+## 따라가지 않는 것
+
+- 설치된 패키지와 저장소의 다른 패키지. 거기서 돌아온 값은 확인할 곳으로 둡니다.
+- 실행해야만 알 수 있는 연결: 이름을 계산해서 고른 메서드, 파일이나 환경에서 읽어 온 처리기, `eval`.
+- `EXECUTE` 말고 다른 언어(PL/Python 등)로 쓴 저장 함수.
+- 이름이 시험 파일인 파일. 다른 코드가 불러 쓰면 읽고, 빠뜨린 파일은 보고서에 적습니다.
+- 1MB를 넘는 파일. SQL도 데이터베이스 호출도 없고 그런 파일에 쓰이지도 않는 파일.
+
+## 한도에 닿으면
+
+아주 큰 패키지에서는 정해 둔 분석 단계 수를 다 쓸 수 있습니다. 그러면 보고서가 그 사실을 적습니다.
+
+- `The SQL analysis used up its steps before it had followed every function, so places can be missing below.` 이 줄이 나오면 목록에 빠진 자리가 있을 수 있습니다. 더 작은 패키지를 골라 다시 검사하세요.
+- `SQL text not followed to the end in: ...` 뒤에 적힌 파일은 끝까지 읽지 못했으니 직접 읽으세요.
+
+끝까지 읽지 못한 파일에는 v0.32.0까지 쓰던 규칙을 그대로 적용합니다. 한도 너머의 값은 안전하다고 하지 않고 확인할 곳으로 둡니다.
+
+## JSON
+
+`check --json`의 `sqlSites`에 있습니다.
+
+| 이름 | 뜻 |
+| --- | --- |
+| `sites[]` | 자리마다 `file`, `line`, `endLine`, `level`, `control`, `value`(코드에 적힌 이름), `source`(요청의 어느 값인지), `origin`, `place`, `reason`, `note`, `runs`(실행하는 호출), `via`(거쳐 온 호출), `automaticEdit` |
+| `counts` | 단계마다의 수 |
+| `calls` | 찾은 데이터베이스 호출 수와, 그 가운데 글이 고정된 호출 수 |
+| `files` | 소스 파일 수와 분석한 파일 수, 빠뜨린 시험 파일, 읽지 못한 파일과 이유 |
+| `complete`, `finished` | 모든 파일을 끝까지 읽었는가, 한도 안에서 끝났는가 |
+
+## 보고서에 나오는 이름
+
+변수, 속성, 함수의 이름과 요청 값의 이름이 보고서에 나옵니다. SQL 글과 문자열은 싣지 않습니다(24자까지의 짧은 상수는 이름표에 보일 수 있습니다). 보고서를 밖에 보낼 때 이름이 드러나도 되는지 확인하세요.

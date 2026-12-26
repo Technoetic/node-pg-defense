@@ -14,14 +14,15 @@ The Korean README and the documents in `docs/` are the reference; most of them a
 
 ## What it does
 
-- **It points to places to review.** It warns about lines that match one of 73 controls in 12 groups: SQL text put together from parts, passwords in code, TLS checks that are switched off, dangerous role attributes and so on.
+- **It finds the places where a value enters SQL text.** It follows values from a request or from the database through functions, files and TypeScript to the SQL text, and lists the places in the order in which to look at them, with where the value comes from and where it goes. [How to read the list](docs/sql-sites.md) (Korean)
+- **It points to settings to review.** It warns about lines that match one of 73 controls in 12 groups: passwords in code, TLS checks that are switched off, dangerous role attributes and so on.
 - **It names versions with known holes.** It compares drivers, ORMs, PostgreSQL, PgBouncer and Node.js with the published fixed versions.
 - **It edits one kind of query.** It turns simple `pg` lookups into parameterized queries and keeps the originals, so that you can undo it.
 
 ## What it does not do
 
 - **It does not call an application safe.** A warning asks for a review. No warning does not mean that the application is safe.
-- **It does not follow a value to the end.** It does not analyse SQL that goes through your own helper functions, values that come from another file, or SQL text in TypeScript. A person or an agent has to read those parts, and the skill in this plugin tells the agent to do so. [What is read and what is not](docs/scope.md)
+- **It cannot follow every way.** It does not follow values into installed packages, into other packages of the repository, or through calls that are only decided when the code runs. A person or an agent has to read those parts, and the skill in this plugin tells the agent to do so. [What is read and what is not](docs/scope.md)
 
 <a name="start"></a>
 
@@ -62,20 +63,22 @@ The default report of `check` stays below 10 KB for an application of any size. 
 
 ## How much does it find?
 
-We wrote 60 vulnerable and 60 safe pieces of code, ran them against PostgreSQL to confirm which attacks work, and then checked them with four tools.
+We wrote 60 new vulnerable and 60 new safe pieces of code and ran them against PostgreSQL to confirm which attacks work. They stayed closed until the analysis of this tool was finished, and were measured once.
 
 | Tool | Found, of 60 vulnerable | Warned about, of 60 safe |
 | --- | ---: | ---: |
-| node-pg-defense v0.31.0 | 36 | 22 |
-| CodeQL 2.27.7 | 39 | 1 |
-| eslint-plugin-sonarjs 4.2.3 | 14 | 7 |
-| semgrep 1.176.1 (four public rule sets) | 6 | 1 |
+| node-pg-defense v0.33.0 | 58 | 1 |
+| node-pg-defense v0.31.0 | 34 | 51 |
+| CodeQL 2.27.7 | 30 | 1 |
+| eslint-plugin-sonarjs 4.2.3 | 14 | 9 |
+| semgrep 1.176.1 (four public rule sets) | 2 | 2 |
 
-- **Weak.** In an application with 16 planted injections the warnings pointed to 1 of them, because most queries there go through helper functions. Of the 25 vulnerable TypeScript pieces it found 7. By library it is weak on TypeORM (0 of 3), Prisma and pg-promise (1 of 4 each).
-- **Strong.** It found all 8 vulnerable pieces that use postgres.js, Drizzle or Kysely and warned about 1 of 8 safe ones. CodeQL found none of these.
+- **Strong.** It found 24 of the 25 vulnerable TypeScript pieces. It found all 15 that use Prisma, TypeORM, Drizzle, Kysely or postgres.js; CodeQL found none of these.
+- **Weak.** These pieces are short. In a large application expect more mistakes. In one with 1,269 source files and 24 planted places it named 18 to look at first and 5 to check; for the last one it named the line of the helper function that the value goes through. It also warned about 2 of 12 safe places. For 9 of 10 published vulnerabilities the place was in the list, but 7 of these were only "to check", not warnings.
+- **It does not replace a model that reads the code.** In the same large application Opus 5.6 found 22 of the 24 places without the plugin, and 22 or 23 with it. The tool is more useful for repeated checks in CI without an agent.
 - **Automatic edit.** For 6,912 pairs of ordinary input the query gave the same result before and after the edit. In 4,080 of them, however, the value did not fit the column and both sides gave the same error. The edit is narrow: 15 reports on public applications offered none.
 
-CodeQL is better at finding injections in JavaScript that uses `pg`. Use both. The method and the other numbers are in [Measurements](docs/measurements.md) (Korean).
+CodeQL also finds other kinds of vulnerabilities than SQL injection. Use both. The method and the other numbers are in [Measurements](docs/measurements.md) (Korean).
 
 <a name="install"></a>
 
@@ -156,6 +159,7 @@ It edits only a simple `SELECT` that a JavaScript file passes as the single argu
 
 | Question | Document |
 | --- | --- |
+| How to read the list of SQL places | [SQL places](docs/sql-sites.md) |
 | What is read and what is not? | [Scope](docs/scope.md) |
 | What does each control ask for? | [73 controls](docs/controls.md) |
 | How do I use it in CI and compare two reports? | [Report comparison](docs/report-comparison.md) |
@@ -167,4 +171,4 @@ It edits only a simple `SELECT` that a JavaScript file passes as the single argu
 
 **Post-quantum cryptography.** 33 of the controls are about the move to post-quantum cryptography. They do not concern most applications yet, so the default report folds them into one line; `--pqc` shows them. What these controls find that is wrong today without any quantum computer, such as a fixed nonce, TLS 1.0 or `sslmode: 'prefer'`, is not folded and appears as an ordinary warning. The [cryptography kit](docs/pqc-kit.md) in `lib/pqc-kit.cjs` **has not been audited by an outside cryptographer.** Read its limits before you use it.
 
-[MIT license](LICENSE) · [Source and license of the bundled Acorn parser](vendor/README.md)
+[MIT license](LICENSE) · [Sources and licenses of the bundled Acorn and Babel parsers](vendor/README.md)
