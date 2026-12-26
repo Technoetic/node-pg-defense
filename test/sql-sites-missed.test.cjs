@@ -1667,6 +1667,48 @@ app.get('/', async (req, res) => { res.json(await knex('items').modify(byName, r
   ['pg-promise raw type of the own code', 'GET /?sort={B}', PGP + `const raw = (text) => ({ rawType: true, toPostgres: () => text });
 app.get('/', async (req, res) => { res.json(await db.any('SELECT * FROM items ORDER BY $1', [raw(req.query.sort)])); });`],
   ['pg-promise query function', 'GET /?sort={B}', PGP + `app.get('/', async (req, res) => { res.json(await db.any(({ sort }) => \`SELECT * FROM items ORDER BY \${sort}\`, req.query)); });`],
+  ['tRPC procedure with a free text', null, `//// src/router.ts
+import { initTRPC } from '@trpc/server';
+import { z } from 'zod';
+import { Pool } from 'pg';
+const pool = new Pool();
+const t = initTRPC.create();
+export const router = t.router({
+  items: t.procedure.input(z.object({ sort: z.string() })).query(async ({ input }) => (await pool.query(\`SELECT * FROM items ORDER BY \${input.sort}\`)).rows),
+});`],
+  ['fastify with a compiler of its own for the schemas', null, `//// package.json
+{ "name": "case", "dependencies": { "fastify": "5.0.0", "pg": "8.23.1" } }
+//// server.js
+const fastify = require('fastify')();
+const { Pool } = require('pg');
+const pool = new Pool();
+fastify.setValidatorCompiler(require('./compiler').build);
+fastify.get('/', { schema: { querystring: { type: 'object', properties: { sort: { enum: ['name'] } } } } }, async (request) => (await pool.query(\`SELECT * FROM items ORDER BY \${request.query.sort}\`)).rows);`, 'check'],
+  ['hono with a validator of another package', null, `//// src/index.ts
+import { Hono } from 'hono';
+import { validate } from 'hono-checks';
+import { Pool } from 'pg';
+const pool = new Pool();
+const app = new Hono();
+app.get('/', validate('query', { sort: 'column' }), async (c) => c.json((await pool.query(\`SELECT * FROM items ORDER BY \${c.req.valid('query').sort}\`)).rows));
+export default app;`, 'check'],
+  ['NestJS dto with a decorator of another package', null, `//// package.json
+{ "name": "case", "dependencies": { "@nestjs/common": "10.0.0", "@nestjs/core": "10.0.0", "class-validator": "0.14.1", "pg": "8.23.1" } }
+//// src/main.ts
+import { NestFactory } from '@nestjs/core';
+import { ValidationPipe } from '@nestjs/common';
+import { AppModule } from './app.module';
+NestFactory.create(AppModule).then((app) => { app.useGlobalPipes(new ValidationPipe()); return app.listen(3000); });
+//// src/items.controller.ts
+import { Controller, Get, Query } from '@nestjs/common';
+import { IsColumnOf } from 'our-validators';
+import { Pool } from 'pg';
+class ListDto { @IsColumnOf('items') sort: string; }
+@Controller('items')
+export class ItemsController {
+  private pool = new Pool();
+  @Get() async list(@Query() q: ListDto) { return (await this.pool.query(\`SELECT * FROM items ORDER BY \${q.sort}\`)).rows; }
+}`, 'check'],
 ];
 
 const OPEN = [
@@ -1821,15 +1863,6 @@ export async function addItem(formData: FormData) {
 //// app/db.ts
 import { Pool } from 'pg';
 export const pool = new Pool();`],
-  ['tRPC procedure with a free text', null, `//// src/router.ts
-import { initTRPC } from '@trpc/server';
-import { z } from 'zod';
-import { Pool } from 'pg';
-const pool = new Pool();
-const t = initTRPC.create();
-export const router = t.router({
-  items: t.procedure.input(z.object({ sort: z.string() })).query(async ({ input }) => (await pool.query(\`SELECT * FROM items ORDER BY \${input.sort}\`)).rows),
-});`],
   ['GraphQL resolver arguments', null, `//// src/resolvers.js
 const { ApolloServer } = require('@apollo/server');
 const { Pool } = require('pg');
