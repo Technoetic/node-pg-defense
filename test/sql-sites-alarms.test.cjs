@@ -2500,24 +2500,7 @@ async function read(type, input) {
 // Samples whose answer is not right yet. The expectation is the right one.
 const OPEN = new Set([
   // Safe, and shown as 'first' or 'check'.
-  'a list of names: a list of the names in a loop that refuses',
-  'a list of names: the names that are not allowed are counted',
-  'enums, switch and comparisons: switch that keeps the value in its cases',
-  'functions and middleware that refuse: a function that returns an error text',
-  'functions and middleware that refuse: assert from node',
-  'columns for INSERT and UPDATE: a loop over the body that refuses',
-  'other frameworks: koa with ctx.assert',
-  'other frameworks: koa with ctx.throw',
-  'the same checks, written in other ways: the errors are collected',
-  'the same checks, written in other ways: router.use with a check for all routes',
-  'the same checks, written in other ways: assert.ok',
-  'shapes from public apps: the check runs only when a value was sent',
-  'shapes from public apps: the check runs only when the value is not undefined',
-  'shapes from public apps: a checked value makes an optional fragment',
-  'shapes from public apps: the options of a package, checked when they are set',
-  'shapes from public apps: a request helper returns the parsed query or an error',
   'shapes from public apps: the first part of a path with a known start',
-  'shapes from public apps: a channel name that the database computes',
   'shapes from public apps: a recursive builder that counts its places',
   // Not protected, and shown as 'check' or not at all.
 ]);

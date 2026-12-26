@@ -203,7 +203,7 @@ test('a time limit inside files that load each other names every file that was n
   }
   analysis.recover();
   assert.deepEqual([...analysis.problems].sort(), ['src/a.js', 'src/b.js', 'src/c.js'].map((file) => [file, 'stopped_at_limit']));
-  assert.deepEqual([analysis.frame, analysis.journal, analysis.facts, analysis.depth, analysis.loops], [null, null, null, 0, []]);
+  assert.deepEqual([analysis.frame, analysis.journal, analysis.facts, analysis.depth, analysis.open], [null, null, null, 0, null]);
   // The next file is read as usual.
   analysis.load('src/d.js');
   assert.equal(analysis.modules.get('src/d.js').state, 'done');

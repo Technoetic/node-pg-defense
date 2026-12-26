@@ -1943,9 +1943,6 @@ app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM ite
 app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items WHERE ' + [...new Filters(req.query)].join(' AND '))).rows); });`],
   ['Object.defineProperty on the request', 'GET /?sort={B}', `app.use((req, res, next) => { Object.defineProperty(req, 'order', { get: () => req.query.sort }); next(); });
 app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM items ORDER BY ' + req.order)).rows); });`],
-];
-
-const OPEN = [
   ['async check without await', 'GET /?sort={B}', `const isColumn = async (c) => ['id', 'name'].includes(c);
 app.get('/', async (req, res) => {
   const { sort } = req.query;
@@ -1958,33 +1955,6 @@ app.get('/', async (req, res) => {
   if (!ALLOWED.includes(list[0])) return res.sendStatus(400);
   res.json((await pool.query(\`SELECT * FROM items ORDER BY \${list.join(', ')}\`)).rows);
 });`],
-  ['NestJS own parameter decorator', null, `//// src/tenant.decorator.ts
-import { createParamDecorator, ExecutionContext } from '@nestjs/common';
-export const Tenant = createParamDecorator((_: unknown, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().headers['x-tenant']);
-//// src/items.controller.ts
-import { Controller, Get } from '@nestjs/common';
-import { Pool } from 'pg';
-import { Tenant } from './tenant.decorator';
-@Controller('items')
-export class ItemsController {
-  constructor(private readonly pool: Pool) {}
-  @Get() async list(@Tenant() tenant: string) { return (await this.pool.query(\`SELECT * FROM \${tenant}.items\`)).rows; }
-}`],
-  ['GraphQL resolver arguments', null, `//// src/resolvers.js
-const { ApolloServer } = require('@apollo/server');
-const { Pool } = require('pg');
-const pool = new Pool();
-const typeDefs = 'type Query { items(orderBy: String): [String] }';
-const resolvers = { Query: { items: async (_parent, { orderBy }, ctx) => (await pool.query(\`SELECT * FROM items ORDER BY \${orderBy}\`)).rows } };
-module.exports = new ApolloServer({ typeDefs, resolvers });`],
-  ['GraphQL root value functions', null, `//// src/schema.js
-const { buildSchema } = require('graphql');
-const { createHandler } = require('graphql-http/lib/use/express');
-const { Pool } = require('pg');
-const pool = new Pool();
-const schema = buildSchema('type Query { items(name: String!): [String] }');
-const rootValue = { items: async ({ name }) => (await pool.query("SELECT * FROM items WHERE name = '" + name + "'")).rows };
-module.exports = createHandler({ schema, rootValue });`],
   ['async check in another file without await', 'GET /?table=items where boom() is null', `const { isKnownTable } = require('./tables');
 app.get('/', async (req, res) => {
   const { table } = req.query;
@@ -2041,6 +2011,36 @@ app.get('/', async (req, res) => {
   if (!['name', 'status'].includes(column)) return res.sendStatus(400);
   res.json((await pool.query(\`SELECT * FROM items WHERE \${column} = '\${value}'\`)).rows);
 });`],
+];
+
+const OPEN = [
+  ['NestJS own parameter decorator', null, `//// src/tenant.decorator.ts
+import { createParamDecorator, ExecutionContext } from '@nestjs/common';
+export const Tenant = createParamDecorator((_: unknown, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().headers['x-tenant']);
+//// src/items.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Pool } from 'pg';
+import { Tenant } from './tenant.decorator';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get() async list(@Tenant() tenant: string) { return (await this.pool.query(\`SELECT * FROM \${tenant}.items\`)).rows; }
+}`],
+  ['GraphQL resolver arguments', null, `//// src/resolvers.js
+const { ApolloServer } = require('@apollo/server');
+const { Pool } = require('pg');
+const pool = new Pool();
+const typeDefs = 'type Query { items(orderBy: String): [String] }';
+const resolvers = { Query: { items: async (_parent, { orderBy }, ctx) => (await pool.query(\`SELECT * FROM items ORDER BY \${orderBy}\`)).rows } };
+module.exports = new ApolloServer({ typeDefs, resolvers });`],
+  ['GraphQL root value functions', null, `//// src/schema.js
+const { buildSchema } = require('graphql');
+const { createHandler } = require('graphql-http/lib/use/express');
+const { Pool } = require('pg');
+const pool = new Pool();
+const schema = buildSchema('type Query { items(name: String!): [String] }');
+const rootValue = { items: async ({ name }) => (await pool.query("SELECT * FROM items WHERE name = '" + name + "'")).rows };
+module.exports = createHandler({ schema, rootValue });`],
 ];
 
 // One line between the reading of the query and its use in ORDER BY. s is req.query.s and t is req.query.t.
@@ -2356,13 +2356,65 @@ const x = await new Promise((resolve) => setTimeout(resolve, 1, s)); s = x;
 const x = [s].entries().next().value[1]; s = x;
 const x = new Error(s); s = x.message;
 const x = Function.prototype.call.call((a) => a, null, s); s = x;
-`.trim().split('\n');
-
-const OPEN_LINES = String.raw`
 const [a, b] = s.split(' '); if (!/^\w+$/.test(a)) return; s = a + ' ' + b;
 const [a, b] = s.split('.'); if (!['i'].includes(a)) return; s = a + '.' + b;
 const a = s.split('.'); if (a.length !== 2 || a[0] !== 'i') return; s = a.join('.');
+if (typeof s === 'string' && !['i'].includes(s)) return;
+if (t && !['i'].includes(s)) return;
+if (!s) return;
+if (s === undefined) return;
+if (s === 'i') {} else if (t === 'j') {} else return;
+let bad; if (!['i'].includes(s)) bad = null; if (bad) return;
+let bad = false; if (t) { if (!['i'].includes(s)) bad = true; } if (bad) return;
+const ok = (v) => { if (!['i'].includes(v)) return undefined; return true; }; if (ok(s) === false) return;
+const u = typeof s === 'string' ? s : 'i'; if (!['i'].includes(u)) return;
+const [a, ...b] = s.split(','); if (!b.every((x) => ['i'].includes(x))) return; s = a;
+const a = s.split(':'); if (!['i'].includes(a.shift())) return; s = a.shift();
+const a = s.split(','); if (!a.some((x) => ['i'].includes(x))) return; s = a.join();
+const a = s.split(','); const b = a.find((x) => ['i'].includes(x)); if (!b) return; s = a[0];
+const a = s.split(','); let last; for (const x of a) last = x; if (!['i'].includes(last)) return; s = a.join();
+const a = []; if (t) a.push('i'); a.push(s); s = a[0];
+const a = [...s.split(','), 'i']; s = a[0];
+const a = []; for (const x of s.split(',')) a.push(x); s = a[2];
+const ok = async (v) => ['i'].includes(v); if (!ok(s)) return;
+const need = async (v) => { if (!['i'].includes(v)) throw new Error('bad'); }; need(s).catch(() => {});
+const need = async (v) => { if (!['i'].includes(v)) throw new Error('bad'); }; await need(s).catch(() => {});
+const need = async (v) => { if (!['i'].includes(v)) throw new Error('bad'); }; await Promise.allSettled([need(s)]);
+const need = (v) => { if (!['i'].includes(v)) throw new Error('bad'); }; const f = t ? need : () => {}; f(s);
+let r = 'i'; for (const x of [t]) { r = s; if (x) break; r = 'n'; } s = r;
+let r = 'i'; for (const x of [t, s]) { r = s; if (x === t) continue; r = 'n'; } s = r;
+let r = s; do { if (t) break; r = 'i'; } while (r === s); s = r;
+let r = s; switch (t) { case 'a': if (s) break; r = 'i'; break; default: r = 'n'; } s = r;
+const o = { s }; const f = (x) => { if (x.s) return; x.s = 'i'; }; f(o); s = o.s;
+let r = 'i'; try { r = s; if (t) throw new Error(t); r = 'n'; } catch {} s = r;
+out: { if (t) break out; s = 'i'; }
+for (const c of ['i', 'n']) { if (c === s) break; }
+for (const x of s.split(',')) { if (!['i'].includes(x)) break; }
+const a = s.split(','); for (let i = 1; i < a.length; i++) { if (!['i'].includes(a[i])) return; }
+const a = s.split(','); for (let i = 0; i < a.length; i += 2) { if (!['i'].includes(a[i])) return; }
+let ok = true; for (const x of s.split(',')) ok = ['i'].includes(x); if (!ok) return;
+let ok = false; for (const x of s.split(',')) if (['i'].includes(x)) ok = true; if (!ok) return;
+const e = []; if (!['i'].includes(s)) e.push('bad'); if (e.length > 1) return;
+const e = []; if (!['i'].includes(s)) e.push('bad'); e.pop(); if (e.length) return;
+const e = []; if (!['i'].includes(s)) e.push('bad'); e.length = 0; if (e.length) return;
+const e = {}; if (!['i'].includes(s)) e.s = 'bad'; delete e.s; if (Object.keys(e).length) return;
+const a = s.split(','); const good = a.filter((x) => ['i'].includes(x)); if (good.length > a.length) return;
+const a = s.split(','); const good = a.filter((x) => ['i'].includes(x)); if (!good.length) return;
+const a = s.split(','); const wrong = a.filter((x) => !['i'].includes(x)); if (wrong.length > 9) return;
+console.assert(['i'].includes(s));
+require('node:assert')(typeof s === 'string');
+require('node:assert').notEqual(s, 'x');
+try { require('node:assert')(['i'].includes(s)); } catch {}
+let r = 'i'; try { r = s; JSON.parse(t); r = 'n'; } catch {} s = r;
+if (t) req.query.s = Number(req.query.s); s = req.query.s;
+for (const x of [t]) if (x) { req.query.s = 'i'; break; } s = req.query.s;
+const m = new Map([['x', s]]); if (t) m.set('x', 'i'); s = m.get('x');
+class C { static x = s; } if (t) C.x = 'i'; s = C.x;
+const o = {}; if (t) o.ok = true; if (o.ok) s = 'i';
 `.trim().split('\n');
+
+const OPEN_LINES = String.raw`
+`.trim().split('\n').filter(Boolean);
 
 const inRoute = (line) => `app.get('/', async (req, res) => {
   let { s, t } = req.query;

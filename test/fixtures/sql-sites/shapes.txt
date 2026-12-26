@@ -620,7 +620,9 @@ app.get('/', async (req, res) => {
     if (!/^\w+$/.test(c)) throw new Error('bad column');
     if (!/^\w+$/.test(s)) throw new Error('bad order');
   });
-  await pool.query(`SELECT ${cols.split(',').join(', ')} FROM t ORDER BY ${s}`); //> low | cols.split(",") | a select list ;; first | s | ORDER BY
+  await pool.query(`SELECT ${cols.split(',').join(', ')} FROM t ORDER BY ${s}`); //> low | cols.split(",") | a select list ;; low | s | ORDER BY
+  req.body.list.forEach(() => { if (!/^\w+$/.test(req.body.d)) throw new Error('bad order'); });
+  await pool.query('SELECT * FROM t ORDER BY ' + req.body.d); //> first | req.body.d | ORDER BY
   ['a', 'b'].forEach((k) => { if (!/^\w+$/.test(req.body[k])) throw new Error('bad ' + k); });
   await pool.query(`SELECT * FROM t ORDER BY ${req.body.a}, ${req.body.c}`); //> low | req.body.a | ORDER BY ;; first | req.body.c | ORDER BY
 });

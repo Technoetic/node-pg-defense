@@ -133,6 +133,25 @@ app.post('/', (req, res, next) => { req.body = { sort: ['id', 'name'].includes(r
   res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.body.sort)); //> low | req.body.sort | ORDER BY
 });
 
+=== a checked query is written back: Express 4 keeps it
+--- package.json
+{ "name": "older", "dependencies": { "pg": "8.23.1", "express": "^4.21.0" } }
+--- a.js
+%app
+app.use((req, res, next) => { if (!['id', 'name'].includes(req.query.sort)) req.query.sort = 'id'; next(); });
+app.get('/', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.sort)); }); //> low | req.query.sort | ORDER BY
+app.get('/x', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.dir)); }); //> first | req.query.dir | ORDER BY
+
+=== a middleware for every path and one in front of a route read different params
+--- a.js
+%app
+app.use((req, res, next) => { if (!['a', 'b'].includes(req.params.kind)) return res.sendStatus(400); next(); });
+app.get('/:kind', (req, res, next) => { if (!['a', 'b'].includes(req.params.name)) return res.sendStatus(400); next(); }, async (req, res) => {
+  await pool.query('SELECT * FROM ' + req.params.kind); //> first | req.params.kind | a table or schema name
+  await pool.query('SELECT * FROM ' + req.params.name); //> low | req.params.name | a table or schema name
+  res.end();
+});
+
 === a wrapper of another package around the handler
 --- a.js
 %app
