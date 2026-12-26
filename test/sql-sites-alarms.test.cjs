@@ -1075,6 +1075,13 @@ kind('quoting by the library', {
     ['escapeLiteral inside quotes', using([], `const { escapeLiteral } = require('pg');`), code`
       res.json((await pool.query(~SELECT * FROM items WHERE name = '#{escapeLiteral(req.body.name)}'~)).rows);`],
     ['pg-promise :raw', WITH('pg-promise'), code`res.json(await db.any('SELECT * FROM items ORDER BY $1:raw', [req.query.sort]));`],
+    ['a raw column of a ColumnSet', WITH('pg-promise'), code`
+      const cs = new pgp.helpers.ColumnSet(['?id', 'name', 'price^'], { table: 'items' });
+      await db.none(pgp.helpers.insert(req.body, cs) + ' ON CONFLICT (id) DO UPDATE SET ' + cs.assignColumns({ from: 'EXCLUDED', skip: 'id' }));
+      res.end();`],
+    ['pg-promise update with the keys of the body', WITH('pg-promise'), code`
+      await db.none(pgp.helpers.update(req.body, null, 'items') + ' WHERE id = 1');
+      res.end();`],
     ['the text of knex.raw', WITH('knex'), code`res.json((await knex.raw(~SELECT * FROM items ORDER BY #{req.query.sort}~)).rows);`],
     ['drizzle sql.raw', WITH('drizzle-orm'), code`res.json(await db.execute(sql~SELECT * FROM items ORDER BY #{sql.raw(String(req.query.sort))}~));`],
     ['postgres unsafe', WITH('postgres'), code`res.json(await sql~SELECT * FROM items ORDER BY #{sql.unsafe(req.query.sort)}~);`],
@@ -2301,7 +2308,6 @@ const OPEN = new Set([
   'validation libraries: express-validator',
   'validation libraries: fastify schema',
   'validation libraries: class-validator IsIn behind a ValidationPipe',
-  'quoting by the library: pg-promise helpers with a ColumnSet',
   'columns for INSERT and UPDATE: a loop over the body that refuses',
   'other frameworks: koa with ctx.assert',
   'other frameworks: koa with ctx.throw',

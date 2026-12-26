@@ -58,9 +58,8 @@
      "line": 15
     }
    ],
-   "now": "none",
-   "right": "first: the path enters the text through $1:raw. The list reports the call as fixed text, because the statement has two versions (let text = ...; if (nested) text = ...) and pgpText() in lib/sites/library.cjs fills in the values only when there is one.",
-   "repairedNow": "none",
+   "now": "first",
+   "repairedNow": "check",
    "files": {
     "package.json": "{\n  \"name\": \"sensor-values\",\n  \"private\": true,\n  \"dependencies\": {\n    \"express\": \"5.3.0\",\n    \"pg-promise\": \"12.9.0\"\n  }\n}\n",
     "src/field-path.js": "// meta.site.line becomes \"meta\"->'site'->'line'\nfunction fieldPath(field) {\n  const [column, ...keys] = field.split('.');\n  return [`\"${column}\"`, ...keys.map((key) => `'${key}'`)].join('->');\n}\n\nmodule.exports = { fieldPath };\n",

@@ -72,10 +72,6 @@ app.get('/', async (req, res) => {
   await pool.query(`SELECT * FROM t ORDER BY ${o.s}`); //> first | o.s | ORDER BY
 });
 
-  await pool.query('SELECT * FROM t WHERE ' + w.join(` ${req.query.match} `)); //> first | req.query.match | an operator in a condition
-  await pool.query('SELECT * FROM t WHERE ' + w.join(' ' + req.query.op + ' ')); //> first | req.query.op | an operator in a condition
-  await pool.query('SELECT * FROM t WHERE ' + w.join(req.query.sep)); //> first | req.query.sep | an operator in a condition
-  await pool.query('SELECT * FROM t WHERE ' + req.body.map((x) => `a = ${Number(x)}`).join(` ${req.query.match} `)); //> low | Number(x) | a condition ;; first | req.query.match | an operator in a condition
 === 03 two parts of one split value, one of them checked
 --- a.js
 %app
@@ -285,29 +281,6 @@ class Q { set sort(v) { this._s = v; } get text() { return 'SELECT * FROM t ORDE
 app.get('/', async (req, res) => {
   const q = new Q(); q.sort = req.query.s;
   await pool.query(q.text);
-});
-
-=== 13 call, apply and bind of pool.query
---- a.js
-%app
-function run() { return pool.query(arguments[0], arguments[1]); }
-const run2 = (...a) => pool.query(...a);
-app.get('/', async (req, res) => {
-  await run('SELECT * FROM t WHERE a = ' + req.query.a); //> first | req.query.a | a condition
-  await run2('SELECT * FROM t WHERE b = ' + req.query.b); //> first | req.query.b | a condition
-  await pool.query.call(pool, 'SELECT * FROM t WHERE c = ' + req.query.c); //> first | req.query.c | a condition
-  await pool.query.apply(pool, ['SELECT * FROM t WHERE d = ' + req.query.d]); //> first | req.query.d | a condition
-  const q = pool.query.bind(pool);
-  await q('SELECT * FROM t WHERE e = ' + req.query.e); //> first | req.query.e | a condition
-});
-
-=== 13 promisify of pool.query
---- a.js
-%app
-const { promisify } = require('util');
-const q = promisify(pool.query).bind(pool);
-app.get('/', async (req, res) => {
-  await q('SELECT * FROM t WHERE e = ' + req.query.e); //> first | req.query.e | a condition
 });
 
 === 04 a list of allowed names that a request makes longer

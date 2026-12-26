@@ -62,6 +62,8 @@ const REQUIRED_SECURITY_MODULES = Object.freeze([
   'lib/sites/library.cjs',
   'lib/sites/validators.cjs',
   'lib/sites/replace.cjs',
+  'lib/sites/pg-promise.cjs',
+  'lib/sites/marks.cjs',
   'lib/sites/text-safety.cjs',
   'lib/sites/judge.cjs',
   'lib/sites/plpgsql.cjs',

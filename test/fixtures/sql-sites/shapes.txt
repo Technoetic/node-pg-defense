@@ -426,16 +426,16 @@ app.get('/', async (req, res) => {
 %app
 app.get('/', async (req, res) => {
   const w = ['a = 1', 'b = 2'];
-  await pool.query('SELECT * FROM t WHERE ' + w.join(` ${req.query.match} `)); //> first | req.query.match | a condition
-  await pool.query('SELECT * FROM t WHERE ' + w.join(' ' + req.query.op + ' ')); //> first | req.query.op | a condition
-  await pool.query('SELECT * FROM t WHERE ' + w.join(req.query.sep)); //> first | req.query.sep | a condition
+  await pool.query('SELECT * FROM t WHERE ' + w.join(` ${req.query.match} `)); //> first | req.query.match | an operator in a condition
+  await pool.query('SELECT * FROM t WHERE ' + w.join(' ' + req.query.op + ' ')); //> first | req.query.op | an operator in a condition
+  await pool.query('SELECT * FROM t WHERE ' + w.join(req.query.sep)); //> first | req.query.sep | an operator in a condition
 });
 
 === 02 the separator of join() over a list of the request
 --- a.js
 %app
 app.get('/', async (req, res) => {
-  await pool.query('SELECT * FROM t WHERE ' + req.body.map((x) => `a = ${Number(x)}`).join(` ${req.query.match} `)); //> low | Number(x) | a condition ;; first | req.query.match | a condition
+  await pool.query('SELECT * FROM t WHERE ' + req.body.map((x) => `a = ${Number(x)}`).join(` ${req.query.match} `)); //> low | Number(x) | a condition ;; first | req.query.match | an operator in a condition
 });
 
 === marks in a text that is not in the package
@@ -1066,3 +1066,40 @@ exports.children = async (key) => {
   await sequelize.query(`SELECT * FROM section WHERE id IN ('${all.map((one) => one.id).join("','")}')`); //> first | all.map(function) | a value between quotes
   if (/^[a-z0-9-]+$/.test(node.id)) await sequelize.query(`SELECT * FROM section WHERE id = '${node.id}'`); //> low | node.id | a value between quotes
 };
+=== call, apply and bind of pool.query
+--- a.js
+%app
+function run() { return pool.query(arguments[0], arguments[1]); }
+const run2 = (...a) => pool.query(...a);
+app.get('/', async (req, res) => {
+  await run('SELECT * FROM t WHERE a = ' + req.query.a); //> first | req.query.a | a condition
+  await run2('SELECT * FROM t WHERE b = ' + req.query.b); //> first | req.query.b | a condition
+  await pool.query.call(pool, 'SELECT * FROM t WHERE c = ' + req.query.c); //> first | req.query.c | a condition
+  await pool.query.apply(pool, ['SELECT * FROM t WHERE d = ' + req.query.d]); //> first | req.query.d | a condition
+  const q = pool.query.bind(pool);
+  await q('SELECT * FROM t WHERE e = ' + req.query.e); //> first | req.query.e | a condition
+});
+
+=== promisify of pool.query
+--- a.js
+%app
+const { promisify } = require('util');
+const q = promisify(pool.query).bind(pool);
+app.get('/', async (req, res) => {
+  await q('SELECT * FROM t WHERE e = ' + req.query.e); //> first | req.query.e | a condition
+});
+
+=== query, bound in another file, and Reflect.apply
+--- src/db.js
+const { Pool } = require('pg');
+const pool = new Pool();
+module.exports = { pool, query: pool.query.bind(pool) };
+--- src/a.js
+%app
+const db = require('./db');
+app.get('/', async (req, res) => {
+  await db.query('SELECT * FROM t WHERE a = ' + req.query.a); //> first | req.query.a | a condition
+  await db.query('SELECT * FROM t WHERE a = $1', [req.query.a]);
+  await Reflect.apply(db.pool.query, db.pool, ['SELECT * FROM t WHERE b = ' + req.query.b]); //> first | req.query.b | a condition
+  await Reflect.apply(db.pool.query, db.pool, ['SELECT * FROM t WHERE b = $1', [req.query.b]]);
+});
