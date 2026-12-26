@@ -177,3 +177,15 @@ test('an automatic edit covers a place when it binds every value of the call', (
   assert.deepEqual(marks([site(3, at(3, 'b.js'))], [edit(3, 1)]), [false], 'the text runs in another file');
   assert.deepEqual(marks([site(3, at(3))], []), [false]);
 });
+
+test('a place at the call of a helper takes the place of the older warning about that call', () => {
+  const db = js('db.js', "const { Pool } = require('pg');", 'const pool = new Pool();', 'exports.query = (text, values) => pool.query(text, values);');
+  const list = js('list.js', "const db = require('./db');", 'exports.list = (sort) => db.query(`SELECT a FROM t ORDER BY ${sort}`);', 'exports.one = (id) => db.query(`SELECT 1`);');
+  const { sqlSites, replaces } = build(db, list);
+  assert.deepEqual(sqlSites.sites.map((s) => [s.file, s.line, s.level]), [['list.js', 2, 'check']]);
+  assert.equal(replaces(RAW, 'list.js', 2), true);
+  assert.equal(replaces(ESCAPING, 'list.js', 2), true);
+  // Nothing in the list speaks for a line without a place or a call that it has read.
+  assert.equal(replaces(RAW, 'list.js', 1), false);
+  assert.equal(replaces('another warning', 'list.js', 2), false);
+});

@@ -49,6 +49,19 @@ test('a package without any driver is checked when it holds SQL, marked as uncon
   assert.equal(fs.existsSync(path.join(root, '.node-pg-defense')), false);
 });
 
+test('a driver whose version stands in a pnpm catalog counts, but nothing is edited', (t) => {
+  const root = project(t, { mysql2: 'catalog:', pg: 'catalog:', knex: 'catalog:db' });
+  fs.writeFileSync(path.join(root, 'app.js'), "const { Pool } = require('pg');\nconst pool = new Pool();\nexports.find = (name) => pool.query(`SELECT id FROM t WHERE name = '${name}'`);\n");
+  const found = scanProject(root);
+  assert.equal(found.stack, 'pg');
+  assert.equal(found.canTransformPg, false);
+  assert.deepEqual(runDefense('check', root).candidates, []);
+  // The same words for another package are no driver, and neither is a driver that is replaced.
+  assertNoDriver(project(t, { mysql2: 'catalog:', 'pg-format': 'catalog:' }), 'mysql2');
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'fixture', dependencies: { mysql2: '3', pg: 'catalog:' }, overrides: { pg: 'npm:other@1' } }));
+  assertNoDriver(root, 'mysql2');
+});
+
 test('ignores binaries, ignored git files and vendored source', (t) => {
   const root = project(t);
   if (spawnSync('git', ['init', '-q', root]).status !== 0) return t.skip('git unavailable');
