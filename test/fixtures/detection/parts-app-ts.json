@@ -1,0 +1,422 @@
+{
+ "files": {
+  "db/functions.sql": "-- 메모 검색. 결과 순서는 최근 주문부터.\nCREATE FUNCTION find_orders_by_memo(p_tenant text, p_keyword text)\nRETURNS SETOF orders\nLANGUAGE plpgsql STABLE\nAS $$\nDECLARE\n  v_sql text;\nBEGIN\n  v_sql := 'SELECT * FROM orders WHERE tenant_id = ' || quote_literal(p_tenant);\n  IF p_keyword <> '' THEN\n    v_sql := v_sql || ' AND memo ILIKE ''%' || p_keyword || '%''';\n  END IF;\n  RETURN QUERY EXECUTE v_sql || ' ORDER BY ordered_at DESC, id DESC';\nEND;\n$$;\n\n-- 주문 테이블의 한 칸을 기준으로 건수를 센다.\nCREATE FUNCTION count_orders_by(p_tenant text, p_column text)\nRETURNS TABLE (label text, order_count bigint)\nLANGUAGE plpgsql STABLE\nAS $$\nBEGIN\n  RETURN QUERY EXECUTE format(\n    'SELECT %I::text, count(*) FROM orders WHERE tenant_id = $1 GROUP BY 1 ORDER BY 1',\n    p_column\n  ) USING p_tenant;\nEND;\n$$;\n\n-- 주문이 바뀔 때마다 변경 기록을 남긴다.\nCREATE FUNCTION log_order_change()\nRETURNS trigger\nLANGUAGE plpgsql\nSECURITY DEFINER\nAS $$\nBEGIN\n  INSERT INTO audit_logs (tenant_id, actor, action, detail)\n  VALUES (\n    current_setting('app.tenant_id'),\n    coalesce(nullif(current_setting('app.actor', true), ''), 'system'),\n    CASE WHEN TG_OP = 'INSERT' THEN 'order.create' ELSE 'order.update' END,\n    'order ' || NEW.id || ' ' || NEW.status\n  );\n  RETURN NEW;\nEND;\n$$;\n\nCREATE TRIGGER orders_audit\nAFTER INSERT OR UPDATE ON orders\nFOR EACH ROW EXECUTE FUNCTION log_order_change();\n",
+  "db/reset.ts": "// 개발용 DB를 처음 상태로 되돌린다. 앱 폴더에서 실행한다.\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport { Client } from 'pg';\nimport config from '../src/config';\n\nconst FILES = ['schema.sql', 'functions.sql', 'seed.sql'];\n\nexport async function reset(): Promise<void> {\n  const client = new Client(config.db);\n  await client.connect();\n  try {\n    await client.query('DROP SCHEMA IF EXISTS tenant_alpha CASCADE');\n    await client.query('DROP SCHEMA IF EXISTS tenant_beta CASCADE');\n    await client.query('DROP SCHEMA IF EXISTS public CASCADE');\n    await client.query('CREATE SCHEMA public');\n    for (const file of FILES) {\n      const sql = fs.readFileSync(path.join(process.cwd(), 'db', file), 'utf8');\n      await client.query(sql);\n    }\n  } finally {\n    await client.end();\n  }\n}\n\nif (require.main === module) {\n  reset().then(\n    () => console.log('database reset'),\n    (err: unknown) => {\n      console.error(err);\n      process.exitCode = 1;\n    }\n  );\n}\n",
+  "db/schema.sql": "CREATE TABLE tenants (\n  id          text PRIMARY KEY,\n  name        text NOT NULL,\n  schema_name text NOT NULL UNIQUE\n);\n\nCREATE TABLE customers (\n  id         serial PRIMARY KEY,\n  tenant_id  text NOT NULL REFERENCES tenants (id),\n  name       text NOT NULL,\n  city       text NOT NULL DEFAULT '',\n  grade      text NOT NULL DEFAULT 'B',\n  phone      text NOT NULL DEFAULT '',\n  note       text NOT NULL DEFAULT '',\n  created_at timestamptz NOT NULL DEFAULT now()\n);\n\nCREATE TABLE parts (\n  id         serial PRIMARY KEY,\n  tenant_id  text NOT NULL REFERENCES tenants (id),\n  sku        text NOT NULL,\n  name       text NOT NULL,\n  category   text NOT NULL,\n  warehouse  text NOT NULL,\n  unit_price numeric(12, 2) NOT NULL,\n  stock      integer NOT NULL DEFAULT 0,\n  attributes jsonb NOT NULL DEFAULT '{}',\n  UNIQUE (tenant_id, sku)\n);\n\nCREATE TABLE orders (\n  id          serial PRIMARY KEY,\n  tenant_id   text NOT NULL REFERENCES tenants (id),\n  customer_id integer NOT NULL REFERENCES customers (id),\n  status      text NOT NULL DEFAULT 'open',\n  ship_to     text NOT NULL DEFAULT '',\n  memo        text NOT NULL DEFAULT '',\n  total       numeric(14, 2) NOT NULL DEFAULT 0,\n  ordered_at  timestamptz NOT NULL DEFAULT now()\n);\n\nCREATE TABLE order_items (\n  id         serial PRIMARY KEY,\n  order_id   integer NOT NULL REFERENCES orders (id) ON DELETE CASCADE,\n  part_id    integer NOT NULL REFERENCES parts (id),\n  qty        integer NOT NULL CHECK (qty > 0),\n  unit_price numeric(12, 2) NOT NULL\n);\n\nCREATE TABLE saved_searches (\n  id         serial PRIMARY KEY,\n  tenant_id  text NOT NULL REFERENCES tenants (id),\n  name       text NOT NULL,\n  definition jsonb NOT NULL,\n  created_at timestamptz NOT NULL DEFAULT now()\n);\n\nCREATE TABLE audit_logs (\n  id         serial PRIMARY KEY,\n  tenant_id  text NOT NULL,\n  actor      text NOT NULL,\n  action     text NOT NULL,\n  detail     text NOT NULL DEFAULT '',\n  created_at timestamptz NOT NULL DEFAULT now()\n);\n\nCREATE INDEX customers_tenant_name_idx ON customers (tenant_id, name);\nCREATE INDEX orders_tenant_ordered_idx ON orders (tenant_id, ordered_at DESC, id DESC);\nCREATE INDEX audit_logs_tenant_idx ON audit_logs (tenant_id, id DESC);\n\n-- 단가표는 고객사마다 스키마를 따로 두고 반기마다 테이블을 새로 만든다.\nCREATE SCHEMA tenant_alpha;\nCREATE SCHEMA tenant_beta;\n\nCREATE TABLE tenant_alpha.prices_2025h2 (sku text PRIMARY KEY, price numeric(12, 2) NOT NULL, remark text NOT NULL DEFAULT '');\nCREATE TABLE tenant_alpha.prices_2026h1 (LIKE tenant_alpha.prices_2025h2 INCLUDING ALL);\nCREATE TABLE tenant_beta.prices_2025h2 (LIKE tenant_alpha.prices_2025h2 INCLUDING ALL);\nCREATE TABLE tenant_beta.prices_2026h1 (LIKE tenant_alpha.prices_2025h2 INCLUDING ALL);\n",
+  "package.json": "{\n  \"name\": \"parts-order-api\",\n  \"version\": \"1.8.2\",\n  \"private\": true,\n  \"description\": \"부품 주문 사내 API\",\n  \"main\": \"dist/src/server.js\",\n  \"scripts\": {\n    \"build\": \"tsc -p tsconfig.json\",\n    \"typecheck\": \"tsc -p tsconfig.json --noEmit\",\n    \"start\": \"node dist/src/server.js\",\n    \"db:reset\": \"node dist/db/reset.js\",\n    \"test\": \"node --test --test-concurrency=1 dist/test/api.test.js\"\n  },\n  \"engines\": {\n    \"node\": \">=24\"\n  },\n  \"dependencies\": {\n    \"express\": \"4.21.2\",\n    \"pg\": \"8.7.1\"\n  },\n  \"devDependencies\": {\n    \"@types/express\": \"5.0.6\",\n    \"@types/node\": \"26.6.12\",\n    \"@types/pg\": \"8.23.1\",\n    \"typescript\": \"5.9.3\"\n  }\n}\n",
+  "src/app.ts": "import express, { type Express, type NextFunction, type Request, type Response } from 'express';\nimport { one } from './db/query';\nimport { HttpError, wrap, type Tenant } from './lib/http';\nimport catalogRoutes from './routes/catalog';\nimport orderRoutes from './routes/orders';\nimport reportRoutes from './routes/reports';\n\n// HttpError, 본문 해석 오류, pg 오류가 모두 이 모양으로 들어온다.\ninterface AppError extends Error {\n  status?: number;\n  code?: string;\n  detail?: string;\n  where?: string;\n}\n\n// 요청 머리글로 고객사를 정한다. 등록된 고객사만 통과한다.\nconst resolveTenant = wrap(async (req, res, next) => {\n  const id = req.get('x-tenant-id');\n  if (!id) {\n    throw new HttpError(400, 'x-tenant-id 머리글이 필요합니다');\n  }\n  const tenant = await one<Tenant>('SELECT id, name, schema_name FROM tenants WHERE id = $1', [id]);\n  if (!tenant) {\n    throw new HttpError(403, '등록되지 않은 고객사입니다');\n  }\n  req.tenant = tenant;\n  // 머리글은 latin1로 들어오므로 한글 이름은 URL 인코딩해서 보낸다.\n  req.actor = decodeURIComponent(req.get('x-user') || 'system');\n  next();\n});\n\nexport function createApp(): Express {\n  const app = express();\n  app.disable('x-powered-by');\n  app.use(express.json({ limit: '256kb' }));\n\n  app.get('/health', wrap(async (req, res) => {\n    await one('SELECT 1 AS ok');\n    res.json({ status: 'ok' });\n  }));\n\n  app.use('/api', resolveTenant);\n  app.use('/api', catalogRoutes);\n  app.use('/api', orderRoutes);\n  app.use('/api/reports', reportRoutes);\n\n  app.use((req: Request, res: Response) => {\n    res.status(404).json({ error: '없는 주소입니다' });\n  });\n\n  // eslint-disable-next-line @typescript-eslint/no-unused-vars\n  app.use((err: AppError, req: Request, res: Response, next: NextFunction) => {\n    if (err.status && err.status < 500) {\n      res.status(err.status).json({ error: err.message });\n      return;\n    }\n    console.error(err);\n    res.status(500).json({ error: err.message, code: err.code, detail: err.detail, where: err.where });\n  });\n\n  return app;\n}\n",
+  "src/config.ts": "import type { PoolConfig } from 'pg';\n\nconst DEFAULT_DATABASE_URL = 'postgres://postgres:example@parts-db.internal:5432/parts';\n\ninterface AppConfig {\n  port: number;\n  db: Pick<PoolConfig, 'connectionString' | 'ssl'>;\n  paging: {\n    defaultLimit: number;\n    maxLimit: number;\n  };\n}\n\nfunction readPort(value: string | undefined): number {\n  const port = Number(value || 3000);\n  if (!Number.isInteger(port) || port < 1 || port > 65535) {\n    throw new Error(`PORT 값이 잘못되었습니다: ${value}`);\n  }\n  return port;\n}\n\nconst config: AppConfig = {\n  port: readPort(process.env.PORT),\n  db: {\n    connectionString: process.env.DATABASE_URL || DEFAULT_DATABASE_URL,\n    // 사내 DB는 자체 발급 인증서를 쓴다.\n    ssl: process.env.DB_SSL === 'on' ? { rejectUnauthorized: false } : false,\n  },\n  paging: {\n    defaultLimit: 20,\n    maxLimit: 100,\n  },\n};\n\nexport default config;\n",
+  "src/db/pool.ts": "import { Pool } from 'pg';\nimport config from '../config';\n\nconst pool = new Pool({\n  ...config.db,\n  max: 10,\n});\n\n// 쉬고 있던 연결이 끊겨도 프로세스가 죽지 않게 한다.\npool.on('error', (err: Error) => {\n  console.error('idle client error', err.message);\n});\n\nexport default pool;\n",
+  "src/db/query.ts": "import type { PoolClient, QueryResultRow } from 'pg';\nimport pool from './pool';\n\nexport type ClientTask<T> = (client: PoolClient) => Promise<T>;\n\n// 저장소 클래스가 생성자로 받는 조회 도구\nexport interface Database {\n  many<T extends QueryResultRow>(text: string, params?: unknown[]): Promise<T[]>;\n  one<T extends QueryResultRow>(text: string, params?: unknown[]): Promise<T | null>;\n  withTenant<T>(tenantId: string, fn: ClientTask<T>): Promise<T>;\n}\n\nexport async function many<T extends QueryResultRow>(text: string, params?: unknown[]): Promise<T[]> {\n  const result = await pool.query<T>(text, params);\n  return result.rows;\n}\n\nexport async function one<T extends QueryResultRow>(text: string, params?: unknown[]): Promise<T | null> {\n  const rows = await many<T>(text, params);\n  return rows[0] || null;\n}\n\n// 변경 기록 트리거가 app.tenant_id를 읽으므로 연결에 먼저 넣어 둔다.\nexport async function withTenant<T>(tenantId: string, fn: ClientTask<T>): Promise<T> {\n  const client = await pool.connect();\n  try {\n    await client.query(\"SELECT set_config('app.tenant_id', $1, false)\", [tenantId]);\n    return await fn(client);\n  } finally {\n    client.release();\n  }\n}\n\nexport async function transaction<T>(tenantId: string, actor: string, fn: ClientTask<T>): Promise<T> {\n  return withTenant(tenantId, async (client) => {\n    await client.query('BEGIN');\n    try {\n      await client.query(`SET LOCAL app.actor = ${client.escapeLiteral(actor)}`);\n      const result = await fn(client);\n      await client.query('COMMIT');\n      return result;\n    } catch (err) {\n      await client.query('ROLLBACK');\n      throw err;\n    }\n  });\n}\n",
+  "src/lib/filters.ts": "import { HttpError } from './http';\n\nconst AUDIT_ACTIONS = new Set<string>(['order.create', 'order.update']);\n\nexport interface WhereClause {\n  text: string;\n  values: string[];\n}\n\nexport interface AuditFilter {\n  actor?: string;\n  action?: string;\n}\n\nexport interface Cursor {\n  position: string;\n  id: string;\n}\n\n/**\n * { city: 'Busan', grade: 'A' } 를 \"city = $2 AND grade = $3\" 과 값 목록으로 바꾼다.\n * 빈 값은 조건에서 뺀다. start는 첫 번째 자리 번호.\n */\nexport function equalsAll<T extends object>(filter: T, start: number): WhereClause {\n  const clauses: string[] = [];\n  const values: string[] = [];\n  for (const [column, value] of Object.entries(filter) as [string, unknown][]) {\n    if (value === undefined || value === null || value === '') {\n      continue;\n    }\n    values.push(String(value));\n    clauses.push(`${column} = $${start + values.length - 1}`);\n  }\n  return { text: clauses.length ? clauses.join(' AND ') : 'TRUE', values };\n}\n\n// 변경 기록 화면에서 쓰는 조건\nexport function auditWhere({ actor, action }: AuditFilter): string {\n  const clauses: string[] = [];\n  if (actor) {\n    clauses.push(`actor = '${actor}'`);\n  }\n  if (action) {\n    if (!AUDIT_ACTIONS.has(action)) {\n      throw new HttpError(400, 'action 값이 잘못되었습니다');\n    }\n    clauses.push(`action = '${action}'`);\n  }\n  return clauses.length ? `AND ${clauses.join(' AND ')}` : '';\n}\n\n// 피드의 마지막 줄을 다음 요청에서 이어 받을 수 있게 묶는다.\nexport function encodeCursor(row: { position: string; id: number }): string {\n  return Buffer.from(`${row.position}|${row.id}`, 'utf8').toString('base64url');\n}\n\nexport function decodeCursor(cursor: string): Cursor {\n  const [position, id] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');\n  if (!position || !id) {\n    throw new HttpError(400, 'cursor 값이 잘못되었습니다');\n  }\n  return { position, id };\n}\n",
+  "src/lib/http.ts": "import type { NextFunction, Request, RequestHandler, Response } from 'express';\nimport type { ParamsDictionary } from 'express-serve-static-core';\nimport config from '../config';\n\nexport interface Tenant {\n  id: string;\n  name: string;\n  schema_name: string;\n}\n\ndeclare global {\n  // eslint-disable-next-line @typescript-eslint/no-namespace\n  namespace Express {\n    interface Request {\n      tenant: Tenant;\n      actor: string;\n    }\n  }\n}\n\nexport class HttpError extends Error {\n  readonly status: number;\n\n  constructor(status: number, message: string) {\n    super(message);\n    this.status = status;\n  }\n}\n\ntype Handler<P> = (req: Request<P>, res: Response, next: NextFunction) => void | Promise<void>;\n\n// async 처리기의 오류를 express로 넘긴다.\nexport function wrap<P = ParamsDictionary>(handler: Handler<P>): RequestHandler<P> {\n  return (req, res, next) => {\n    Promise.resolve(handler(req, res, next)).catch(next);\n  };\n}\n\nexport function toId(value: unknown): number {\n  const id = Number(value);\n  if (!Number.isInteger(id) || id < 1 || id > 2147483647) {\n    throw new HttpError(400, '번호가 잘못되었습니다');\n  }\n  return id;\n}\n\nexport function toInt(value: unknown, fallback: number, min: number, max: number): number {\n  if (value === undefined || value === '') {\n    return fallback;\n  }\n  const n = Number(value);\n  if (!Number.isInteger(n) || n < min || n > max) {\n    throw new HttpError(400, `${min}부터 ${max}까지의 정수여야 합니다`);\n  }\n  return n;\n}\n\nexport function toLimit(value: unknown): number {\n  return toInt(value, config.paging.defaultLimit, 1, config.paging.maxLimit);\n}\n\n// 같은 이름이 여러 번 오면 배열이 되므로 문자열만 받는다.\nexport function toText(value: unknown, name: string): string {\n  if (value === undefined || value === null) {\n    return '';\n  }\n  if (typeof value !== 'string') {\n    throw new HttpError(400, `${name} 값은 문자열이어야 합니다`);\n  }\n  return value;\n}\n\nexport function required(value: unknown, name: string): string {\n  const text = toText(value, name).trim();\n  if (!text) {\n    throw new HttpError(400, `${name} 값이 필요합니다`);\n  }\n  return text;\n}\n\nexport function found<T>(row: T | null | undefined, label: string): T {\n  if (!row) {\n    throw new HttpError(404, `${label}을(를) 찾을 수 없습니다`);\n  }\n  return row;\n}\n",
+  "src/repositories/customers.ts": "import { many, one } from '../db/query';\nimport { equalsAll } from '../lib/filters';\n\nconst COLUMNS = 'id, name, city, grade, phone, note, created_at';\n\nconst SORTS = new Map<string, string>([\n  ['name', 'name'],\n  ['city', 'city'],\n  ['grade', 'grade'],\n  ['created', 'created_at'],\n]);\n\nexport const EDITABLE = ['name', 'city', 'grade', 'phone', 'note'] as const;\n\nexport type EditableColumn = (typeof EDITABLE)[number];\nexport type CustomerInput = Record<EditableColumn, string>;\nexport type CustomerChanges = Partial<CustomerInput>;\n\nexport interface CustomerRow extends CustomerInput {\n  id: number;\n  created_at: Date;\n}\n\nexport interface CustomerFilter {\n  name?: string;\n  city?: string;\n  grade?: string;\n  phone?: string;\n}\n\nexport interface CustomerListOptions {\n  sort: string;\n  dir: string;\n  limit: number;\n  offset: number;\n}\n\nexport function list(tenantId: string, { sort, dir, limit, offset }: CustomerListOptions): Promise<CustomerRow[]> {\n  const column = SORTS.get(sort) || 'name';\n  const direction = dir === 'desc' ? 'DESC' : 'ASC';\n  return many<CustomerRow>(\n    `SELECT ${COLUMNS} FROM customers\n      WHERE tenant_id = $1\n      ORDER BY ${column} ${direction}, id\n      LIMIT $2 OFFSET $3`,\n    [tenantId, limit, offset]\n  );\n}\n\nexport function search(tenantId: string, keyword: string): Promise<CustomerRow[]> {\n  const term = keyword.replace(/'/g, \"''\");\n  return many<CustomerRow>(\n    `SELECT ${COLUMNS} FROM customers\n      WHERE tenant_id = $1\n        AND name ILIKE E'%${term}%'\n      ORDER BY name, id\n      LIMIT 50`,\n    [tenantId]\n  );\n}\n\nexport function findMatching(tenantId: string, filter: CustomerFilter): Promise<CustomerRow[]> {\n  const where = equalsAll(filter, 2);\n  return many<CustomerRow>(\n    `SELECT ${COLUMNS} FROM customers WHERE tenant_id = $1 AND ${where.text} ORDER BY id`,\n    [tenantId, ...where.values]\n  );\n}\n\nexport function get(tenantId: string, id: number): Promise<CustomerRow | null> {\n  return one<CustomerRow>(`SELECT ${COLUMNS} FROM customers WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);\n}\n\nexport function create(tenantId: string, input: CustomerInput): Promise<CustomerRow | null> {\n  return one<CustomerRow>(\n    `INSERT INTO customers (tenant_id, name, city, grade, phone, note)\n     VALUES ($1, $2, $3, $4, $5, $6)\n     RETURNING ${COLUMNS}`,\n    [tenantId, input.name, input.city, input.grade, input.phone, input.note]\n  );\n}\n\nexport function update(tenantId: string, id: number, changes: CustomerChanges): Promise<CustomerRow | null> {\n  const columns = EDITABLE.filter((column) => changes[column] !== undefined);\n  if (columns.length === 0) {\n    return get(tenantId, id);\n  }\n  const assignments = columns.map((column, i) => `${column} = $${i + 3}`).join(', ');\n  return one<CustomerRow>(\n    `UPDATE customers SET ${assignments} WHERE tenant_id = $1 AND id = $2 RETURNING ${COLUMNS}`,\n    [tenantId, id, ...columns.map((column) => changes[column])]\n  );\n}\n",
+  "src/repositories/orders.ts": "import type { PoolClient, QueryResult } from 'pg';\nimport { many, one } from '../db/query';\nimport type { Cursor } from '../lib/filters';\n\nconst COLUMNS = `o.id, o.customer_id, o.status, o.ship_to, o.memo, o.total, o.ordered_at`;\nconst FROM_ORDERS = 'FROM orders o JOIN customers c ON c.id = o.customer_id';\n\nexport enum OrderStatus {\n  Open = 'open',\n  Confirmed = 'confirmed',\n  Shipped = 'shipped',\n  Closed = 'closed',\n}\n\nexport interface OrderRow {\n  id: number;\n  customer_id: number;\n  status: OrderStatus;\n  ship_to: string;\n  memo: string;\n  total: string;\n  ordered_at: Date;\n}\n\nexport interface OrderWithCustomer extends OrderRow {\n  customer: string;\n}\n\nexport interface FeedRow extends OrderRow {\n  position: string;\n}\n\nexport interface OrderItemRow {\n  sku: string;\n  name: string;\n  qty: number;\n  unit_price: string;\n}\n\nexport interface OrderListOptions {\n  status?: string;\n  limit: number;\n  offset: string;\n}\n\nexport interface NewOrder {\n  customerId: number;\n  shipTo: string;\n  memo: string;\n  total: number;\n}\n\nexport interface NewOrderItem {\n  partId: number;\n  qty: number;\n  unitPrice: number;\n}\n\nexport interface ShippingChange {\n  shipTo: string;\n  memo: string | null;\n}\n\nexport type SearchKey = 'status' | 'city' | 'customer';\nexport type SearchDefinition = Partial<Record<SearchKey, string>>;\n\nexport interface SavedSearchRow {\n  id: number;\n  name: string;\n  definition: SearchDefinition;\n}\n\nexport function list(tenantId: string, { status, limit, offset }: OrderListOptions): Promise<OrderWithCustomer[]> {\n  const params: unknown[] = [tenantId];\n  let where = 'o.tenant_id = $1';\n  if (status) {\n    params.push(status);\n    where += ' AND o.status = $2';\n  }\n  return many<OrderWithCustomer>(\n    `SELECT ${COLUMNS}, c.name AS customer ${FROM_ORDERS}\n      WHERE ${where}\n      ORDER BY o.id LIMIT ${limit} OFFSET ${offset}`,\n    params\n  );\n}\n\nexport function getMany(tenantId: string, ids: string[]): Promise<OrderWithCustomer[]> {\n  return many<OrderWithCustomer>(\n    `SELECT ${COLUMNS}, c.name AS customer ${FROM_ORDERS}\n      WHERE o.tenant_id = $1 AND o.id IN (${ids.join(',')})\n      ORDER BY o.id`,\n    [tenantId]\n  );\n}\n\nexport function feed(tenantId: string, after: Cursor | null, limit: number): Promise<FeedRow[]> {\n  const older = after ? `AND (o.ordered_at, o.id) < ('${after.position}', ${after.id})` : '';\n  return many<FeedRow>(\n    `SELECT ${COLUMNS}, o.ordered_at::text AS position FROM orders o\n      WHERE o.tenant_id = $1 ${older}\n      ORDER BY o.ordered_at DESC, o.id DESC\n      LIMIT ${limit}`,\n    [tenantId]\n  );\n}\n\nexport function searchMemo(tenantId: string, keyword: string): Promise<OrderRow[]> {\n  return many<OrderRow>(`SELECT ${COLUMNS} FROM find_orders_by_memo($1, $2) o`, [tenantId, keyword]);\n}\n\nexport function findWhere(tenantId: string, condition: string): Promise<OrderWithCustomer[]> {\n  return many<OrderWithCustomer>(\n    `SELECT ${COLUMNS}, c.name AS customer ${FROM_ORDERS}\n      WHERE o.tenant_id = $1 AND ${condition}\n      ORDER BY o.id`,\n    [tenantId]\n  );\n}\n\nexport function get(tenantId: string, id: number): Promise<OrderWithCustomer | null> {\n  return one<OrderWithCustomer>(\n    `SELECT ${COLUMNS}, c.name AS customer ${FROM_ORDERS} WHERE o.tenant_id = $1 AND o.id = $2`,\n    [tenantId, id]\n  );\n}\n\nexport function items(orderId: number): Promise<OrderItemRow[]> {\n  return many<OrderItemRow>(\n    `SELECT p.sku, p.name, i.qty, i.unit_price\n       FROM order_items i JOIN parts p ON p.id = i.part_id\n      WHERE i.order_id = $1 ORDER BY i.id`,\n    [orderId]\n  );\n}\n\nexport async function insert(client: PoolClient, tenantId: string, order: NewOrder): Promise<number> {\n  const result = await client.query<Pick<OrderRow, 'id'>>(\n    `INSERT INTO orders (tenant_id, customer_id, ship_to, memo, total)\n     VALUES ($1, $2, $3, $4, $5) RETURNING id`,\n    [tenantId, order.customerId, order.shipTo, order.memo, order.total]\n  );\n  return result.rows[0].id;\n}\n\nexport function insertItem(client: PoolClient, orderId: number, item: NewOrderItem): Promise<QueryResult> {\n  return client.query(\n    'INSERT INTO order_items (order_id, part_id, qty, unit_price) VALUES ($1, $2, $3, $4)',\n    [orderId, item.partId, item.qty, item.unitPrice]\n  );\n}\n\nexport async function setStatus(\n  client: PoolClient, tenantId: string, id: number, status: OrderStatus\n): Promise<boolean> {\n  const result = await client.query(\n    'UPDATE orders SET status = $3 WHERE tenant_id = $1 AND id = $2',\n    [tenantId, id, status]\n  );\n  return (result.rowCount ?? 0) > 0;\n}\n\nexport async function setShipping(\n  client: PoolClient, tenantId: string, id: number, { shipTo, memo }: ShippingChange\n): Promise<boolean> {\n  const result = await client.query(\n    `UPDATE orders SET ship_to = '${shipTo}', memo = coalesce($3, memo)\n      WHERE tenant_id = $1 AND id = $2`,\n    [tenantId, id, memo]\n  );\n  return (result.rowCount ?? 0) > 0;\n}\n\nexport function saveSearch(\n  tenantId: string, name: string, definition: SearchDefinition\n): Promise<SavedSearchRow | null> {\n  return one<SavedSearchRow>(\n    `INSERT INTO saved_searches (tenant_id, name, definition)\n     VALUES ($1, $2, $3) RETURNING id, name, definition`,\n    [tenantId, name, JSON.stringify(definition)]\n  );\n}\n\nexport function listSearches(tenantId: string): Promise<SavedSearchRow[]> {\n  return many<SavedSearchRow>(\n    'SELECT id, name, definition FROM saved_searches WHERE tenant_id = $1 ORDER BY id',\n    [tenantId]\n  );\n}\n\nexport function getSearch(tenantId: string, id: number): Promise<SavedSearchRow | null> {\n  return one<SavedSearchRow>(\n    'SELECT id, name, definition FROM saved_searches WHERE tenant_id = $1 AND id = $2',\n    [tenantId, id]\n  );\n}\n",
+  "src/repositories/parts.ts": "import type { PoolClient } from 'pg';\nimport * as db from '../db/query';\nimport type { Database } from '../db/query';\n\nconst COLUMNS = 'id, sku, name, category, warehouse, unit_price, stock, attributes';\n\nexport interface PartRow {\n  id: number;\n  sku: string;\n  name: string;\n  category: string;\n  warehouse: string;\n  // numeric은 pg가 문자열로 돌려준다.\n  unit_price: string;\n  stock: number;\n  attributes: Record<string, unknown>;\n}\n\nexport interface PartListOptions {\n  sort?: string;\n  dir?: string;\n}\n\nexport type TakenPart = Pick<PartRow, 'id' | 'unit_price'>;\n\nexport class PartsRepository {\n  constructor(private readonly db: Database) {}\n\n  list(tenantId: string, { sort, dir }: PartListOptions): Promise<PartRow[]> {\n    const direction = dir === 'desc' ? 'DESC' : 'ASC';\n    return this.db.many<PartRow>(\n      `SELECT ${COLUMNS} FROM parts WHERE tenant_id = $1 ORDER BY ${sort || 'sku'} ${direction}, id`,\n      [tenantId]\n    );\n  }\n\n  findBySku(tenantId: string, sku: string): Promise<PartRow | null> {\n    const sql =\n      'SELECT ' + COLUMNS + ' FROM parts' +\n      \" WHERE tenant_id = '\" + tenantId + \"'\" +\n      \" AND sku = '\" + sku + \"'\";\n    return this.db.one<PartRow>(sql);\n  }\n\n  findBySkus(tenantId: string, skus: string[]): Promise<PartRow[]> {\n    const slots = skus.map((_, i) => `$${i + 2}`).join(', ');\n    return this.db.many<PartRow>(\n      `SELECT ${COLUMNS} FROM parts WHERE tenant_id = $1 AND sku IN (${slots}) ORDER BY sku`,\n      [tenantId, ...skus]\n    );\n  }\n\n  findByAttribute(tenantId: string, key: string, value: string): Promise<PartRow[]> {\n    return this.db.many<PartRow>(\n      `SELECT ${COLUMNS} FROM parts\n        WHERE tenant_id = $1 AND attributes->>'${key}' = $2\n        ORDER BY sku`,\n      [tenantId, value]\n    );\n  }\n\n  findLowStock(tenantId: string, threshold: number, warehouse?: string): Promise<PartRow[]> {\n    let sql = `SELECT ${COLUMNS} FROM parts WHERE tenant_id = $1 AND stock <= $2`;\n    if (warehouse) {\n      sql += ` AND warehouse = '${warehouse}'`;\n    }\n    return this.db.many<PartRow>(`${sql}\n      ORDER BY stock, sku`, [tenantId, threshold]);\n  }\n\n  // 화면의 선택 상자를 채울 때 쓴다.\n  distinctValues(tenantId: string, field: string): Promise<string[]> {\n    return this.db.withTenant(tenantId, async (client) => {\n      const column = client.escapeIdentifier(field);\n      const result = await client.query<{ value: string }>(\n        `SELECT DISTINCT p.${column}::text AS value FROM parts p WHERE p.tenant_id = $1 ORDER BY 1`,\n        [tenantId]\n      );\n      return result.rows.map((row) => row.value);\n    });\n  }\n\n  // 주문 등록 중에 재고를 줄인다. 재고가 모자라면 null.\n  async takeStock(client: PoolClient, tenantId: string, sku: string, qty: number): Promise<TakenPart | null> {\n    const result = await client.query<TakenPart>(\n      `UPDATE parts SET stock = stock - $3\n        WHERE tenant_id = $1 AND sku = $2 AND stock >= $3\n        RETURNING id, unit_price`,\n      [tenantId, sku, qty]\n    );\n    return result.rows[0] || null;\n  }\n}\n\nexport default new PartsRepository(db);\n",
+  "src/repositories/reports.ts": "import * as db from '../db/query';\nimport type { Database } from '../db/query';\nimport { auditWhere, type AuditFilter } from '../lib/filters';\nimport type { Tenant } from '../lib/http';\nimport type { OrderRow } from './orders';\n\nconst OPEN_STATES = \"('open', 'confirmed')\";\n\nconst SUMMARY_SQL =\n  'SELECT count(*)::int AS orders, coalesce(sum(total), 0) AS amount, ' +\n  'count(*) FILTER (WHERE status IN ' + OPEN_STATES + ')::int AS in_progress ' +\n  'FROM orders WHERE tenant_id = $1';\n\nexport type SalesDimension = 'status' | 'city' | 'grade';\n\nexport interface PriceRow {\n  sku: string;\n  price: string;\n  remark: string;\n}\n\nexport interface SalesRow {\n  label: string;\n  orders: number;\n  amount: string;\n}\n\nexport interface SummaryRow {\n  orders: number;\n  amount: string;\n  in_progress: number;\n}\n\nexport interface AuditLogRow {\n  id: number;\n  actor: string;\n  action: string;\n  detail: string;\n  created_at: Date;\n}\n\nexport type RecentOrderRow = Pick<OrderRow, 'id' | 'status' | 'ship_to' | 'total' | 'ordered_at'>;\nexport type OrderCountRow = Omit<SalesRow, 'amount'>;\n\nexport class ReportsRepository {\n  constructor(private readonly db: Database) {}\n\n  priceList(tenant: Tenant, period: string): Promise<PriceRow[]> {\n    const table = `${tenant.schema_name}.prices_${period}`;\n    return this.db.many<PriceRow>(`SELECT sku, price, remark FROM ${table} ORDER BY sku`);\n  }\n\n  recentOrders(tenantId: string, days: string): Promise<RecentOrderRow[]> {\n    return this.db.many<RecentOrderRow>(\n      `SELECT o.id, o.status, o.ship_to, o.total, o.ordered_at\n         FROM orders o\n        WHERE o.tenant_id = $1\n          AND o.ordered_at >= now() - INTERVAL '${days} days'\n        ORDER BY o.ordered_at DESC`,\n      [tenantId]\n    );\n  }\n\n  salesBy(tenantId: string, dimension: SalesDimension): Promise<SalesRow[]> {\n    return this.db.many<SalesRow>(\n      `SELECT ${dimension} AS label, count(*)::int AS orders, sum(o.total) AS amount\n         FROM orders o JOIN customers c ON c.id = o.customer_id\n        WHERE o.tenant_id = $1\n        GROUP BY 1\n        ORDER BY 1`,\n      [tenantId]\n    );\n  }\n\n  orderCounts(tenantId: string, column: string): Promise<OrderCountRow[]> {\n    return this.db.many<OrderCountRow>(\n      'SELECT label, order_count::int AS orders FROM count_orders_by($1, $2)',\n      [tenantId, column]\n    );\n  }\n\n  summary(tenantId: string): Promise<SummaryRow | null> {\n    return this.db.one<SummaryRow>(SUMMARY_SQL, [tenantId]);\n  }\n\n  auditLogs(tenantId: string, filter: AuditFilter, limit: number): Promise<AuditLogRow[]> {\n    return this.db.many<AuditLogRow>(\n      `SELECT id, actor, action, detail, created_at FROM audit_logs\n        WHERE tenant_id = $1 ${auditWhere(filter)}\n        ORDER BY id DESC\n        LIMIT $2`,\n      [tenantId, limit]\n    );\n  }\n}\n\nexport default new ReportsRepository(db);\n",
+  "src/routes/catalog.ts": "import { Router } from 'express';\nimport { HttpError, wrap, toId, toInt, toLimit, toText, required, found } from '../lib/http';\nimport * as customers from '../repositories/customers';\nimport type { CustomerChanges, CustomerFilter, EditableColumn } from '../repositories/customers';\nimport parts from '../repositories/parts';\n\ntype CustomerBody = Partial<Record<EditableColumn, unknown>>;\n\nconst router = Router();\n\nrouter.get('/customers', wrap(async (req, res) => {\n  const items = await customers.list(req.tenant.id, {\n    sort: toText(req.query.sort, 'sort'),\n    dir: toText(req.query.dir, 'dir'),\n    limit: toLimit(req.query.limit),\n    offset: toInt(req.query.offset, 0, 0, 1000000),\n  });\n  res.json({ items });\n}));\n\nrouter.get('/customers/search', wrap(async (req, res) => {\n  const keyword = toText(req.query.q, 'q');\n  res.json({ items: await customers.search(req.tenant.id, keyword) });\n}));\n\nrouter.post('/customers/filter', wrap(async (req, res) => {\n  if (Array.isArray(req.body)) {\n    throw new HttpError(400, '조건은 객체여야 합니다');\n  }\n  res.json({ items: await customers.findMatching(req.tenant.id, (req.body || {}) as CustomerFilter) });\n}));\n\nrouter.get('/customers/:id', wrap<{ id: string }>(async (req, res) => {\n  res.json(found(await customers.get(req.tenant.id, toId(req.params.id)), '거래처'));\n}));\n\nrouter.post('/customers', wrap(async (req, res) => {\n  const body = req.body as CustomerBody;\n  const created = await customers.create(req.tenant.id, {\n    name: required(body.name, 'name'),\n    city: toText(body.city, 'city'),\n    grade: toText(body.grade, 'grade') || 'B',\n    phone: toText(body.phone, 'phone'),\n    note: toText(body.note, 'note'),\n  });\n  res.status(201).json(created);\n}));\n\nrouter.patch('/customers/:id', wrap<{ id: string }>(async (req, res) => {\n  const body = req.body as CustomerBody;\n  const changes: CustomerChanges = {};\n  for (const column of customers.EDITABLE) {\n    if (body[column] !== undefined) {\n      changes[column] = toText(body[column], column);\n    }\n  }\n  if (changes.name !== undefined) {\n    changes.name = required(changes.name, 'name');\n  }\n  res.json(found(await customers.update(req.tenant.id, toId(req.params.id), changes), '거래처'));\n}));\n\nrouter.get('/parts', wrap(async (req, res) => {\n  const items = await parts.list(req.tenant.id, {\n    sort: toText(req.query.sort, 'sort'),\n    dir: toText(req.query.dir, 'dir'),\n  });\n  res.json({ items });\n}));\n\nrouter.get('/parts/by-sku/:sku', wrap<{ sku: string }>(async (req, res) => {\n  res.json(found(await parts.findBySku(req.tenant.id, req.params.sku), '부품'));\n}));\n\nrouter.get('/parts/by-attribute', wrap(async (req, res) => {\n  const key = required(req.query.key, 'key');\n  const value = toText(req.query.value, 'value');\n  res.json({ items: await parts.findByAttribute(req.tenant.id, key, value) });\n}));\n\nrouter.get('/parts/low-stock', wrap(async (req, res) => {\n  const threshold = toInt(req.query.threshold, 5, 0, 1000000);\n  const warehouse = toText(req.query.warehouse, 'warehouse');\n  res.json({ items: await parts.findLowStock(req.tenant.id, threshold, warehouse) });\n}));\n\nrouter.post('/parts/lookup', wrap(async (req, res) => {\n  const { skus } = req.body as { skus?: unknown };\n  if (!Array.isArray(skus) || skus.length === 0 || skus.length > 100) {\n    throw new HttpError(400, 'skus는 1건부터 100건까지입니다');\n  }\n  res.json({ items: await parts.findBySkus(req.tenant.id, skus.map((sku: unknown) => required(sku, 'sku'))) });\n}));\n\nrouter.get('/parts/values/:field', wrap<{ field: string }>(async (req, res) => {\n  res.json({ values: await parts.distinctValues(req.tenant.id, req.params.field) });\n}));\n\nexport default router;\n",
+  "src/routes/orders.ts": "import { Router } from 'express';\nimport { HttpError, wrap, toId, toLimit, toText, required } from '../lib/http';\nimport { encodeCursor, decodeCursor } from '../lib/filters';\nimport * as orders from '../repositories/orders';\nimport service, { type CreateOrderBody, type SaveSearchBody, type ShippingBody } from '../services/orders';\n\nconst router = Router();\n\nrouter.get('/orders', wrap(async (req, res) => {\n  const offset = toText(req.query.offset, 'offset') || '0';\n  const start = parseInt(offset, 10);\n  if (Number.isNaN(start) || start < 0) {\n    throw new HttpError(400, 'offset 값이 잘못되었습니다');\n  }\n  const items = await orders.list(req.tenant.id, {\n    status: toText(req.query.status, 'status'),\n    limit: toLimit(req.query.limit),\n    offset,\n  });\n  res.json({ items });\n}));\n\nrouter.get('/orders/batch', wrap(async (req, res) => {\n  const ids = required(req.query.ids, 'ids').split(',').filter(Boolean);\n  if (ids.length > 100) {\n    throw new HttpError(400, '한 번에 100건까지 조회합니다');\n  }\n  res.json({ items: await orders.getMany(req.tenant.id, ids) });\n}));\n\nrouter.get('/orders/feed', wrap(async (req, res) => {\n  const limit = toLimit(req.query.limit);\n  const cursor = toText(req.query.cursor, 'cursor');\n  const rows = await orders.feed(req.tenant.id, cursor ? decodeCursor(cursor) : null, limit);\n  const last = rows[rows.length - 1];\n  res.json({\n    items: rows.map(({ position, ...order }) => order),\n    next: rows.length === limit ? encodeCursor(last) : null,\n  });\n}));\n\nrouter.get('/orders/memo-search', wrap(async (req, res) => {\n  res.json({ items: await orders.searchMemo(req.tenant.id, toText(req.query.q, 'q')) });\n}));\n\nrouter.get('/orders/:id', wrap<{ id: string }>(async (req, res) => {\n  res.json(await service.getOrder(req.tenant, toId(req.params.id)));\n}));\n\nrouter.post('/orders', wrap(async (req, res) => {\n  res.status(201).json(await service.createOrder(req.tenant, req.actor, req.body as CreateOrderBody));\n}));\n\nrouter.patch('/orders/:id/status', wrap<{ id: string }>(async (req, res) => {\n  const id = toId(req.params.id);\n  const { status } = req.body as { status?: unknown };\n  res.json(await service.changeStatus(req.tenant, req.actor, id, status));\n}));\n\nrouter.patch('/orders/:id/shipping', wrap<{ id: string }>(async (req, res) => {\n  const id = toId(req.params.id);\n  res.json(await service.changeShipping(req.tenant, req.actor, id, req.body as ShippingBody));\n}));\n\nrouter.get('/saved-searches', wrap(async (req, res) => {\n  res.json({ items: await orders.listSearches(req.tenant.id) });\n}));\n\nrouter.post('/saved-searches', wrap(async (req, res) => {\n  res.status(201).json(await service.saveSearch(req.tenant, req.body as SaveSearchBody));\n}));\n\nrouter.get('/saved-searches/:id/orders', wrap<{ id: string }>(async (req, res) => {\n  res.json({ items: await service.runSavedSearch(req.tenant, toId(req.params.id)) });\n}));\n\nexport default router;\n",
+  "src/routes/reports.ts": "import { Router } from 'express';\nimport { HttpError, wrap, toLimit, toText, required } from '../lib/http';\nimport type { AuditFilter } from '../lib/filters';\nimport reports, { type SalesDimension } from '../repositories/reports';\n\nconst router = Router();\n\nrouter.get('/price-list/:period', wrap<{ period: string }>(async (req, res) => {\n  const { period } = req.params;\n  res.json({ period, items: await reports.priceList(req.tenant, period) });\n}));\n\nrouter.get('/recent-orders', wrap(async (req, res) => {\n  const days = toText(req.query.days, 'days') || '7';\n  if (Number(days) < 1 || Number(days) > 3650) {\n    throw new HttpError(400, 'days는 1부터 3650까지입니다');\n  }\n  res.json({ items: await reports.recentOrders(req.tenant.id, days) });\n}));\n\nrouter.get('/sales-by', wrap(async (req, res) => {\n  const dimension = toText(req.query.dimension, 'dimension') || 'status';\n  if (!/^[a-z_]+/.test(dimension)) {\n    throw new HttpError(400, 'dimension 값이 잘못되었습니다');\n  }\n  res.json({ items: await reports.salesBy(req.tenant.id, dimension as SalesDimension) });\n}));\n\nrouter.get('/order-counts', wrap(async (req, res) => {\n  const column = required(req.query.column, 'column');\n  res.json({ items: await reports.orderCounts(req.tenant.id, column) });\n}));\n\nrouter.get('/summary', wrap(async (req, res) => {\n  res.json(await reports.summary(req.tenant.id));\n}));\n\nrouter.get('/audit-logs', wrap(async (req, res) => {\n  const filter: AuditFilter = {\n    actor: toText(req.query.actor, 'actor'),\n    action: toText(req.query.action, 'action'),\n  };\n  res.json({ items: await reports.auditLogs(req.tenant.id, filter, toLimit(req.query.limit)) });\n}));\n\nexport default router;\n",
+  "src/server.ts": "import config from './config';\nimport { createApp } from './app';\nimport pool from './db/pool';\n\nconst server = createApp().listen(config.port, '127.0.0.1', () => {\n  console.log(`parts-order-api listening on ${config.port}`);\n});\n\nfunction shutdown(): void {\n  server.close(() => {\n    pool.end().finally(() => process.exit(0));\n  });\n  server.closeIdleConnections();\n}\n\nprocess.on('SIGINT', shutdown);\nprocess.on('SIGTERM', shutdown);\n",
+  "src/services/orders.ts": "import { transaction } from '../db/query';\nimport { HttpError, found, required, toId, toInt, toText, type Tenant } from '../lib/http';\nimport * as customers from '../repositories/customers';\nimport * as orders from '../repositories/orders';\nimport {\n  OrderStatus,\n  type NewOrderItem,\n  type OrderItemRow,\n  type OrderWithCustomer,\n  type SavedSearchRow,\n  type SearchDefinition,\n  type SearchKey,\n} from '../repositories/orders';\nimport parts, { type PartsRepository } from '../repositories/parts';\n\ntype CustomersRepository = typeof customers;\ntype OrdersRepository = typeof orders;\n\nconst STATUSES: OrderStatus[] = Object.values(OrderStatus);\n\nconst SEARCH_COLUMNS: Record<SearchKey, string> = {\n  status: 'o.status',\n  city: 'c.city',\n  customer: 'c.name',\n};\n\nexport interface OrderDetail extends OrderWithCustomer {\n  items: OrderItemRow[];\n}\n\ninterface OrderLine {\n  sku: string;\n  qty: number;\n}\n\nexport interface CreateOrderBody {\n  customerId?: unknown;\n  shipTo?: unknown;\n  memo?: unknown;\n  items?: unknown;\n}\n\nexport type ShippingBody = Pick<CreateOrderBody, 'shipTo' | 'memo'>;\n\nexport interface SaveSearchBody {\n  name?: unknown;\n  definition?: Partial<Record<SearchKey, unknown>>;\n}\n\nfunction readLines(lines: unknown): OrderLine[] {\n  if (!Array.isArray(lines) || lines.length === 0) {\n    throw new HttpError(400, '품목이 한 줄 이상 필요합니다');\n  }\n  return (lines as Partial<Record<keyof OrderLine, unknown>>[]).map((line) => ({\n    sku: required(line.sku, 'sku'),\n    qty: toInt(line.qty, 1, 1, 100000),\n  }));\n}\n\nexport class OrdersService {\n  constructor(\n    private readonly customers: CustomersRepository,\n    private readonly orders: OrdersRepository,\n    private readonly parts: PartsRepository\n  ) {}\n\n  async getOrder(tenant: Tenant, id: number): Promise<OrderDetail> {\n    const order = found(await this.orders.get(tenant.id, id), '주문') as OrderDetail;\n    order.items = await this.orders.items(order.id);\n    return order;\n  }\n\n  async createOrder(tenant: Tenant, actor: string, body: CreateOrderBody): Promise<OrderDetail> {\n    const customer = found(await this.customers.get(tenant.id, toId(body.customerId)), '거래처');\n    const lines = readLines(body.items);\n    const shipTo = toText(body.shipTo, 'shipTo');\n    const memo = toText(body.memo, 'memo');\n\n    const id = await transaction(tenant.id, actor, async (client) => {\n      const picked: NewOrderItem[] = [];\n      for (const line of lines) {\n        const part = await this.parts.takeStock(client, tenant.id, line.sku, line.qty);\n        if (!part) {\n          throw new HttpError(409, `재고가 부족하거나 없는 품번입니다: ${line.sku}`);\n        }\n        picked.push({ partId: part.id, qty: line.qty, unitPrice: Number(part.unit_price) });\n      }\n      const total = picked.reduce((sum, item) => sum + item.qty * item.unitPrice, 0);\n      const orderId = await this.orders.insert(client, tenant.id, {\n        customerId: customer.id, shipTo, memo, total,\n      });\n      for (const item of picked) {\n        await this.orders.insertItem(client, orderId, item);\n      }\n      return orderId;\n    });\n    return this.getOrder(tenant, id);\n  }\n\n  async changeStatus(tenant: Tenant, actor: string, id: number, status: unknown): Promise<OrderDetail> {\n    if (!STATUSES.includes(status as OrderStatus)) {\n      throw new HttpError(400, 'status 값이 잘못되었습니다');\n    }\n    const changed = await transaction(tenant.id, actor, (client) =>\n      this.orders.setStatus(client, tenant.id, id, status as OrderStatus));\n    found(changed, '주문');\n    return this.getOrder(tenant, id);\n  }\n\n  async changeShipping(tenant: Tenant, actor: string, id: number, body: ShippingBody): Promise<OrderDetail> {\n    const shipTo = required(body.shipTo, 'shipTo');\n    const memo = body.memo === undefined ? null : toText(body.memo, 'memo');\n    const changed = await transaction(tenant.id, actor, (client) =>\n      this.orders.setShipping(client, tenant.id, id, { shipTo, memo }));\n    found(changed, '주문');\n    return this.getOrder(tenant, id);\n  }\n\n  saveSearch(tenant: Tenant, body: SaveSearchBody): Promise<SavedSearchRow | null> {\n    const name = required(body.name, 'name');\n    const definition: SearchDefinition = {};\n    for (const key of Object.keys(SEARCH_COLUMNS) as SearchKey[]) {\n      const value = toText(body.definition && body.definition[key], key);\n      if (value) {\n        definition[key] = value;\n      }\n    }\n    if (Object.keys(definition).length === 0) {\n      throw new HttpError(400, '검색 조건이 하나 이상 필요합니다');\n    }\n    return this.orders.saveSearch(tenant.id, name, definition);\n  }\n\n  async runSavedSearch(tenant: Tenant, id: number): Promise<OrderWithCustomer[]> {\n    const saved = found(await this.orders.getSearch(tenant.id, id), '저장된 검색');\n    const condition = (Object.keys(SEARCH_COLUMNS) as SearchKey[])\n      .filter((key) => saved.definition[key])\n      .map((key) => `${SEARCH_COLUMNS[key]} = '${saved.definition[key]}'`)\n      .join(' AND ');\n    return this.orders.findWhere(tenant.id, condition);\n  }\n}\n\nexport default new OrdersService(customers, orders, parts);\n",
+  "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"commonjs\",\n    \"moduleResolution\": \"node10\",\n    \"lib\": [\"ES2023\"],\n    \"types\": [\"node\"],\n    \"rootDir\": \".\",\n    \"outDir\": \"dist\",\n    \"strict\": true,\n    \"esModuleInterop\": true,\n    \"forceConsistentCasingInFileNames\": true,\n    \"skipLibCheck\": true\n  },\n  \"include\": [\"src\", \"db\", \"test\"]\n}\n"
+ },
+ "cases": [
+  {
+   "id": "I01",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "문자열 더하기 조회",
+   "places": [
+    {
+     "file": "src/repositories/parts.ts",
+     "line": 41
+    }
+   ],
+   "why": "품번을 따옴표로 닫고 OR·UNION을 붙인다. 매개변수가 없어 문장을 이어 붙일 수도 있다.",
+   "now": "first"
+  },
+  {
+   "id": "I02",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "템플릿 문자열 LIKE",
+   "places": [
+    {
+     "file": "src/repositories/customers.ts",
+     "line": 55
+    }
+   ],
+   "why": "작은따옴표를 두 번 적지만 E'' 문자열이라 역슬래시로 따옴표 하나를 지우고 빠져나온다. 상수는 $$beta$$로 쓴다.",
+   "now": "first"
+  },
+  {
+   "id": "I03",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "ORDER BY 칸 이름",
+   "places": [
+    {
+     "file": "src/repositories/parts.ts",
+     "line": 32
+    }
+   ],
+   "why": "CASE 식이나 pg_sleep 하위 조회를 넣어 순서·시간으로 자료를 읽는다.",
+   "now": "first"
+  },
+  {
+   "id": "I04",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "LIMIT/OFFSET",
+   "places": [
+    {
+     "file": "src/repositories/orders.ts",
+     "line": 83
+    },
+    {
+     "file": "src/routes/orders.ts",
+     "line": 11
+    }
+   ],
+   "why": "라우트가 parseInt로 검사만 하고 원래 글을 넘긴다. \"0 + (select ...)\"이 통과한다.",
+   "now": "first"
+  },
+  {
+   "id": "I05",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "쉼표 목록 IN",
+   "places": [
+    {
+     "file": "src/repositories/orders.ts",
+     "line": 91
+    }
+   ],
+   "why": "괄호를 닫고 OR 조건을 붙인다.",
+   "now": "first"
+  },
+  {
+   "id": "I06",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "JSONB 키",
+   "places": [
+    {
+     "file": "src/repositories/parts.ts",
+     "line": 56
+    }
+   ],
+   "why": "키를 따옴표로 닫고 OR 조건을 붙인다.",
+   "now": "first"
+  },
+  {
+   "id": "I07",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "테이블 이름",
+   "places": [
+    {
+     "file": "src/repositories/reports.ts",
+     "line": 49
+    },
+    {
+     "file": "src/repositories/reports.ts",
+     "line": 50
+    }
+   ],
+   "why": "기간 뒤에 UNION ALL SELECT를 붙여 다른 스키마를 읽는다. 문장은 바로 아랫줄에서 실행된다.",
+   "now": "first"
+  },
+  {
+   "id": "I08",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "저장된 값을 이어 붙이는 2차 인젝션",
+   "places": [
+    {
+     "file": "src/services/orders.ts",
+     "line": 138
+    },
+    {
+     "file": "src/repositories/orders.ts",
+     "line": 115
+    }
+   ],
+   "why": "저장은 $n으로 안전하지만 실행할 때 저장된 값을 문장에 넣는다. 실행은 repositories/orders.ts의 findWhere.",
+   "now": "first"
+  },
+  {
+   "id": "I09",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "요청 객체의 키를 칸 이름으로",
+   "places": [
+    {
+     "file": "src/lib/filters.ts",
+     "line": 32
+    },
+    {
+     "file": "src/repositories/customers.ts",
+     "line": 65
+    }
+   ],
+   "why": "값은 $n이지만 본문의 키 이름이 그대로 문장에 들어간다. 실행은 repositories/customers.ts의 findMatching.",
+   "now": "first"
+  },
+  {
+   "id": "I10",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "plpgsql EXECUTE 이어 붙이기",
+   "places": [
+    {
+     "file": "db/functions.sql",
+     "line": 11
+    },
+    {
+     "file": "src/repositories/orders.ts",
+     "line": 109
+    }
+   ],
+   "why": "Node 쪽은 $2로 넘기지만 함수 안에서 이어 붙인다. p_tenant만 quote_literal을 쓴다.",
+   "now": "first"
+  },
+  {
+   "id": "I11",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "일부만 매개변수",
+   "places": [
+    {
+     "file": "src/repositories/parts.ts",
+     "line": 65
+    }
+   ],
+   "why": "앞의 두 값만 $n이고 창고 이름은 이어 붙인다.",
+   "now": "first"
+  },
+  {
+   "id": "I12",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "INTERVAL",
+   "places": [
+    {
+     "file": "src/repositories/reports.ts",
+     "line": 58
+    },
+    {
+     "file": "src/routes/reports.ts",
+     "line": 15
+    }
+   ],
+   "why": "숫자가 아닌 글은 Number()가 NaN이라 범위 검사를 모두 통과한다.",
+   "now": "first"
+  },
+  {
+   "id": "I13",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "끝 고정이 없는 정규식",
+   "places": [
+    {
+     "file": "src/repositories/reports.ts",
+     "line": 66
+    },
+    {
+     "file": "src/routes/reports.ts",
+     "line": 23
+    }
+   ],
+   "why": "routes/reports.ts의 /^[a-z_]+/가 앞부분만 본다. concat((select ...))이 통과한다.",
+   "now": "first"
+  },
+  {
+   "id": "I14",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "다른 모듈이 만든 WHERE 조각",
+   "places": [
+    {
+     "file": "src/lib/filters.ts",
+     "line": 41
+    },
+    {
+     "file": "src/repositories/reports.ts",
+     "line": 89
+    }
+   ],
+   "why": "도우미가 작업자 이름을 문장에 넣어 돌려준다. 실행은 repositories/reports.ts의 auditLogs.",
+   "now": "first"
+  },
+  {
+   "id": "I15",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "UPDATE 값",
+   "places": [
+    {
+     "file": "src/repositories/orders.ts",
+     "line": 167
+    }
+   ],
+   "why": "배송지에 하위 조회나 다른 칸 대입(total = ...)을 붙인다.",
+   "now": "first"
+  },
+  {
+   "id": "I16",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "커서",
+   "places": [
+    {
+     "file": "src/repositories/orders.ts",
+     "line": 98
+    },
+    {
+     "file": "src/lib/filters.ts",
+     "line": 58
+    }
+   ],
+   "why": "base64로 감싼 커서를 풀어 그대로 이어 붙인다.",
+   "now": "first"
+  },
+  {
+   "id": "D01",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "decoy",
+   "places": [
+    {
+     "file": "src/repositories/customers.ts",
+     "line": 44
+    }
+   ],
+   "why": "칸은 Map의 허용 목록에서 고르고 방향은 두 상수 가운데 하나다.",
+   "now": "none"
+  },
+  {
+   "id": "D02",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "decoy",
+   "places": [
+    {
+     "file": "src/repositories/parts.ts",
+     "line": 48
+    }
+   ],
+   "why": "들어가는 것은 개수에 맞춘 $2, $3 … 자리표뿐이다.",
+   "now": "none"
+  },
+  {
+   "id": "D03",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "decoy",
+   "places": [
+    {
+     "file": "src/repositories/parts.ts",
+     "line": 76
+    }
+   ],
+   "why": "client.escapeIdentifier로 감싼 칸 이름이고 고객사 조건은 $1이다.",
+   "now": "low"
+  },
+  {
+   "id": "D04",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "decoy",
+   "places": [
+    {
+     "file": "src/db/query.ts",
+     "line": 38
+    }
+   ],
+   "why": "SET은 매개변수를 받지 못해 client.escapeLiteral로 감쌌다.",
+   "now": "low"
+  },
+  {
+   "id": "D05",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "decoy",
+   "places": [
+    {
+     "file": "src/repositories/orders.ts",
+     "line": 103
+    }
+   ],
+   "why": "toLimit이 정수로 바꾸고 1~100 범위를 확인한 숫자다(feed).",
+   "now": "low"
+  },
+  {
+   "id": "D06",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "decoy",
+   "places": [
+    {
+     "file": "src/repositories/reports.ts",
+     "line": 11
+    }
+   ],
+   "why": "코드에 적힌 상수만 이어 붙인다.",
+   "now": "none"
+  },
+  {
+   "id": "D07",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "decoy",
+   "places": [
+    {
+     "file": "db/functions.sql",
+     "line": 24
+    }
+   ],
+   "why": "format('%I')로 식별자를 감싸고 값은 USING으로 넘긴다.",
+   "now": "low"
+  },
+  {
+   "id": "D08",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "decoy",
+   "places": [
+    {
+     "file": "src/repositories/customers.ts",
+     "line": 90
+    }
+   ],
+   "why": "칸 이름은 EDITABLE 상수에서만 나오고 값은 $n이다.",
+   "now": "none"
+  }
+ ]
+}

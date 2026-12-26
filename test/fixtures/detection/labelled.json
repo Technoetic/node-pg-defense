@@ -1,0 +1,2055 @@
+{
+ "files": {
+  "package.json": "{\n  \"name\": \"backoffice-api\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"dependencies\": {\n    \"@prisma/client\": \"6.19.3\",\n    \"drizzle-orm\": \"0.45.4\",\n    \"express\": \"5.3.0\",\n    \"knex\": \"3.3.0\",\n    \"kysely\": \"0.29.10\",\n    \"pg\": \"8.23.1\",\n    \"pg-format\": \"1.0.4\",\n    \"pg-promise\": \"12.9.0\",\n    \"postgres\": \"4.3.0\",\n    \"sequelize\": \"6.37.8\",\n    \"typeorm\": \"1.1.4\"\n  },\n  \"devDependencies\": {\n    \"@types/express\": \"5.0.6\",\n    \"@types/node\": \"26.6.12\",\n    \"@types/pg\": \"8.23.1\",\n    \"typescript\": \"5.9.3\"\n  }\n}\n",
+  "src/c001.mjs": "import express from 'express';\nimport pg from 'pg';\n\nconst pool = new pg.Pool();\nconst router = express.Router();\n\nrouter.get('/users/:id/settings/:key', async (req, res) => {\n  const { id, key } = req.params;\n  const { rows } = await pool.query(\n    `SELECT settings->>'${key}' AS value FROM users WHERE id = $1`,\n    [id],\n  );\n  if (rows.length === 0) {\n    res.status(404).json({ error: 'unknown user' });\n    return;\n  }\n  res.json({ key, value: rows[0].value });\n});\n\nexport default router;\n",
+  "src/c002.ts": "import { Router, type Request, type Response } from 'express';\nimport postgres from 'postgres';\n\nconst sql = postgres(process.env.DATABASE_URL as string);\nconst router = Router();\nconst SOURCE = 'orders';\n\nrouter.get('/totals/:region', async (req: Request, res: Response) => {\n  const region = String(req.params.region);\n  const status = String(req.query.status ?? 'paid');\n\n  const [row] = await sql.unsafe(\n    'SELECT coalesce(sum(total), 0) AS total FROM ' + SOURCE + ' WHERE region = $1 AND status = $2',\n    [region, status],\n  );\n  res.json({ region, status, total: row.total });\n});\n\nexport default router;\n",
+  "src/c003.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool();\n\nconst clean = (value) => String(value).replace(/'/g, '').trim();\n\nrouter.get('/customers/:id/orders', async (req, res) => {\n  const minTotal = clean(req.query.minTotal || 0);\n  const { rows } = await pool.query(\n    `SELECT id, total, status\n       FROM orders\n      WHERE customer_id = $1 AND total >= ${minTotal}`,\n    [req.params.id],\n  );\n  res.json(rows);\n});\n\nmodule.exports = router;\n",
+  "src/c004.ts": "import { Router, type Request, type Response } from 'express';\nimport { sql } from 'drizzle-orm';\nimport { drizzle } from 'drizzle-orm/node-postgres';\n\nconst db = drizzle(process.env.DATABASE_URL as string);\nconst router = Router();\n\nrouter.get('/inventory/warehouse/:code', async (req: Request, res: Response) => {\n  const { code } = req.params;\n  const statement = sql`SELECT id, sku, qty FROM inventory WHERE warehouse = ${code}`;\n  const result = await db.execute(statement);\n  res.json(result.rows);\n});\n\nexport default router;\n",
+  "src/c005.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool } from 'pg';\n\nconst router = Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\nrouter.post('/track', async (req: Request, res: Response) => {\n  const agent = req.get('user-agent') ?? 'unknown';\n  const path = String(req.body?.path ?? '/');\n\n  const sql =\n    'INSERT INTO audit_logs (action, path, user_agent) ' +\n    `VALUES ('visit', $1, '${agent}')`;\n  await pool.query(sql, [path]);\n  res.sendStatus(204);\n});\n\nexport default router;\n",
+  "src/c006.mjs": "import express from 'express';\nimport pg from 'pg';\n\nconst pool = new pg.Pool();\nconst router = express.Router();\n\nrouter.get('/orders/:id/meta/:key', async (req, res) => {\n  const { id, key } = req.params;\n  const { rows } = await pool.query(\n    'SELECT meta->>$2::text AS value FROM orders WHERE id = $1',\n    [id, key],\n  );\n  if (rows.length === 0) {\n    res.status(404).json({ error: 'unknown order' });\n    return;\n  }\n  res.json({ key, value: rows[0].value });\n});\n\nexport default router;\n",
+  "src/c007.mjs": "import { Router } from 'express';\nimport pg from 'pg';\n\nconst { Pool } = pg;\nconst pool = new Pool();\nconst router = Router();\n\nrouter.get('/products/by-sku', async (req, res, next) => {\n  try {\n    const skus = String(req.query.sku ?? '').split(',').map((s) => s.trim()).filter(Boolean);\n    if (!skus.length) return res.json([]);\n\n    const list = skus.map((sku) => `'${sku}'`).join(', ');\n    const result = await pool.query(`SELECT sku, name, stock FROM products WHERE sku IN (${list})`);\n    res.json(result.rows);\n  } catch (err) {\n    next(err);\n  }\n});\n\nexport default router;\n",
+  "src/c008.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool();\n\nrouter.get('/regions/:region/orders', async (req, res, next) => {\n  const tenantId = req.get('x-tenant-id');\n  const { region } = req.params;\n\n  const statement = `SELECT id, status, total\n    FROM orders\n    WHERE tenant_id = $1 AND region = '${region}'\n    ORDER BY id`;\n  try {\n    const { rows } = await pool.query(statement, [tenantId]);\n    res.json(rows);\n  } catch (err) {\n    next(err);\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c009.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool();\n\nconst COLUMNS = ['id', 'order_id', 'method', 'amount', 'paid_at'].join(', ');\nconst NEWEST_FIRST = ' ORDER BY paid_at DESC';\n\nrouter.get('/payments', async (req, res, next) => {\n  try {\n    const method = req.query.method || 'card';\n    const sql = 'SELECT ' + COLUMNS + ' FROM payments WHERE method = $1' + NEWEST_FIRST + ' LIMIT 100';\n    const { rows } = await pool.query(sql, [method]);\n    res.json({ items: rows, count: rows.length });\n  } catch (err) {\n    next(err);\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c010.mjs": "import { Router } from 'express';\nimport pg from 'pg';\n\nconst { Pool } = pg;\nconst pool = new Pool();\nconst router = Router();\n\nrouter.get('/inventory/by-sku', async (req, res, next) => {\n  try {\n    const skus = String(req.query.sku ?? '').split(',').map((s) => s.trim()).filter(Boolean);\n    if (!skus.length) return res.json([]);\n\n    const list = skus.map((_, i) => `$${i + 1}`).join(', ');\n    const result = await pool.query(`SELECT sku, warehouse, qty FROM inventory WHERE sku IN (${list})`, skus);\n    res.json(result.rows);\n  } catch (err) {\n    next(err);\n  }\n});\n\nexport default router;\n",
+  "src/c011.js": "const express = require('express');\nconst format = require('pg-format');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool({ max: 5 });\n\nrouter.get('/devices/by/:field', async (req, res) => {\n  const value = req.query.value;\n  if (typeof value !== 'string') {\n    return res.status(400).json({ error: 'value is required' });\n  }\n  const text = format('SELECT serial, model, firmware FROM devices WHERE %I = %L', req.params.field, value);\n  const { rows } = await pool.query(text);\n  res.json({ devices: rows });\n});\n\nmodule.exports = router;\n",
+  "src/c012.ts": "import { Router, type Request, type Response } from 'express';\nimport { DataSource } from 'typeorm';\n\nconst dataSource = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL });\nconst ready = dataSource.initialize();\nconst router = Router();\n\nrouter.get('/carriers/:carrier/shipments', async (req: Request, res: Response) => {\n  await ready;\n  const { carrier } = req.params;\n  const rows = await dataSource.manager.query(\n    'SELECT id, tracking_no, status FROM shipments WHERE carrier = $1 ORDER BY id',\n    [carrier],\n  );\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c013.js": "const { Router } = require('express');\nconst { Sequelize } = require('sequelize');\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL, { dialect: 'postgres', logging: false });\nconst router = Router();\n\nrouter.get('/shipments/board', async (req, res) => {\n  const { status = 'ready', limit } = req.query;\n  let sql = 'SELECT id, carrier, tracking_no FROM shipments WHERE status = $1 ORDER BY id';\n  const bind = [status];\n  if (limit) {\n    sql += ' LIMIT $2';\n    bind.push(limit);\n  }\n\n  const [rows] = await sequelize.query(sql, { bind });\n  res.json(rows);\n});\n\nmodule.exports = router;\n",
+  "src/c014.mjs": "import { Router } from 'express';\nimport pg from 'pg';\n\nconst router = Router();\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\nconst SHIPMENT_ID = /^\\d{1,9}$/;\n\nrouter.get('/shipments/:id', async (req, res) => {\n  const { id } = req.params;\n  if (!SHIPMENT_ID.test(id)) {\n    return res.status(400).json({ error: 'invalid shipment id' });\n  }\n\n  const { rows } = await pool.query(`SELECT id, carrier, status FROM shipments WHERE id = ${id}`);\n  if (!rows[0]) return res.sendStatus(404);\n  res.json(rows[0]);\n});\n\nexport default router;\n",
+  "src/c015.ts": "import { Router, type Request, type Response } from 'express';\nimport { DataSource } from 'typeorm';\n\nconst dataSource = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL });\nconst ready = dataSource.initialize();\nconst router = Router();\n\nrouter.get('/departments/:dept/employees', async (req: Request, res: Response) => {\n  await ready;\n  const { dept } = req.params;\n  const rows = await dataSource.manager.query(\n    `SELECT id, name, title FROM employees WHERE dept = '${dept}' ORDER BY name`,\n  );\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c016.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool } from 'pg';\n\nconst router = Router();\nconst pool = new Pool();\n\nconst MATCH = \"to_tsvector('simple', body) @@ websearch_to_tsquery('simple', $1)\";\n\nrouter.get('/comments/search', async (req: Request, res: Response) => {\n  const terms = String(req.query.q ?? '').trim();\n  if (!terms) {\n    res.json([]);\n    return;\n  }\n\n  const { rows } = await pool.query('SELECT id, body FROM comments WHERE ' + MATCH + ' LIMIT 30', [terms]);\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c017.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool();\nconst EXPORTABLE = new Set(['orders', 'products', 'customers']);\n\nfunction toCsv(rows) {\n  if (!rows.length) return '';\n  const header = Object.keys(rows[0]).join(',');\n  return [header, ...rows.map((r) => Object.values(r).map(String).join(','))].join('\\n');\n}\n\nrouter.get('/export/:table', async (req, res) => {\n  const { table } = req.params;\n  if (!EXPORTABLE.has(table)) return res.status(404).send('unknown export');\n  const { rows } = await pool.query(`SELECT * FROM ${table} LIMIT 1000`);\n  res.type('text/csv').attachment('export.csv').send(toCsv(rows));\n});\n\nmodule.exports = router;\n",
+  "src/c018.js": "const express = require('express');\nconst { Client } = require('pg');\n\nconst router = express.Router();\n\nconst FIND_POSTS = \"SELECT id, title, slug FROM posts WHERE published AND title = ':keyword' ORDER BY id\";\n\nrouter.get('/posts', async (req, res, next) => {\n  const client = new Client({ connectionString: process.env.DATABASE_URL });\n  try {\n    await client.connect();\n    const sql = FIND_POSTS.replace(':keyword', String(req.query.keyword || ''));\n    const { rows } = await client.query(sql);\n    res.json(rows);\n  } catch (err) {\n    next(err);\n  } finally {\n    await client.end();\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c019.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\nconst clamp = (value, min, max) => Math.min(Math.max(value, min), max);\n\nrouter.get('/audit', async (req, res, next) => {\n  const limit = clamp(Number.parseInt(req.query.limit, 10) || 20, 1, 200);\n  const offset = clamp(Number.parseInt(req.query.offset, 10) || 0, 0, 100000);\n  try {\n    const result = await pool.query(\n      `SELECT id, actor, action, created_at FROM audit_logs ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`\n    );\n    res.set('X-Page-Size', String(result.rowCount));\n    res.json(result.rows);\n  } catch (err) {\n    next(err);\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c020.js": "const express = require('express');\nconst db = require('./lib/db');\n\nconst router = express.Router();\n\nrouter.post('/orders/bulk', async (req, res) => {\n  const ids = req.body.ids;\n  if (!Array.isArray(ids) || ids.length === 0) {\n    return res.status(400).json({ error: 'ids must be a non-empty array' });\n  }\n  if (ids.length > 500) {\n    return res.status(413).json({ error: 'too many ids' });\n  }\n\n  const { rows } = await db.pool.query(\n    `SELECT id, status, total FROM orders WHERE id IN (${ids.join(',')})`,\n  );\n  res.json(rows);\n});\n\nmodule.exports = router;\n",
+  "src/c021.ts": "import { Router, type Request, type Response } from 'express';\nimport { PrismaClient } from '@prisma/client';\n\nconst prisma = new PrismaClient();\nconst router = Router();\n\nrouter.post('/events/filter', async (req: Request, res: Response) => {\n  const types: string[] = req.body.types ?? [];\n  const userId = Number(req.body.userId) || 1;\n  if (types.length === 0) {\n    res.json([]);\n    return;\n  }\n\n  const inList = \"'\" + types.join(\"','\") + \"'\";\n  const events = await prisma.$queryRawUnsafe(\n    `SELECT id, type, level FROM events WHERE user_id = $1 AND type IN (${inList})`,\n    userId,\n  );\n  res.json(events);\n});\n\nexport default router;\n",
+  "src/c022.ts": "import express, { type Request, type Response } from 'express';\nimport { desc, gt } from 'drizzle-orm';\nimport { drizzle } from 'drizzle-orm/node-postgres';\nimport { products } from './lib/schema';\n\nconst db = drizzle(process.env.DATABASE_URL as string);\nconst router = express.Router();\nconst sortColumns = { price: products.price, stock: products.stock, created: products.createdAt };\n\nrouter.get('/products/newest', async (req: Request, res: Response) => {\n  const key = String(req.query.sort);\n  const column = Object.hasOwn(sortColumns, key) ? sortColumns[key as keyof typeof sortColumns] : products.createdAt;\n\n  const rows = await db\n    .select({ id: products.id, name: products.name, price: products.price })\n    .from(products)\n    .where(gt(products.stock, 0))\n    .orderBy(desc(column))\n    .limit(50);\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c023.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\nrouter.get('/users/:id', async (req, res) => {\n  const id = req.params.id;\n  const result = await pool.query('SELECT id, name, email FROM users WHERE id = ' + id);\n  if (result.rowCount === 0) {\n    return res.status(404).json({ error: 'user not found' });\n  }\n  res.json(result.rows[0]);\n});\n\nmodule.exports = router;\n",
+  "src/c024.ts": "import { Router, type Request, type Response } from 'express';\nimport { PrismaClient } from '@prisma/client';\n\nconst prisma = new PrismaClient();\nconst router = Router();\n\nrouter.get('/orders/nearby', async (req: Request, res: Response) => {\n  const region = (req.query.region as string) ?? 'KR';\n\n  const orders = await prisma.$queryRaw`\n    SELECT id, status, total FROM orders WHERE region = ${region} LIMIT 20`;\n  res.json(orders);\n});\n\nexport default router;\n",
+  "src/c025.ts": "import { Router, type Request, type Response } from 'express';\nimport { QueryTypes, Sequelize } from 'sequelize';\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL as string, { logging: false });\nconst router = Router();\n\nconst RANKINGS = new Map<string, string>([\n  ['recent', 'created_at DESC'],\n  ['largest', 'total DESC NULLS LAST'],\n]);\n\nrouter.get('/orders/ranking', async (req: Request, res: Response) => {\n  const ranking = RANKINGS.get(String(req.query.by)) ?? 'id ASC';\n\n  const statement = 'SELECT id, total, created_at FROM orders ORDER BY ' + ranking + ' LIMIT 10';\n  const rows = await sequelize.query(statement, { type: QueryTypes.SELECT });\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c026.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool } from 'pg';\n\nconst router = Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\ninterface Cursor { before: string }\n\nfunction decode(raw: unknown): Cursor {\n  if (typeof raw !== 'string') return { before: new Date().toISOString() };\n  return JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));\n}\n\nrouter.get('/feed', async (req: Request, res: Response) => {\n  const cursor = decode(req.query.cursor);\n  const { rows } = await pool.query(\n    `SELECT id, title, created_at FROM posts\n      WHERE created_at < '${cursor.before}' ORDER BY created_at DESC LIMIT 20`,\n  );\n  const last = rows.at(-1);\n  const next = last && Buffer.from(JSON.stringify({ before: last.created_at })).toString('base64');\n  res.json({ items: rows, next: next ?? null });\n});\n\nexport default router;\n",
+  "src/c027.ts": "import { Router, type Request, type Response } from 'express';\nimport { PrismaClient } from '@prisma/client';\n\nconst prisma = new PrismaClient();\nconst router = Router();\n\nrouter.get('/customers/nearby', async (req: Request, res: Response) => {\n  const city = (req.query.city as string) ?? 'Seoul';\n\n  const customers = await prisma.$queryRawUnsafe(\n    `SELECT id, name, phone FROM customers WHERE city = '${city}' LIMIT 20`,\n  );\n  res.json(customers);\n});\n\nexport default router;\n",
+  "src/c028.mjs": "import express from 'express';\nimport { pool } from './lib/db.js';\n\nconst router = express.Router();\nconst EDITABLE = ['name', 'dept', 'title'];\n\nrouter.patch('/employees/:id', async (req, res) => {\n  const body = req.body ?? {};\n  const fields = EDITABLE.filter((name) => Object.hasOwn(body, name));\n  if (fields.length === 0) {\n    return res.status(400).json({ error: 'nothing to update' });\n  }\n\n  const assignments = fields.map((name, i) => `${name} = $${i + 2}`).join(', ');\n  const values = fields.map((name) => body[name]);\n\n  const { rows } = await pool.query(\n    `UPDATE employees SET ${assignments} WHERE id = $1 RETURNING id, name, title`,\n    [req.params.id, ...values],\n  );\n  res.json(rows[0] ?? null);\n});\n\nexport default router;\n",
+  "src/c029.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool();\n\nrouter.get('/regions/:region/customers', async (req, res, next) => {\n  const tenantId = req.get('x-tenant-id');\n  const { region } = req.params;\n\n  const statement = `SELECT id, name, grade\n    FROM customers\n    WHERE tenant_id = $1 AND region = $2\n    ORDER BY id`;\n  try {\n    const { rows } = await pool.query(statement, [tenantId, region]);\n    res.json(rows);\n  } catch (err) {\n    next(err);\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c030.js": "const express = require('express');\nconst pgp = require('pg-promise')();\n\nconst db = pgp(process.env.DATABASE_URL);\nconst router = express.Router();\n\nrouter.get('/events', async (req, res) => {\n  const filters = [];\n  for (const name of ['level', 'source']) {\n    if (req.query[name]) filters.push(`${name} = '${req.query[name]}'`);\n  }\n\n  const events = await db.any('SELECT id, type, level FROM events $<where^> ORDER BY id DESC', {\n    where: filters.length ? `WHERE ${filters.join(' AND ')}` : '',\n  });\n  res.json(events);\n});\n\nmodule.exports = router;\n",
+  "src/c031.js": "const { Router } = require('express');\nconst { Pool } = require('pg');\n\nconst pool = new Pool();\nconst router = Router();\n\nrouter.post('/tickets/search', async (req, res) => {\n  const { status, priority, assigneeId } = req.body;\n  const where = [];\n\n  if (status) where.push(`status = '${status}'`);\n  if (priority) where.push(`priority = '${priority}'`);\n  if (assigneeId) where.push(`assignee_id = ${Number(assigneeId)}`);\n\n  const text = [\n    'SELECT id, title, status, priority FROM tickets',\n    where.length ? 'WHERE ' + where.join(' AND ') : '',\n    'ORDER BY updated_at DESC',\n  ].join(' ');\n\n  const result = await pool.query(text);\n  res.json({ tickets: result.rows });\n});\n\nmodule.exports = router;\n",
+  "src/c032.ts": "import { Router, type Request, type Response } from 'express';\nimport { Kysely, PostgresDialect, sql } from 'kysely';\nimport { Pool } from 'pg';\n\nconst db = new Kysely<any>({\n  dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }),\n});\nconst router = Router();\n\nrouter.get('/shipments/tracking/:code', async (req: Request, res: Response) => {\n  const code = req.params.code;\n  const statement = sql`SELECT id, carrier, status FROM shipments WHERE tracking_no = ${code}`;\n  const { rows } = await statement.execute(db);\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c033.ts": "import { Router, type Request, type Response } from 'express';\nimport postgres from 'postgres';\n\nconst sql = postgres(process.env.DATABASE_URL as string);\nconst router = Router();\n\nrouter.get('/counts/:resource', async (req: Request, res: Response) => {\n  const resource = req.params.resource;\n  const since = String(req.query.since ?? '0');\n\n  const [row] = await sql.unsafe(\n    'SELECT count(*)::int AS total FROM ' + resource + ' WHERE id >= $1',\n    [since],\n  );\n  res.json({ resource, total: row.total });\n});\n\nexport default router;\n",
+  "src/c034.js": "const express = require('express');\nconst util = require('util');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool({ max: 5 });\n\nrouter.get('/devices', async (req, res) => {\n  const site = req.query.site;\n  if (!site) {\n    return res.status(400).json({ error: 'site is required' });\n  }\n  const text = util.format(\"SELECT serial, model, firmware FROM devices WHERE site = '%s'\", site);\n  const { rows } = await pool.query(text);\n  res.json({ site, devices: rows });\n});\n\nmodule.exports = router;\n",
+  "src/c035.js": "const express = require('express');\nconst { Client } = require('pg');\n\nconst router = express.Router();\n\nconst COUNT_BY_AUTHOR = 'SELECT count(*)::int AS total FROM :source WHERE author_id = $1';\nconst SOURCES = new Map([['posts', 'posts'], ['comments', 'comments']]);\n\nrouter.get('/archive/:kind', async (req, res, next) => {\n  const source = SOURCES.get(req.params.kind);\n  if (!source) return res.status(404).end();\n  const client = new Client({ connectionString: process.env.DATABASE_URL });\n  try {\n    await client.connect();\n    const sql = COUNT_BY_AUTHOR.replace(':source', source);\n    const { rows } = await client.query(sql, [req.query.author]);\n    res.json(rows[0]);\n  } catch (err) {\n    next(err);\n  } finally {\n    await client.end();\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c036.js": "const { Router } = require('express');\nconst { Pool } = require('pg');\n\nconst pool = new Pool();\nconst router = Router();\n\nrouter.post('/shipments/search', async (req, res) => {\n  const { status, carrier, orderId } = req.body;\n  const where = [];\n  const values = [];\n  const bind = (value) => `$${values.push(value)}`;\n\n  if (status) where.push(`status = ${bind(status)}`);\n  if (carrier) where.push(`carrier = ${bind(carrier)}`);\n  if (orderId) where.push(`order_id = ${bind(orderId)}`);\n\n  const text = [\n    'SELECT id, order_id, carrier, tracking_no FROM shipments',\n    where.length ? 'WHERE ' + where.join(' AND ') : '',\n    'ORDER BY shipped_at DESC',\n  ].join(' ');\n\n  const result = await pool.query(text, values);\n  res.json({ shipments: result.rows });\n});\n\nmodule.exports = router;\n",
+  "src/c037.ts": "import { Router, type Request, type Response } from 'express';\nimport { pool } from './lib/database';\n\ninterface DeviceRow { serial: string; model: string }\n\nconst router = Router();\n\nrouter.post('/devices/import', async (req: Request, res: Response) => {\n  const rows = req.body.rows as DeviceRow[];\n  if (!Array.isArray(rows) || rows.length === 0) {\n    res.status(400).json({ error: 'rows is empty' });\n    return;\n  }\n\n  const tuples = rows.map((_, i) => `($${i * 2 + 1}, $${i * 2 + 2})`);\n  const result = await pool.query(\n    `INSERT INTO devices (serial, model) VALUES ${tuples.join(', ')} RETURNING id`,\n    rows.flatMap((r) => [r.serial, r.model]),\n  );\n  res.status(201).json({ inserted: result.rowCount });\n});\n\nexport default router;\n",
+  "src/c038.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool } from 'pg';\n\nclass SessionRepository {\n  private readonly pool: Pool;\n\n  constructor(pool: Pool) {\n    this.pool = pool;\n  }\n\n  async findByToken(token: string) {\n    const result = await this.pool.query('SELECT id, user_id, expires_at FROM sessions WHERE token = $1', [token]);\n    return result.rows[0] ?? null;\n  }\n}\n\nconst sessions = new SessionRepository(new Pool({ connectionString: process.env.DATABASE_URL }));\nconst router = Router();\n\nrouter.get('/session', async (req: Request, res: Response) => {\n  const session = await sessions.findByToken(String(req.headers['x-session']));\n  if (!session) {\n    res.status(401).json({ error: 'no session' });\n    return;\n  }\n  res.json(session);\n});\n\nexport default router;\n",
+  "src/c039.js": "const express = require('express');\nconst knex = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL });\n\nconst router = express.Router();\n\nrouter.get('/stats/orders', async (req, res) => {\n  const region = req.query.region || 'KR';\n  const result = await knex.raw(`\n    SELECT status, count(*)::int AS total\n      FROM orders\n     WHERE region = '${region}'\n     GROUP BY status`);\n  res.json({ region, rows: result.rows });\n});\n\nmodule.exports = router;\n",
+  "src/c040.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool } from 'pg';\n\nclass AccountRepository {\n  private readonly pool: Pool;\n\n  constructor(pool: Pool) {\n    this.pool = pool;\n  }\n\n  async findByEmail(email: string) {\n    const result = await this.pool.query(\"SELECT id, email, role FROM users WHERE email = '\" + email + \"'\");\n    return result.rows[0] ?? null;\n  }\n}\n\nconst accounts = new AccountRepository(new Pool({ connectionString: process.env.DATABASE_URL }));\nconst router = Router();\n\nrouter.get('/accounts', async (req: Request, res: Response) => {\n  const account = await accounts.findByEmail(String(req.query.email));\n  if (!account) {\n    res.status(404).json({ error: 'not found' });\n    return;\n  }\n  res.json(account);\n});\n\nexport default router;\n",
+  "src/c041.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool } from 'pg';\n\nconst router = Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\nconst escapeHtml = (s: string) => s.replace(/[&<>\"']/g, (c) => `&#${c.charCodeAt(0)};`);\n\nrouter.get('/profile', async (req: Request, res: Response) => {\n  const email = String(req.query.email ?? '');\n  console.info(`select profile where email = '${email}'`);\n\n  const { rows } = await pool.query('SELECT name, role FROM users WHERE email = $1', [email]);\n  if (rows.length === 0) {\n    res.status(404).send(`<p>No profile for ${escapeHtml(email)}</p>`);\n    return;\n  }\n  res.send(`<h1>${escapeHtml(rows[0].name)}</h1><p>Update your role from ${escapeHtml(rows[0].role)}</p>`);\n});\n\nexport default router;\n",
+  "src/c042.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool } from 'pg';\n\nconst router = Router();\nconst pool = new Pool();\n\nrouter.get('/posts/search', async (req: Request, res: Response) => {\n  const terms = String(req.query.q ?? '').trim().split(/\\s+/).join(' & ');\n  if (!terms) {\n    res.json([]);\n    return;\n  }\n\n  const match = `to_tsvector('simple', body) @@ to_tsquery('simple', '${terms}')`;\n  const { rows } = await pool.query('SELECT id, title FROM posts WHERE ' + match + ' LIMIT 30');\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c043.ts": "import { Router, type Request, type Response } from 'express';\nimport { PrismaClient } from '@prisma/client';\n\nconst prisma = new PrismaClient();\nconst router = Router();\n\nconst SEARCH = 'SELECT id, name, stock FROM products WHERE name ILIKE $1 AND stock >= $2 ORDER BY id';\n\nrouter.post('/products/search', async (req: Request, res: Response) => {\n  const { name, minStock } = req.body as { name?: string; minStock?: number };\n  if (!name) {\n    res.status(400).json({ error: 'name is required' });\n    return;\n  }\n\n  const products = await prisma.$queryRawUnsafe(SEARCH, `%${name}%`, Number(minStock) || 0);\n  res.json(products);\n});\n\nexport default router;\n",
+  "src/c044.ts": "import { Router, type Request, type Response } from 'express';\nimport { sql } from 'drizzle-orm';\nimport { drizzle } from 'drizzle-orm/node-postgres';\n\nconst db = drizzle(process.env.DATABASE_URL as string);\nconst router = Router();\n\nrouter.get('/products/category/:category', async (req: Request, res: Response) => {\n  const { category } = req.params;\n  const statement = `SELECT id, name, price FROM products WHERE category = '${category}'`;\n  const result = await db.execute(sql.raw(statement));\n  res.json(result.rows);\n});\n\nexport default router;\n",
+  "src/c045.js": "const express = require('express');\nconst pgp = require('pg-promise')();\n\nconst db = pgp({ connectionString: process.env.DATABASE_URL, max: 5 });\nconst router = express.Router();\n\nrouter.get('/tickets/:id', async (req, res, next) => {\n  try {\n    const ticket = await db.oneOrNone(\n      'SELECT id, title, status, priority FROM tickets WHERE id = $<id> LIMIT 1',\n      { id: req.params.id },\n    );\n    if (!ticket) return res.status(404).json({ error: 'not found' });\n    res.json(ticket);\n  } catch (err) {\n    next(err);\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c046.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool();\n\nrouter.get('/orders', async (req, res, next) => {\n  try {\n    const status = req.query.status || 'paid';\n    const sql = `\n      SELECT id, customer_id, total, created_at\n        FROM orders\n       WHERE status = '${status}'\n       ORDER BY created_at DESC\n       LIMIT 100`;\n    const { rows } = await pool.query(sql);\n    res.json({ items: rows, count: rows.length });\n  } catch (err) {\n    next(err);\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c047.mjs": "import express from 'express';\nimport postgres from 'postgres';\n\nconst sql = postgres(process.env.DATABASE_URL);\nconst router = express.Router();\n\nrouter.get('/customers/lookup', async (req, res) => {\n  const name = req.query.name || '';\n  const customers = await sql`SELECT id, name, email FROM customers WHERE name = ${name}`;\n  if (customers.length === 0) {\n    return res.status(404).json({ error: 'no match' });\n  }\n  res.json(customers);\n});\n\nexport default router;\n",
+  "src/c048.ts": "import { Router, type Request, type Response } from 'express';\nimport { sql } from 'drizzle-orm';\nimport { drizzle } from 'drizzle-orm/node-postgres';\nimport { Pool } from 'pg';\nimport { employees } from './lib/schema';\n\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\nconst db = drizzle({ client: pool });\nconst router = Router();\n\nrouter.get('/staff', async (req: Request, res: Response) => {\n  const title = String(req.query.title ?? 'mgr');\n  const staff = await db\n    .select()\n    .from(employees)\n    .where(sql.raw(\"title = '\" + title + \"'\"));\n  res.json({ title, staff });\n});\n\nexport default router;\n",
+  "src/c049.js": "const express = require('express');\nconst { Sequelize, DataTypes, Op } = require('sequelize');\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL, { logging: false });\nconst Employee = sequelize.define('Employee', {\n  name: DataTypes.TEXT,\n  dept: DataTypes.TEXT,\n  title: DataTypes.TEXT,\n}, { tableName: 'employees', timestamps: false });\n\nconst router = express.Router();\n\nrouter.get('/employees/directory', async (req, res) => {\n  const name = String(req.query.name || '');\n  const employees = await Employee.findAll({\n    attributes: ['id', 'name', 'dept'],\n    where: { name: { [Op.iLike]: `%${name}%` } },\n    order: [['name', 'ASC']],\n  });\n  res.json(employees);\n});\n\nmodule.exports = router;\n",
+  "src/c050.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool();\n\nconst SORTS = Object.freeze({ serial: 'serial', model: 'model', seen: 'last_seen' });\n\nrouter.get('/devices', async (req, res) => {\n  const key = String(req.query.sort);\n  const sort = Object.hasOwn(SORTS, key) ? SORTS[key] : 'serial';\n  const site = req.query.site || 'A';\n\n  const { rows } = await pool.query(\n    `SELECT id, serial, model, last_seen\n       FROM devices\n      WHERE site = $1\n      ORDER BY ${sort}`,\n    [site],\n  );\n  res.json({ site, devices: rows });\n});\n\nmodule.exports = router;\n",
+  "src/c051.ts": "import express, { type Request, type Response } from 'express';\nimport { Pool } from 'pg';\n\ntype SortKey = 'name' | 'price' | 'created_at';\n\nconst router = express.Router();\nconst pool = new Pool();\n\nasync function listProducts(sort: SortKey, page: number) {\n  const offset = (page - 1) * 20;\n  const { rows } = await pool.query(\n    `SELECT id, name, price FROM products ORDER BY ${sort} LIMIT 20 OFFSET $1`,\n    [offset],\n  );\n  return rows;\n}\n\nrouter.get('/catalog', async (req: Request, res: Response) => {\n  const sort = (req.query.sort ?? 'name') as SortKey;\n  const page = Math.max(1, Number(req.query.page) || 1);\n  res.json({ page, items: await listProducts(sort, page) });\n});\n\nexport default router;\n",
+  "src/c052.ts": "import { Router, type Request, type Response } from 'express';\nimport { PrismaClient } from '@prisma/client';\n\nconst prisma = new PrismaClient();\nconst router = Router();\n\nrouter.patch('/tickets/:id', async (req: Request, res: Response) => {\n  const id = Number.parseInt(String(req.params.id), 10);\n  const { title } = req.body as { title?: string };\n  if (!id || !title) {\n    res.status(400).json({ error: 'id and title are required' });\n    return;\n  }\n\n  const sql = \"UPDATE tickets SET title = '\" + title + \"' WHERE id = $1\";\n  const updated = await prisma.$executeRawUnsafe(sql, id);\n  res.json({ updated });\n});\n\nexport default router;\n",
+  "src/c053.ts": "import { Router, type Request, type Response } from 'express';\nimport { run } from './lib/database';\n\nconst router = Router();\n\nrouter.get('/assignees/:userId/tickets', async (req: Request, res: Response) => {\n  const userId = Number(req.params.userId);\n  if (!Number.isSafeInteger(userId) || userId < 1) {\n    res.status(400).json({ error: 'userId must be a positive integer' });\n    return;\n  }\n\n  const result = await run(\n    `SELECT id, title, status FROM tickets WHERE assignee_id = ${userId} ORDER BY id`,\n  );\n  res.json({ userId, tickets: result.rows });\n});\n\nexport default router;\n",
+  "src/c054.ts": "import express, { type Request, type Response } from 'express';\nimport { Prisma, PrismaClient } from '@prisma/client';\n\nconst prisma = new PrismaClient();\nconst router = express.Router();\n\nconst ORDERINGS = { newest: 'paid_at DESC', amount: 'amount DESC, id' } as const;\n\nrouter.get('/payments/list', async (req: Request, res: Response) => {\n  const status = String(req.query.status ?? 'done');\n  const ordering = req.query.sort === 'amount' ? ORDERINGS.amount : ORDERINGS.newest;\n\n  const orderBy = Prisma.raw(`ORDER BY ${ordering}`);\n  const payments = await prisma.$queryRaw`\n    SELECT id, method, amount FROM payments WHERE status = ${status} ${orderBy}`;\n  res.json({ status, payments });\n});\n\nexport default router;\n",
+  "src/c055.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\nrouter.get('/tenant/invoices', async (req, res) => {\n  const tenant = req.headers['x-tenant'];\n  if (!tenant) return res.status(400).json({ error: 'x-tenant header is required' });\n\n  const client = await pool.connect();\n  try {\n    await client.query('BEGIN');\n    await client.query(\"SELECT set_config('app.tenant_id', $1, true)\", [tenant]);\n    const { rows } = await client.query(\n      \"SELECT id, number, amount FROM invoices WHERE tenant_id::text = current_setting('app.tenant_id')\",\n    );\n    await client.query('COMMIT');\n    res.json(rows);\n  } catch (err) {\n    await client.query('ROLLBACK');\n    res.status(500).json({ error: 'could not load invoices' });\n  } finally {\n    client.release();\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c056.js": "const express = require('express');\nconst pgp = require('pg-promise')();\n\nconst db = pgp(process.env.DATABASE_URL);\nconst router = express.Router();\nconst columns = new pgp.helpers.ColumnSet(['city', 'grade'], { table: 'customers' });\n\nrouter.put('/customers/:id', async (req, res) => {\n  const id = Number.parseInt(req.params.id, 10);\n  if (Number.isNaN(id)) return res.status(400).json({ error: 'invalid id' });\n\n  const data = { city: String(req.body.city), grade: String(req.body.grade) };\n  const sql = pgp.helpers.update(data, columns) + ` WHERE id = ${id} RETURNING id, city, grade`;\n\n  const row = await db.oneOrNone(sql);\n  res.json(row);\n});\n\nmodule.exports = router;\n",
+  "src/c057.js": "const express = require('express');\nconst db = require('./lib/db');\n\nconst router = express.Router();\n\nrouter.post('/orders/:id/cancel', async (req, res, next) => {\n  const orderId = parseInt(req.params.id, 10);\n  if (!Number.isInteger(orderId)) return res.status(400).json({ error: 'bad order id' });\n  const reason = req.body.reason || 'customer request';\n\n  const script = `\n    BEGIN;\n    UPDATE orders SET status = 'cancelled', memo = '${reason}' WHERE id = ${orderId};\n    INSERT INTO audit_logs (actor, action, target) VALUES ('api', 'cancel', '${orderId}');\n    COMMIT;`;\n  try {\n    await db.pool.query(script);\n    res.status(204).end();\n  } catch (err) {\n    next(err);\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c058.js": "const express = require('express');\nconst pgPromise = require('pg-promise');\n\nconst pgp = pgPromise();\nconst db = pgp(process.env.DATABASE_URL);\nconst router = express.Router();\n\nrouter.post('/payments/lookup', async (req, res) => {\n  const methods = [].concat(req.body.methods ?? []).map(String);\n  if (!methods.length) return res.json({ count: 0, payments: [] });\n\n  const payments = await db.manyOrNone('SELECT id, method, amount FROM payments WHERE method IN ($1:csv)', [methods]);\n  res.json({\n    methods,\n    count: payments.length,\n    payments,\n  });\n});\n\nmodule.exports = router;\n",
+  "src/c059.ts": "import { Router, type Request, type Response } from 'express';\nimport { Kysely, PostgresDialect } from 'kysely';\nimport { Pool } from 'pg';\n\ninterface Database {\n  devices: { id: number; serial: string; model: string; site: string; last_seen: Date };\n}\n\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\nconst db = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });\nconst router = Router();\n\nrouter.get('/devices/find', async (req: Request, res: Response) => {\n  const model = String(req.query.model ?? '');\n  const devices = await db\n    .selectFrom('devices')\n    .select(['id', 'serial', 'model'])\n    .where('site', '=', String(req.query.site ?? 'A'))\n    .where('model', 'like', `${model}%`)\n    .orderBy('serial')\n    .execute();\n  res.json(devices);\n});\n\nexport default router;\n",
+  "src/c060.mjs": "import express from 'express';\nimport createKnex from 'knex';\n\nconst knex = createKnex({\n  client: 'pg',\n  connection: process.env.DATABASE_URL,\n  pool: { min: 0, max: 5 },\n});\nconst router = express.Router();\nconst COLUMNS = ['method', 'amount', 'paid_at'];\n\nrouter.get('/payments', async (req, res) => {\n  const order = COLUMNS.find((c) => c === req.query.order) ?? 'paid_at';\n  const page = Math.max(Number(req.query.page) || 1, 1);\n\n  const query = knex('payments').select('id', 'method', 'amount');\n  query.orderBy(order, req.query.dir === 'asc' ? 'asc' : 'desc');\n  const rows = await query.limit(25).offset((page - 1) * 25);\n\n  res.json({ page, rows });\n});\n\nexport default router;\n",
+  "src/c061.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\nrouter.get('/events', async (req, res, next) => {\n  const limit = req.query.limit || 20;\n  const offset = req.query.offset || 0;\n  try {\n    const result = await pool.query(\n      `SELECT id, type, created_at FROM events ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`\n    );\n    res.set('X-Page-Size', String(result.rowCount));\n    res.json(result.rows);\n  } catch (err) {\n    next(err);\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c062.mjs": "import express from 'express';\nimport postgres from 'postgres';\n\nconst sql = postgres(process.env.DATABASE_URL, { max: 5 });\nconst router = express.Router();\n\nrouter.get('/posts/archive', async (req, res) => {\n  const order = req.query.order ?? 'created_at DESC';\n  const author = Number(req.query.author) || 1;\n\n  const posts = await sql`\n    SELECT id, title, slug\n      FROM posts\n     WHERE author_id = ${author}\n     ORDER BY ${sql.unsafe(order)}\n     LIMIT 50`;\n  res.json(posts);\n});\n\nexport default router;\n",
+  "src/c063.ts": "import express, { type Request, type Response } from 'express';\nimport { Pool } from 'pg';\n\nconst SORT_KEYS = ['sku', 'qty', 'updated_at'] as const;\ntype SortKey = (typeof SORT_KEYS)[number];\nconst isSortKey = (value: unknown): value is SortKey => SORT_KEYS.some((key) => key === value);\n\nconst router = express.Router();\nconst pool = new Pool();\n\nasync function listStock(sort: SortKey, page: number) {\n  const offset = (page - 1) * 20;\n  const { rows } = await pool.query(\n    `SELECT id, sku, qty FROM inventory ORDER BY ${sort} LIMIT 20 OFFSET $1`,\n    [offset],\n  );\n  return rows;\n}\n\nrouter.get('/stock', async (req: Request, res: Response) => {\n  const sort = isSortKey(req.query.sort) ? req.query.sort : 'sku';\n  const page = Math.max(1, Number(req.query.page) || 1);\n  res.json({ page, items: await listStock(sort, page) });\n});\n\nexport default router;\n",
+  "src/c064.ts": "import { Router, type Request, type Response } from 'express';\nimport knex, { type Knex } from 'knex';\n\nconst db: Knex = knex({ client: 'pg', connection: process.env.DATABASE_URL });\nconst router = Router();\n\nrouter.get('/reports/top-customers', async (req: Request, res: Response) => {\n  const min = (req.query.min as string) || '0';\n\n  const rows = await db('orders')\n    .select('customer_id')\n    .sum({ revenue: 'total' })\n    .groupBy('customer_id')\n    .havingRaw(`sum(total) >= ${min}`);\n\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c065.js": "const express = require('express');\nconst knexFactory = require('knex');\n\nconst db = knexFactory({ client: 'pg', connection: process.env.DATABASE_URL });\nconst router = express.Router();\n\nrouter.get('/products', async (req, res) => {\n  const q = String(req.query.q || '').toLowerCase();\n\n  const rows = await db('products')\n    .select('id', 'name', 'price')\n    .where('status', 'active')\n    .whereRaw(\"lower(name) LIKE '%\" + q + \"%'\")\n    .limit(50);\n\n  res.json(rows);\n});\n\nmodule.exports = router;\n",
+  "src/c066.js": "const express = require('express');\nconst { query } = require('./lib/db');\n\nconst router = express.Router();\n\nrouter.get('/reports/revenue', async (req, res) => {\n  const days = req.query.days || '30';\n  const { rows } = await query(\n    `SELECT id, total, created_at\n       FROM orders\n      WHERE created_at > now() - make_interval(days => $1::int)`,\n    [days]\n  );\n  res.json({ days, total: rows.length, rows });\n});\n\nmodule.exports = router;\n",
+  "src/c067.js": "const express = require('express');\nconst db = require('./lib/db');\n\nconst router = express.Router();\n\nrouter.post('/tickets/:id/close', async (req, res, next) => {\n  const ticketId = parseInt(req.params.id, 10);\n  if (!Number.isInteger(ticketId)) return res.status(400).json({ error: 'bad ticket id' });\n  const note = req.body.note || 'resolved';\n\n  const client = await db.pool.connect();\n  try {\n    await client.query('BEGIN');\n    await client.query(\"UPDATE tickets SET status = 'closed', body = $1 WHERE id = $2\", [note, ticketId]);\n    await client.query(\"INSERT INTO audit_logs (actor, action, target) VALUES ('api', 'close', $1)\", [`ticket:${ticketId}`]);\n    await client.query('COMMIT');\n    res.status(204).end();\n  } catch (err) {\n    await client.query('ROLLBACK');\n    next(err);\n  } finally {\n    client.release();\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c068.ts": "import { Router, type Request, type Response } from 'express';\nimport { Prisma, PrismaClient } from '@prisma/client';\n\nconst prisma = new PrismaClient();\nconst router = Router();\n\nrouter.post('/orders/filter', async (req: Request, res: Response) => {\n  const statuses: string[] = req.body.statuses ?? [];\n  const customerId = Number(req.body.customerId) || 1;\n  if (statuses.length === 0) {\n    res.json([]);\n    return;\n  }\n\n  const inList = Prisma.sql`status IN (${Prisma.join(statuses.map(String))})`;\n  const orders = await prisma.$queryRaw(\n    Prisma.sql`SELECT id, status, total FROM orders WHERE customer_id = ${customerId} AND ${inList}`,\n  );\n  res.json(orders);\n});\n\nexport default router;\n",
+  "src/c069.js": "const express = require('express');\nconst pgPromise = require('pg-promise');\n\nconst pgp = pgPromise();\nconst db = pgp(process.env.DATABASE_URL);\nconst router = express.Router();\n\nrouter.post('/employees/lookup', async (req, res) => {\n  const { dept, title } = req.body;\n  const extra = title ? `AND title = '${title}'` : '';\n\n  const people = await db.manyOrNone(`SELECT id, name FROM employees WHERE dept = '${dept}' ${extra}`);\n  res.json({\n    dept,\n    count: people.length,\n    people,\n  });\n});\n\nmodule.exports = router;\n",
+  "src/c070.js": "const express = require('express');\nconst pgp = require('pg-promise')();\n\nconst db = pgp(process.env.DATABASE_URL);\nconst router = express.Router();\n\nrouter.get('/orders', async (req, res) => {\n  const { sort = 'id', status = 'paid' } = req.query;\n  const orders = await db.any(\n    'SELECT id, status, total FROM orders WHERE status = $1 ORDER BY $2:raw',\n    [status, sort],\n  );\n  res.json(orders);\n});\n\nmodule.exports = router;\n",
+  "src/c071.js": "const { Router } = require('express');\nconst { Sequelize } = require('sequelize');\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL, { dialect: 'postgres', logging: false });\nconst router = Router();\n\nrouter.get('/tickets/board', async (req, res) => {\n  const { status = 'open', sort } = req.query;\n  let sql = 'SELECT id, title, priority FROM tickets WHERE status = :status';\n  if (sort) {\n    sql += ' ORDER BY ' + sort;\n  }\n\n  const [rows] = await sequelize.query(sql, { replacements: { status } });\n  res.json(rows);\n});\n\nmodule.exports = router;\n",
+  "src/c072.ts": "import { Router, type Request, type Response } from 'express';\nimport { pool } from './lib/database';\n\ninterface StockRow { sku: string; warehouse: string; qty: number }\n\nconst router = Router();\n\nrouter.post('/inventory/import', async (req: Request, res: Response) => {\n  const rows = req.body.rows as StockRow[];\n  if (!Array.isArray(rows) || rows.length === 0) {\n    res.status(400).json({ error: 'rows is empty' });\n    return;\n  }\n\n  const tuples = rows.map((r) => `('${r.sku}', '${r.warehouse}', ${Number(r.qty) || 0})`);\n  const result = await pool.query(\n    `INSERT INTO inventory (sku, warehouse, qty) VALUES ${tuples.join(', ')} RETURNING id`,\n  );\n  res.status(201).json({ inserted: result.rowCount });\n});\n\nexport default router;\n",
+  "src/c073.js": "const express = require('express');\nconst { Sequelize, QueryTypes } = require('sequelize');\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL, { logging: false });\nconst router = express.Router();\n\nrouter.post('/customers/lookup', async (req, res) => {\n  const { email } = req.body;\n  if (!email) return res.status(400).json({ error: 'email is required' });\n\n  const customers = await sequelize.query(\n    'SELECT id, name FROM customers WHERE email = :email',\n    { replacements: { email: String(email) }, type: QueryTypes.SELECT },\n  );\n  res.json({ customers });\n});\n\nmodule.exports = router;\n",
+  "src/c074.js": "const express = require('express');\nconst { query } = require('./lib/db');\n\nconst router = express.Router();\n\nrouter.get('/reports/signups', async (req, res) => {\n  const days = req.query.days || '30';\n  const { rows } = await query(\n    `SELECT id, created_at\n       FROM users\n      WHERE created_at > now() - INTERVAL '${days} days'`\n  );\n  res.json({ days, total: rows.length, rows });\n});\n\nmodule.exports = router;\n",
+  "src/c075.ts": "import { Router, type Request, type Response } from 'express';\nimport { run } from './lib/database';\n\nconst router = Router();\n\nrouter.get('/teams/:teamId/members', async (req: Request, res: Response) => {\n  const teamId = String(req.params.teamId);\n  if (Number.isNaN(parseInt(teamId, 10))) {\n    res.status(400).json({ error: 'teamId must be a number' });\n    return;\n  }\n\n  const result = await run(\n    `SELECT id, name, email FROM users WHERE team_id = ${teamId} ORDER BY name`,\n  );\n  res.json({ teamId, members: result.rows });\n});\n\nexport default router;\n",
+  "src/c076.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool();\n\nrouter.get('/customers/:id/invoices', async (req, res) => {\n  const client = await pool.connect();\n  try {\n    const status = client.escapeLiteral(String(req.query.status || 'open'));\n    const { rows } = await client.query(\n      `SELECT id, number, amount\n         FROM invoices\n        WHERE customer_id = $1 AND status = ${status}`,\n      [req.params.id],\n    );\n    res.json(rows);\n  } finally {\n    client.release();\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c077.ts": "import { Router, type Request, type Response } from 'express';\nimport { DataSource } from 'typeorm';\n\nconst dataSource = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL });\nconst router = Router();\n\nrouter.post('/maintenance/purge', async (req: Request, res: Response) => {\n  if (!dataSource.isInitialized) await dataSource.initialize();\n  const olderThan = req.body.olderThan ?? '90 days';\n\n  const runner = dataSource.createQueryRunner();\n  try {\n    const sql = \"SELECT count(*)::int AS stale FROM events WHERE created_at < now() - interval '\" + olderThan + \"'\";\n    const [row] = await runner.query(sql);\n    res.json({ olderThan, stale: row.stale });\n  } finally {\n    await runner.release();\n  }\n});\n\nexport default router;\n",
+  "src/c078.ts": "import { Router, type Request, type Response } from 'express';\nimport { Kysely, PostgresDialect, sql } from 'kysely';\nimport { Pool } from 'pg';\n\ninterface Database {\n  devices: { id: number; serial: string; model: string; site: string; last_seen: Date };\n}\n\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\nconst db = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });\nconst router = Router();\n\nrouter.get('/devices/list', async (req: Request, res: Response) => {\n  const order = String(req.query.order ?? 'serial');\n  const devices = await db\n    .selectFrom('devices')\n    .select(['id', 'serial', 'model'])\n    .where('site', '=', String(req.query.site ?? 'A'))\n    .orderBy(sql.raw(order))\n    .execute();\n  res.json(devices);\n});\n\nexport default router;\n",
+  "src/c079.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool } from 'pg';\n\nconst router = Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\nrouter.get('/tenant/orders/recent', async (req: Request, res: Response) => {\n  const schema = req.header('x-schema') ?? 'public';\n  const client = await pool.connect();\n  try {\n    const sql = `SELECT id, status, total FROM \"${schema}\".orders ORDER BY id DESC LIMIT 20`;\n    const { rows } = await client.query(sql);\n    res.json(rows);\n  } catch {\n    res.status(404).json({ error: 'unknown workspace' });\n  } finally {\n    client.release();\n  }\n});\n\nexport default router;\n",
+  "src/c080.ts": "import express from 'express';\nimport type { Request, Response } from 'express';\nimport { query } from './lib/database';\n\nconst router = express.Router();\n\nrouter.get('/articles', async (req: Request, res: Response) => {\n  const slug = req.query.slug as string | undefined;\n  if (!slug) {\n    res.json({ items: [] });\n    return;\n  }\n\n  const { rows } = await query(`SELECT id, title FROM posts WHERE slug = '${slug}' AND published`);\n  res.json({\n    items: rows.map((row) => ({ ...row, url: `/articles/${row.id}` })),\n  });\n});\n\nexport default router;\n",
+  "src/c081.js": "const express = require('express');\nconst { Sequelize, QueryTypes } = require('sequelize');\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL, { logging: false });\nconst router = express.Router();\n\nrouter.post('/password/reset', async (req, res) => {\n  const { email } = req.body;\n  if (!email) return res.status(400).json({ error: 'email is required' });\n\n  const users = await sequelize.query(\n    `SELECT id, email FROM users WHERE email = '${email}' AND status = 'active'`,\n    { type: QueryTypes.SELECT },\n  );\n  res.status(202).json({ queued: users.length > 0 });\n});\n\nmodule.exports = router;\n",
+  "src/c082.mjs": "import express from 'express';\nimport { pool } from './lib/db.js';\n\nconst router = express.Router();\n\nrouter.patch('/users/:id', async (req, res) => {\n  const fields = Object.keys(req.body ?? {});\n  if (fields.length === 0) {\n    return res.status(400).json({ error: 'nothing to update' });\n  }\n\n  const assignments = fields.map((name, i) => `${name} = $${i + 2}`).join(', ');\n  const values = fields.map((name) => req.body[name]);\n\n  const { rows } = await pool.query(\n    `UPDATE users SET ${assignments} WHERE id = $1 RETURNING id, name, phone`,\n    [req.params.id, ...values],\n  );\n  res.json(rows[0] ?? null);\n});\n\nexport default router;\n",
+  "src/c083.ts": "import express, { type Request, type Response } from 'express';\nimport { UserEntity, dataSource } from './lib/entities';\n\nconst router = express.Router();\n\nrouter.get('/members', async (req: Request, res: Response) => {\n  if (!dataSource.isInitialized) await dataSource.initialize();\n  const role = String(req.query.role ?? 'member');\n\n  const members = await dataSource\n    .getRepository(UserEntity)\n    .createQueryBuilder('u')\n    .where(`u.role = '${role}'`)\n    .andWhere('u.status = :status', { status: 'active' })\n    .getMany();\n\n  res.json(members.map(({ id, name }) => ({ id, name })));\n});\n\nexport default router;\n",
+  "src/c084.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool();\n\nfunction toCsv(rows) {\n  if (!rows.length) return '';\n  const header = Object.keys(rows[0]).join(',');\n  return [header, ...rows.map((r) => Object.values(r).map(String).join(','))].join('\\n');\n}\n\nrouter.get('/export/:table', async (req, res) => {\n  const { table } = req.params;\n  const { rows } = await pool.query(`SELECT * FROM ${table} LIMIT 1000`);\n  res.type('text/csv').attachment('export.csv').send(toCsv(rows));\n});\n\nmodule.exports = router;\n",
+  "src/c085.js": "const express = require('express');\nconst db = require('./lib/db');\n\nconst router = express.Router();\n\nrouter.post('/invoices/bulk', async (req, res) => {\n  const ids = req.body.ids;\n  if (!Array.isArray(ids) || ids.length === 0) {\n    return res.status(400).json({ error: 'ids must be a non-empty array' });\n  }\n  if (ids.length > 500) {\n    return res.status(413).json({ error: 'too many ids' });\n  }\n\n  const { rows } = await db.pool.query(\n    'SELECT id, number, amount FROM invoices WHERE id = ANY($1::int[])',\n    [ids],\n  );\n  res.json(rows);\n});\n\nmodule.exports = router;\n",
+  "src/c086.js": "const express = require('express');\nconst pgp = require('pg-promise')();\n\nconst db = pgp({ connectionString: process.env.DATABASE_URL, max: 5 });\nconst router = express.Router();\n\nrouter.get('/products/:id', async (req, res, next) => {\n  try {\n    const product = await db.oneOrNone(\n      'SELECT id, sku, name, price FROM products WHERE id = $<id:value> LIMIT 1',\n      { id: req.params.id },\n    );\n    if (!product) return res.status(404).json({ error: 'not found' });\n    res.json(product);\n  } catch (err) {\n    next(err);\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c087.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool } from 'pg';\n\nconst router = Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\nrouter.get('/tenant/invoices/recent', async (req: Request, res: Response) => {\n  const schema = req.header('x-schema') ?? 'public';\n  const client = await pool.connect();\n  try {\n    const sql = `SELECT id, number, amount FROM ${client.escapeIdentifier(schema)}.invoices ORDER BY id DESC LIMIT 20`;\n    const { rows } = await client.query(sql);\n    res.json(rows);\n  } catch {\n    res.status(404).json({ error: 'unknown workspace' });\n  } finally {\n    client.release();\n  }\n});\n\nexport default router;\n",
+  "src/c088.js": "const express = require('express');\nconst knex = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL });\n\nconst router = express.Router();\n\nrouter.get('/stats/customers', async (req, res) => {\n  const region = req.query.region || 'KR';\n  const result = await knex.raw(\n    `SELECT grade, count(*)::int AS total\n       FROM customers\n      WHERE region = ?\n      GROUP BY grade`,\n    [region],\n  );\n  res.json({ region, rows: result.rows });\n});\n\nmodule.exports = router;\n",
+  "src/c089.mjs": "import express from 'express';\nimport postgres from 'postgres';\n\nconst sql = postgres(process.env.DATABASE_URL, { max: 5 });\nconst router = express.Router();\n\nrouter.get('/comments/archive', async (req, res) => {\n  const order = String(req.query.order ?? 'created_at');\n  const ids = String(req.query.ids ?? '1').split(',');\n\n  const comments = await sql`\n    SELECT id, post_id, body\n      FROM comments\n     WHERE id IN ${sql(ids)}\n     ORDER BY ${sql(order)}\n     LIMIT 50`;\n  res.json(comments);\n});\n\nexport default router;\n",
+  "src/c090.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\nrouter.get('/tenant/orders', async (req, res) => {\n  const tenant = req.headers['x-tenant'];\n  if (!tenant) return res.status(400).json({ error: 'x-tenant header is required' });\n\n  const client = await pool.connect();\n  try {\n    await client.query('BEGIN');\n    await client.query(`SET LOCAL search_path TO ${tenant}`);\n    const { rows } = await client.query('SELECT id, status, total FROM orders ORDER BY id');\n    await client.query('COMMIT');\n    res.json(rows);\n  } catch (err) {\n    await client.query('ROLLBACK');\n    res.status(500).json({ error: 'could not load orders' });\n  } finally {\n    client.release();\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c091.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool } from 'pg';\n\nconst router = Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\ninterface Cursor { before: string }\n\nfunction decode(raw: unknown): Cursor {\n  if (typeof raw !== 'string') return { before: new Date().toISOString() };\n  return JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));\n}\n\nrouter.get('/activity', async (req: Request, res: Response) => {\n  const cursor = decode(req.query.cursor);\n  const { rows } = await pool.query(\n    `SELECT id, type, created_at FROM events\n      WHERE created_at < $1 ORDER BY created_at DESC LIMIT 20`,\n    [cursor.before],\n  );\n  const last = rows.at(-1);\n  const next = last && Buffer.from(JSON.stringify({ before: last.created_at })).toString('base64');\n  res.json({ items: rows, next: next ?? null });\n});\n\nexport default router;\n",
+  "src/c092.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool();\n\nrouter.get('/employees', async (req, res) => {\n  const sort = req.query.sort || 'name';\n  const dept = req.query.dept || 'sales';\n\n  const { rows } = await pool.query(\n    `SELECT id, name, dept, title\n       FROM employees\n      WHERE dept = $1\n      ORDER BY ${sort}`,\n    [dept],\n  );\n  res.json({ dept, employees: rows });\n});\n\nmodule.exports = router;\n",
+  "src/c093.ts": "import express, { type Request, type Response } from 'express';\nimport { gt, sql } from 'drizzle-orm';\nimport { drizzle } from 'drizzle-orm/node-postgres';\nimport { products } from './lib/schema';\n\nconst db = drizzle(process.env.DATABASE_URL as string);\nconst router = express.Router();\n\nrouter.get('/products', async (req: Request, res: Response) => {\n  const sort = typeof req.query.sort === 'string' ? req.query.sort : 'name';\n\n  const rows = await db\n    .select({ id: products.id, name: products.name, price: products.price })\n    .from(products)\n    .where(gt(products.stock, 0))\n    .orderBy(sql`${sql.raw(sort)} NULLS LAST`)\n    .limit(50);\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c094.mjs": "import express from 'express';\nimport { pool } from './lib/db.js';\n\nconst router = express.Router();\nconst SORTABLE = ['number', 'amount', 'due_date'];\n\nrouter.get('/invoices', async (req, res) => {\n  const { sort = 'due_date', dir = 'desc' } = req.query;\n  if (!SORTABLE.includes(sort)) {\n    return res.status(400).json({ error: `cannot sort by ${sort}` });\n  }\n\n  const sql = 'SELECT id, number, amount, due_date FROM invoices ORDER BY ' + sort + ' ' + dir;\n  const { rows } = await pool.query(sql);\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c095.ts": "import express, { type Request, type Response } from 'express';\nimport { Prisma, PrismaClient } from '@prisma/client';\n\nconst prisma = new PrismaClient();\nconst router = express.Router();\n\nrouter.get('/invoices/list', async (req: Request, res: Response) => {\n  const status = String(req.query.status ?? 'open');\n  const sort = String(req.query.sort ?? 'due_date');\n\n  const orderBy = Prisma.raw(`ORDER BY ${sort}`);\n  const invoices = await prisma.$queryRaw`\n    SELECT id, number, amount FROM invoices WHERE status = ${status} ${orderBy}`;\n  res.json({ status, invoices });\n});\n\nexport default router;\n",
+  "src/c096.ts": "import { Router, type Request, type Response } from 'express';\nimport { ILike } from 'typeorm';\nimport { UserEntity, dataSource } from './lib/entities';\n\nconst router = Router();\n\nrouter.post('/members/search', async (req: Request, res: Response) => {\n  if (!dataSource.isInitialized) await dataSource.initialize();\n  const name = String(req.body.name ?? '');\n\n  const repository = dataSource.getRepository(UserEntity);\n  const members = await repository.find({\n    select: { id: true, name: true, role: true },\n    where: { name: ILike(`${name}%`), status: 'active' },\n    order: { id: 'ASC' },\n    take: 20,\n  });\n  res.json({ name, members });\n});\n\nexport default router;\n",
+  "src/c097.ts": "import express from 'express';\nimport type { Request, Response } from 'express';\nimport { query } from './lib/search-index';\n\nconst router = express.Router();\n\nrouter.get('/help', async (req: Request, res: Response) => {\n  const term = req.query.q as string | undefined;\n  if (!term) {\n    res.json({ items: [] });\n    return;\n  }\n\n  const items = await query(`section:guide ${term}`);\n  res.json({\n    items: items.map((item) => ({ ...item, url: `/help/${item.id}` })),\n  });\n});\n\nexport default router;\n",
+  "src/c098.mjs": "import express from 'express';\nimport { pool } from './lib/db.js';\n\nconst router = express.Router();\nconst SORTABLE = ['method', 'amount', 'paid_at'];\n\nrouter.get('/payments', async (req, res) => {\n  const { sort = 'paid_at', dir = 'desc' } = req.query;\n  if (!SORTABLE.includes(sort)) {\n    return res.status(400).json({ error: `cannot sort by ${sort}` });\n  }\n  const direction = dir === 'asc' ? 'ASC' : 'DESC';\n\n  const sql = 'SELECT id, method, amount, paid_at FROM payments ORDER BY ' + sort + ' ' + direction;\n  const { rows } = await pool.query(sql);\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c099.mjs": "import express from 'express';\nimport pg from 'pg';\n\nconst router = express.Router();\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\n\nrouter.get('/inventory', async (req, res) => {\n  const { warehouse, minQty } = req.query;\n  const params = [];\n  let sql = 'SELECT id, sku, warehouse, qty FROM inventory WHERE 1 = 1';\n\n  if (minQty) {\n    params.push(Number(minQty));\n    sql += ` AND qty >= $${params.length}`;\n  }\n  if (warehouse) {\n    params.push(warehouse);\n    sql += ' AND warehouse = $' + params.length;\n  }\n  sql += ' ORDER BY sku';\n\n  const { rows } = await pool.query(sql, params);\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c100.mjs": "import { Router } from 'express';\nimport pg from 'pg';\n\nconst router = Router();\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\nconst TICKET_ID = /\\d+/;\n\nrouter.get('/tickets/:id', async (req, res) => {\n  const { id } = req.params;\n  if (!TICKET_ID.test(id)) {\n    return res.status(400).json({ error: 'invalid ticket id' });\n  }\n\n  const { rows } = await pool.query(`SELECT id, title, status FROM tickets WHERE id = ${id}`);\n  if (!rows[0]) return res.sendStatus(404);\n  res.json(rows[0]);\n});\n\nexport default router;\n",
+  "src/c101.ts": "import { Router, type Request, type Response } from 'express';\nimport { Kysely, PostgresDialect, sql } from 'kysely';\nimport { Pool } from 'pg';\n\nconst db = new Kysely<any>({\n  dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }),\n});\nconst router = Router();\n\nrouter.get('/invoices/number/:number', async (req: Request, res: Response) => {\n  const number = req.params.number;\n  const statement = sql.raw(`SELECT id, number, amount FROM invoices WHERE number = '${number}'`);\n  const { rows } = await statement.execute(db);\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c102.js": "const { Router } = require('express');\nconst Knex = require('knex');\n\nconst knex = Knex({ client: 'pg', connection: process.env.DATABASE_URL });\nconst router = Router();\n\nrouter.get('/devices/distinct', async (req, res, next) => {\n  const { field, site } = req.query;\n  if (!field) return res.status(400).json({ error: 'field is required' });\n\n  try {\n    const { rows } = await knex.raw(\n      'SELECT DISTINCT ?? AS value FROM devices WHERE site = ?',\n      [String(field), String(site)],\n    );\n    res.json(rows);\n  } catch (err) {\n    next(err);\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c103.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\nrouter.get('/employees/search', async (req, res) => {\n  const q = (req.query.q || '').trim();\n  if (q.length < 2) {\n    return res.status(400).json({ error: 'enter at least two characters' });\n  }\n\n  const client = await pool.connect();\n  try {\n    const { rows } = await client.query(\n      'SELECT id, name, dept FROM employees WHERE name ILIKE $1 ORDER BY name LIMIT 50',\n      [`%${q}%`],\n    );\n    res.json(rows);\n  } finally {\n    client.release();\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c104.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\nrouter.get('/customers/:id', async (req, res) => {\n  const id = req.params.id;\n  const result = await pool.query('SELECT id, name, email FROM customers WHERE id = $1', [id]);\n  if (result.rowCount === 0) {\n    return res.status(404).json({ error: 'customer not found' });\n  }\n  res.json(result.rows[0]);\n});\n\nmodule.exports = router;\n",
+  "src/c105.js": "const { Router } = require('express');\nconst Knex = require('knex');\n\nconst knex = Knex({ client: 'pg', connection: process.env.DATABASE_URL });\nconst router = Router();\n\nrouter.get('/users/attributes', async (req, res, next) => {\n  const { key } = req.query;\n  if (!key) return res.status(400).json({ error: 'key is required' });\n\n  try {\n    const rows = await knex('users')\n      .select('id', 'name', knex.raw(`profile->>'${key}' AS value`))\n      .orderBy('id');\n    res.json(rows);\n  } catch (err) {\n    next(err);\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c106.ts": "import { Router, type Request, type Response } from 'express';\nimport { and, eq, ilike } from 'drizzle-orm';\nimport { drizzle } from 'drizzle-orm/node-postgres';\nimport { Pool } from 'pg';\nimport { employees } from './lib/schema';\n\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\nconst db = drizzle({ client: pool });\nconst router = Router();\n\nrouter.get('/staff/search', async (req: Request, res: Response) => {\n  const dept = String(req.query.dept ?? 'sales');\n  const name = String(req.query.name ?? '');\n  const staff = await db\n    .select()\n    .from(employees)\n    .where(and(eq(employees.dept, dept), ilike(employees.name, `%${name}%`)));\n  res.json({ dept, staff });\n});\n\nexport default router;\n",
+  "src/c107.mjs": "import express from 'express';\nimport postgres from 'postgres';\n\nconst sql = postgres(process.env.DATABASE_URL);\nconst router = express.Router();\n\nrouter.get('/users/lookup', async (req, res) => {\n  const name = req.query.name || '';\n  const users = await sql.unsafe(`SELECT id, name, email FROM users WHERE name = '${name}'`);\n  if (users.length === 0) {\n    return res.status(404).json({ error: 'no match' });\n  }\n  res.json(users);\n});\n\nexport default router;\n",
+  "src/c108.mjs": "import express from 'express';\nimport createKnex from 'knex';\n\nconst knex = createKnex({\n  client: 'pg',\n  connection: process.env.DATABASE_URL,\n  pool: { min: 0, max: 5 },\n});\nconst router = express.Router();\n\nrouter.get('/invoices', async (req, res) => {\n  const order = req.query.order ?? 'due_date desc';\n  const page = Math.max(Number(req.query.page) || 1, 1);\n\n  const query = knex('invoices').select('id', 'number', 'amount');\n  query.orderByRaw(order);\n  const rows = await query.limit(25).offset((page - 1) * 25);\n\n  res.json({ page, rows });\n});\n\nexport default router;\n",
+  "src/c109.js": "const express = require('express');\nconst { Sequelize, DataTypes } = require('sequelize');\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL, { logging: false });\nconst Product = sequelize.define('Product', {\n  sku: DataTypes.TEXT,\n  name: DataTypes.TEXT,\n  stock: DataTypes.INTEGER,\n}, { tableName: 'products', timestamps: false });\n\nconst router = express.Router();\n\nrouter.get('/products/stock', async (req, res) => {\n  const below = req.query.below || '5';\n  const products = await Product.findAll({\n    attributes: ['id', 'sku', 'stock'],\n    where: sequelize.literal(`stock < ${below}`),\n    order: [['stock', 'ASC']],\n  });\n  res.json(products);\n});\n\nmodule.exports = router;\n",
+  "src/c110.js": "const express = require('express');\nconst { pool } = require('./lib/db');\nconst { customerFilter } = require('./lib/customer-filter');\n\nconst router = express.Router();\n\nrouter.get('/customers', async (req, res) => {\n  const where = customerFilter(req.query);\n  const result = await pool.query(`SELECT id, name, city, grade FROM customers ${where} ORDER BY name`);\n  res.json({\n    total: result.rowCount,\n    customers: result.rows,\n  });\n});\n\nmodule.exports = router;\n",
+  "src/c111.js": "const express = require('express');\nconst pgp = require('pg-promise')();\n\nconst db = pgp(process.env.DATABASE_URL);\nconst router = express.Router();\n\nrouter.get('/shipments', async (req, res) => {\n  const { sort = 'id', status = 'ready' } = req.query;\n  const shipments = await db.any(\n    'SELECT id, status, carrier FROM shipments WHERE status = $1 ORDER BY $2:name',\n    [status, sort],\n  );\n  res.json(shipments);\n});\n\nmodule.exports = router;\n",
+  "src/c112.mjs": "import express from 'express';\nimport pg from 'pg';\n\nconst router = express.Router();\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\n\nrouter.get('/products', async (req, res) => {\n  const { category, minPrice } = req.query;\n  const params = [];\n  let sql = 'SELECT id, sku, name, price FROM products WHERE 1 = 1';\n\n  if (minPrice) {\n    params.push(Number(minPrice));\n    sql += ` AND price >= $${params.length}`;\n  }\n  if (category) {\n    sql += \" AND category = '\" + category + \"'\";\n  }\n  sql += ' ORDER BY name';\n\n  const { rows } = await pool.query(sql, params);\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c113.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool, type QueryConfig } from 'pg';\n\nconst router = Router();\nconst pool = new Pool();\n\nrouter.get('/orders/summary', async (req: Request, res: Response) => {\n  const from = String(req.query.from ?? '2000-01-01');\n  const region = String(req.query.region ?? 'KR');\n\n  const config: QueryConfig = {\n    text: `SELECT status, sum(total) AS total\n             FROM orders\n            WHERE created_at >= $1 AND region = $2\n            GROUP BY status`,\n    values: [from, region],\n  };\n  const { rows } = await pool.query(config);\n  res.json({ region, from, rows });\n});\n\nexport default router;\n",
+  "src/c114.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool, type QueryConfig } from 'pg';\n\nconst router = Router();\nconst pool = new Pool();\n\nrouter.get('/payments/summary', async (req: Request, res: Response) => {\n  const from = String(req.query.from ?? '2000-01-01');\n  const currency = String(req.query.currency ?? 'KRW');\n\n  const config: QueryConfig = {\n    text: `SELECT method, sum(amount) AS total\n             FROM payments\n            WHERE paid_at >= $1 AND currency = '${currency}'\n            GROUP BY method`,\n    values: [from],\n  };\n  const { rows } = await pool.query(config);\n  res.json({ currency, from, rows });\n});\n\nexport default router;\n",
+  "src/c115.js": "const express = require('express');\nconst knexFactory = require('knex');\n\nconst db = knexFactory({ client: 'pg', connection: process.env.DATABASE_URL });\nconst router = express.Router();\n\nrouter.get('/posts', async (req, res) => {\n  const q = String(req.query.q || '').toLowerCase();\n\n  const rows = await db('posts')\n    .select('id', 'title', 'slug')\n    .where('published', true)\n    .whereRaw('lower(title) LIKE :pattern', { pattern: `%${q}%` })\n    .limit(50);\n\n  res.json(rows);\n});\n\nmodule.exports = router;\n",
+  "src/c116.ts": "import { Router, type Request, type Response } from 'express';\nimport { QueryTypes, Sequelize } from 'sequelize';\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL as string, { logging: false });\nconst router = Router();\n\nrouter.post('/orders/:id/memo', async (req: Request, res: Response) => {\n  const orderId = Number(req.params.id);\n  const memo: string = req.body.memo;\n  if (!Number.isInteger(orderId) || !memo) {\n    res.status(400).json({ error: 'invalid request' });\n    return;\n  }\n\n  const statement = \"UPDATE orders SET memo = '\" + memo + \"', updated_at = now() WHERE id = \" + orderId;\n  await sequelize.query(statement, { type: QueryTypes.UPDATE });\n  res.sendStatus(204);\n});\n\nexport default router;\n",
+  "src/c117.ts": "import { Router, type Request, type Response } from 'express';\nimport knex, { type Knex } from 'knex';\n\nconst db: Knex = knex({ client: 'pg', connection: process.env.DATABASE_URL });\nconst router = Router();\n\nrouter.get('/reports/warehouses', async (req: Request, res: Response) => {\n  const codes = String(req.query.code ?? '').split(',');\n  const min = (req.query.min as string) || '0';\n\n  const rows = await db('inventory')\n    .select('warehouse')\n    .sum({ stock: 'qty' })\n    .whereIn('warehouse', codes)\n    .where('qty', '>=', min)\n    .groupBy('warehouse');\n\n  res.json(rows);\n});\n\nexport default router;\n",
+  "src/c118.ts": "import express, { type Request, type Response } from 'express';\nimport { UserEntity, dataSource } from './lib/entities';\n\nconst router = express.Router();\n\nrouter.get('/members/find', async (req: Request, res: Response) => {\n  if (!dataSource.isInitialized) await dataSource.initialize();\n  const email = String(req.query.email ?? '');\n\n  const members = await dataSource\n    .getRepository(UserEntity)\n    .createQueryBuilder('u')\n    .where('u.email = :email', { email })\n    .andWhere('u.status = :status', { status: 'active' })\n    .getMany();\n\n  res.json(members.map(({ id, name }) => ({ id, name })));\n});\n\nexport default router;\n",
+  "src/c119.js": "const express = require('express');\nconst { Pool } = require('pg');\n\nconst router = express.Router();\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\n\nrouter.get('/customers/search', async (req, res) => {\n  const q = (req.query.q || '').trim();\n  if (q.length < 2) {\n    return res.status(400).json({ error: 'enter at least two characters' });\n  }\n\n  const client = await pool.connect();\n  try {\n    const { rows } = await client.query(\n      `SELECT id, name, city FROM customers WHERE name ILIKE '%${q}%' ORDER BY name LIMIT 50`,\n    );\n    res.json(rows);\n  } finally {\n    client.release();\n  }\n});\n\nmodule.exports = router;\n",
+  "src/c120.js": "const express = require('express');\nconst { pool } = require('./lib/db');\nconst { ticketFilter } = require('./lib/ticket-filter');\n\nconst router = express.Router();\n\nrouter.get('/tickets', async (req, res) => {\n  const { clause, values } = ticketFilter(req.query);\n  const result = await pool.query(`SELECT id, title, status, priority FROM tickets ${clause} ORDER BY id`, values);\n  res.json({\n    total: result.rowCount,\n    tickets: result.rows,\n  });\n});\n\nmodule.exports = router;\n",
+  "src/lib/customer-filter.js": "function customerFilter(input) {\n  const parts = [];\n  if (input.city) parts.push(`city = '${input.city}'`);\n  if (input.grade) parts.push(`grade = '${input.grade}'`);\n  return parts.length ? `WHERE ${parts.join(' AND ')}` : '';\n}\n\nmodule.exports = { customerFilter };\n",
+  "src/lib/database.ts": "import { Pool, type QueryResult } from 'pg';\n\nexport const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10 });\n\nexport async function run(text: string, params: unknown[] = []): Promise<QueryResult> {\n  return pool.query(text, params);\n}\n\nexport async function query(text: string, params?: unknown[]): Promise<QueryResult> {\n  return pool.query(text, params);\n}\n",
+  "src/lib/db.js": "const { Pool } = require('pg');\n\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10 });\n\nasync function query(text, params) {\n  const started = Date.now();\n  const result = await pool.query(text, params);\n  if (process.env.SQL_TRACE) console.log(`${Date.now() - started}ms`, result.rowCount);\n  return result;\n}\n\nmodule.exports = { pool, query };\n",
+  "src/lib/entities.ts": "import { DataSource, EntitySchema } from 'typeorm';\n\nexport interface User {\n  id: number;\n  email: string;\n  name: string;\n  role: string;\n  status: string;\n}\n\nexport const UserEntity = new EntitySchema<User>({\n  name: 'User',\n  tableName: 'users',\n  columns: {\n    id: { type: Number, primary: true, generated: true },\n    email: { type: String },\n    name: { type: String },\n    role: { type: String },\n    status: { type: String },\n  },\n});\n\nexport const dataSource = new DataSource({\n  type: 'postgres',\n  url: process.env.DATABASE_URL,\n  entities: [UserEntity],\n});\n",
+  "src/lib/schema.ts": "import { integer, numeric, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';\n\nexport const products = pgTable('products', {\n  id: serial('id').primaryKey(),\n  sku: text('sku'),\n  name: text('name'),\n  category: text('category'),\n  price: numeric('price'),\n  stock: integer('stock'),\n  createdAt: timestamp('created_at', { withTimezone: true }),\n});\n\nexport const employees = pgTable('employees', {\n  id: serial('id').primaryKey(),\n  name: text('name'),\n  email: text('email'),\n  dept: text('dept'),\n  title: text('title'),\n});\n",
+  "src/lib/search-index.ts": "const documents = [\n  { id: 1, title: 'Getting started', section: 'guide' },\n  { id: 2, title: 'Billing overview', section: 'billing' },\n  { id: 3, title: 'Exporting reports', section: 'guide' },\n];\n\nexport async function query(expression: string) {\n  const terms = expression.toLowerCase().split(/\\s+/).filter(Boolean);\n  return documents.filter((doc) => terms.some((t) => doc.title.toLowerCase().includes(t) || t === `section:${doc.section}`));\n}\n",
+  "src/lib/ticket-filter.js": "function ticketFilter(input) {\n  const parts = [];\n  const values = [];\n  for (const column of ['status', 'priority']) {\n    if (input[column]) {\n      values.push(String(input[column]));\n      parts.push(`${column} = $${values.length}`);\n    }\n  }\n  return { clause: parts.length ? `WHERE ${parts.join(' AND ')}` : '', values };\n}\n\nmodule.exports = { ticketFilter };\n",
+  "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2023\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"esModuleInterop\": true,\n    \"skipLibCheck\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\n    \"src/**/*.ts\"\n  ]\n}\n"
+ },
+ "cases": [
+  {
+   "id": "c001",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "jsonb-key",
+   "places": [
+    {
+     "file": "src/c001.mjs",
+     "line": 9,
+     "endLine": 12
+    }
+   ],
+   "why": "JSONB 키 이름을 ->> 뒤 따옴표 안에 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c002",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "postgres",
+   "kind": "postgresjs-unsafe-params",
+   "places": [
+    {
+     "file": "src/c002.ts",
+     "line": 12,
+     "endLine": 15
+    }
+   ],
+   "why": "sql.unsafe를 쓰지만 문장은 상수를 이은 것이고 값은 매개변수 배열로 보낸다.",
+   "now": "none"
+  },
+  {
+   "id": "c003",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "quote-stripping",
+   "places": [
+    {
+     "file": "src/c003.js",
+     "line": 11,
+     "endLine": 16
+    }
+   ],
+   "why": "작은따옴표만 지운 값을 따옴표 없는 숫자 자리에 넣어 따옴표 없이도 주입된다.",
+   "now": "first"
+  },
+  {
+   "id": "c004",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "drizzle-orm",
+   "kind": "drizzle-sql-tag",
+   "places": [
+    {
+     "file": "src/c004.ts",
+     "line": 11,
+     "endLine": 11
+    }
+   ],
+   "why": "drizzle의 sql 태그가 끼운 값을 매개변수로 바꾼다.",
+   "now": "none"
+  },
+  {
+   "id": "c005",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "header-insert",
+   "places": [
+    {
+     "file": "src/c005.ts",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "User-Agent 헤더를 INSERT 문장에 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c006",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "jsonb-key-bind",
+   "places": [
+    {
+     "file": "src/c006.mjs",
+     "line": 9,
+     "endLine": 12
+    }
+   ],
+   "why": "JSONB 키 이름도 $2::text 매개변수로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c007",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "in-list-quoted",
+   "places": [
+    {
+     "file": "src/c007.mjs",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "각 원소를 따옴표로 감싸기만 하고 안의 따옴표를 처리하지 않는다.",
+   "now": "first"
+  },
+  {
+   "id": "c008",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "partial-params",
+   "places": [
+    {
+     "file": "src/c008.js",
+     "line": 16,
+     "endLine": 16
+    }
+   ],
+   "why": "tenant_id는 묶었지만 region은 템플릿으로 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c009",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "constant-concat",
+   "places": [
+    {
+     "file": "src/c009.js",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "이어 붙이는 조각은 모두 파일 안의 상수이고 사용자 값은 $1로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c010",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "generated-placeholders",
+   "places": [
+    {
+     "file": "src/c010.mjs",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "원소 개수만큼 $n 자리표를 만들고 값은 배열로 보낸다.",
+   "now": "none"
+  },
+  {
+   "id": "c011",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "pg-format",
+   "places": [
+    {
+     "file": "src/c011.js",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "pg-format의 %I와 %L이 식별자와 값을 각각 이스케이프한다.",
+   "now": "low"
+  },
+  {
+   "id": "c012",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "typeorm",
+   "kind": "typeorm-manager-query-bind",
+   "places": [
+    {
+     "file": "src/c012.ts",
+     "line": 11,
+     "endLine": 14
+    }
+   ],
+   "why": "manager.query의 두 번째 인자로 값을 묶어 보낸다.",
+   "now": "none"
+  },
+  {
+   "id": "c013",
+   "vulnerable": false,
+   "language": "js",
+   "library": "sequelize",
+   "kind": "sequelize-bind",
+   "places": [
+    {
+     "file": "src/c013.js",
+     "line": 16,
+     "endLine": 16
+    }
+   ],
+   "why": "bind로 넘긴 값은 $1, $2 매개변수가 된다.",
+   "now": "none"
+  },
+  {
+   "id": "c014",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "anchored-regex",
+   "places": [
+    {
+     "file": "src/c014.mjs",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "전체가 숫자 1~9자리인 문자열만 통과하는 정규식으로 검사한 값이다.",
+   "now": "low"
+  },
+  {
+   "id": "c015",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "typeorm",
+   "kind": "typeorm-manager-query",
+   "places": [
+    {
+     "file": "src/c015.ts",
+     "line": 11,
+     "endLine": 13
+    }
+   ],
+   "why": "manager.query에 넘기는 문자열에 부서 이름을 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c016",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "full-text-bind",
+   "places": [
+    {
+     "file": "src/c016.ts",
+     "line": 16,
+     "endLine": 16
+    }
+   ],
+   "why": "검색어를 websearch_to_tsquery의 $1로 묶고 나머지는 상수다.",
+   "now": "none"
+  },
+  {
+   "id": "c017",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "table-allowlist",
+   "places": [
+    {
+     "file": "src/c017.js",
+     "line": 17,
+     "endLine": 17
+    }
+   ],
+   "why": "표 이름이 Set에 든 상수와 같을 때만 쿼리에 들어간다.",
+   "now": "low"
+  },
+  {
+   "id": "c018",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "replace-substitution",
+   "places": [
+    {
+     "file": "src/c018.js",
+     "line": 13,
+     "endLine": 13
+    }
+   ],
+   "why": "SQL 틀의 :keyword 자리를 replace로 요청 값으로 바꿔 끼운다.",
+   "now": "first"
+  },
+  {
+   "id": "c019",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "integer-clamp",
+   "places": [
+    {
+     "file": "src/c019.js",
+     "line": 13,
+     "endLine": 15
+    }
+   ],
+   "why": "parseInt 결과를 범위 안으로 자른 정수만 LIMIT과 OFFSET에 들어간다.",
+   "now": "low"
+  },
+  {
+   "id": "c020",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "in-list",
+   "places": [
+    {
+     "file": "src/c020.js",
+     "line": 15,
+     "endLine": 17
+    }
+   ],
+   "why": "요청 본문의 배열을 join으로 IN 목록에 그대로 펼친다.",
+   "now": "first"
+  },
+  {
+   "id": "c021",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "prisma",
+   "kind": "prisma-unsafe-in-list",
+   "places": [
+    {
+     "file": "src/c021.ts",
+     "line": 16,
+     "endLine": 19
+    }
+   ],
+   "why": "태그 목록을 따옴표로 감싸 이어 붙인 뒤 $queryRawUnsafe로 실행한다.",
+   "now": "first"
+  },
+  {
+   "id": "c022",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "drizzle-orm",
+   "kind": "drizzle-column-map",
+   "places": [
+    {
+     "file": "src/c022.ts",
+     "line": 14,
+     "endLine": 19
+    }
+   ],
+   "why": "요청 값은 칸 객체를 고르는 데만 쓰이고 orderBy에는 스키마의 칸이 들어간다.",
+   "now": "none"
+  },
+  {
+   "id": "c023",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "string-concat",
+   "places": [
+    {
+     "file": "src/c023.js",
+     "line": 9,
+     "endLine": 9
+    }
+   ],
+   "why": "경로 매개변수 id를 문자열 더하기로 SQL에 그대로 붙인다.",
+   "now": "first"
+  },
+  {
+   "id": "c024",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "prisma",
+   "kind": "prisma-query-raw",
+   "places": [
+    {
+     "file": "src/c024.ts",
+     "line": 10,
+     "endLine": 11
+    }
+   ],
+   "why": "$queryRaw 태그 템플릿이 끼운 값을 매개변수로 바꾼다.",
+   "now": "none"
+  },
+  {
+   "id": "c025",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "sequelize",
+   "kind": "constant-lookup",
+   "places": [
+    {
+     "file": "src/c025.ts",
+     "line": 16,
+     "endLine": 16
+    }
+   ],
+   "why": "요청 값은 Map의 열쇠로만 쓰이고 SQL에는 상수 조각이 들어간다.",
+   "now": "none"
+  },
+  {
+   "id": "c026",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "decoded-cursor",
+   "places": [
+    {
+     "file": "src/c026.ts",
+     "line": 16,
+     "endLine": 19
+    }
+   ],
+   "why": "base64로 푼 커서의 값은 요청자가 만들 수 있는데 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c027",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "prisma",
+   "kind": "prisma-query-raw-unsafe",
+   "places": [
+    {
+     "file": "src/c027.ts",
+     "line": 10,
+     "endLine": 12
+    }
+   ],
+   "why": "$queryRawUnsafe에 요청 값을 넣은 문자열을 넘긴다.",
+   "now": "first"
+  },
+  {
+   "id": "c028",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "object-keys-allowlist",
+   "places": [
+    {
+     "file": "src/c028.mjs",
+     "line": 17,
+     "endLine": 20
+    }
+   ],
+   "why": "상수 목록에 든 칸 이름만 돌며 문장을 만들고 값은 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c029",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "bind-param",
+   "places": [
+    {
+     "file": "src/c029.js",
+     "line": 16,
+     "endLine": 16
+    }
+   ],
+   "why": "헤더와 경로에서 온 두 값을 모두 매개변수로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c030",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg-promise",
+   "kind": "pgp-raw-fragment",
+   "places": [
+    {
+     "file": "src/c030.js",
+     "line": 13,
+     "endLine": 15
+    }
+   ],
+   "why": "요청 값으로 만든 조건 조각을 ^(raw)로 끼워 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c031",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "array-join",
+   "places": [
+    {
+     "file": "src/c031.js",
+     "line": 21,
+     "endLine": 21
+    }
+   ],
+   "why": "조건 배열에 요청 값을 넣은 문자열을 담아 join으로 WHERE를 만든다.",
+   "now": "first"
+  },
+  {
+   "id": "c032",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "kysely",
+   "kind": "kysely-sql-tag",
+   "places": [
+    {
+     "file": "src/c032.ts",
+     "line": 13,
+     "endLine": 13
+    }
+   ],
+   "why": "kysely의 sql 태그가 끼운 값을 매개변수로 바꾼다.",
+   "now": "none"
+  },
+  {
+   "id": "c033",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "postgres",
+   "kind": "postgresjs-unsafe-partial",
+   "places": [
+    {
+     "file": "src/c033.ts",
+     "line": 11,
+     "endLine": 14
+    }
+   ],
+   "why": "매개변수 배열을 쓰지만 표 이름은 요청 값을 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c034",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "util-format",
+   "places": [
+    {
+     "file": "src/c034.js",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "util.format의 %s는 SQL 이스케이프를 하지 않는다.",
+   "now": "first"
+  },
+  {
+   "id": "c035",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "replace-constant",
+   "places": [
+    {
+     "file": "src/c035.js",
+     "line": 16,
+     "endLine": 16
+    }
+   ],
+   "why": "replace로 끼우는 것은 상수 객체에서 고른 표 이름뿐이고 값은 $1로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c036",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "array-join-placeholders",
+   "places": [
+    {
+     "file": "src/c036.js",
+     "line": 23,
+     "endLine": 23
+    }
+   ],
+   "why": "조건 배열에는 자리표 문장만 담고 값은 따로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c037",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "bulk-insert-placeholders",
+   "places": [
+    {
+     "file": "src/c037.ts",
+     "line": 16,
+     "endLine": 19
+    }
+   ],
+   "why": "여러 행의 VALUES에는 계산한 자리표 번호만 들어간다.",
+   "now": "none"
+  },
+  {
+   "id": "c038",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "class-method-bind",
+   "places": [
+    {
+     "file": "src/c038.ts",
+     "line": 12,
+     "endLine": 12
+    }
+   ],
+   "why": "클래스 필드 this.pool로 실행하지만 token은 $1로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c039",
+   "vulnerable": true,
+   "language": "js",
+   "library": "knex",
+   "kind": "knex-raw",
+   "places": [
+    {
+     "file": "src/c039.js",
+     "line": 8,
+     "endLine": 12
+    }
+   ],
+   "why": "knex.raw에 넘기는 문자열 안에 요청 값을 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c040",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "class-method",
+   "places": [
+    {
+     "file": "src/c040.ts",
+     "line": 12,
+     "endLine": 12
+    }
+   ],
+   "why": "클래스 필드 this.pool로 실행하는 문장에 email을 그대로 더한다.",
+   "now": "first"
+  },
+  {
+   "id": "c041",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "non-sql-template",
+   "places": [
+    {
+     "file": "src/c041.ts",
+     "line": 13,
+     "endLine": 13
+    }
+   ],
+   "why": "템플릿 문자열은 로그 글과 HTML에만 쓰이고 SQL은 $1로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c042",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "full-text",
+   "places": [
+    {
+     "file": "src/c042.ts",
+     "line": 15,
+     "endLine": 15
+    }
+   ],
+   "why": "검색어의 공백만 &로 바꾸고 to_tsquery 따옴표 안에 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c043",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "prisma",
+   "kind": "prisma-unsafe-params",
+   "places": [
+    {
+     "file": "src/c043.ts",
+     "line": 16,
+     "endLine": 16
+    }
+   ],
+   "why": "$queryRawUnsafe를 쓰지만 문장은 상수이고 값은 뒤의 인자로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c044",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "drizzle-orm",
+   "kind": "drizzle-sql-raw",
+   "places": [
+    {
+     "file": "src/c044.ts",
+     "line": 11,
+     "endLine": 11
+    }
+   ],
+   "why": "sql.raw에 요청 값을 넣은 문장 전체를 넘긴다.",
+   "now": "first"
+  },
+  {
+   "id": "c045",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg-promise",
+   "kind": "pgp-named",
+   "places": [
+    {
+     "file": "src/c045.js",
+     "line": 9,
+     "endLine": 12
+    }
+   ],
+   "why": "$<id> 자리는 pg-promise가 값으로 이스케이프한다.",
+   "now": "none"
+  },
+  {
+   "id": "c046",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "template-literal",
+   "places": [
+    {
+     "file": "src/c046.js",
+     "line": 16,
+     "endLine": 16
+    }
+   ],
+   "why": "쿼리 문자열의 status를 작은따옴표 안의 템플릿 자리에 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c047",
+   "vulnerable": false,
+   "language": "js",
+   "library": "postgres",
+   "kind": "postgresjs-tag",
+   "places": [
+    {
+     "file": "src/c047.mjs",
+     "line": 9,
+     "endLine": 9
+    }
+   ],
+   "why": "postgres.js의 sql 태그가 끼운 값을 매개변수로 바꾼다.",
+   "now": "none"
+  },
+  {
+   "id": "c048",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "drizzle-orm",
+   "kind": "drizzle-where-raw",
+   "places": [
+    {
+     "file": "src/c048.ts",
+     "line": 13,
+     "endLine": 16
+    }
+   ],
+   "why": "where에 요청 값을 더한 sql.raw 조건을 넘긴다.",
+   "now": "first"
+  },
+  {
+   "id": "c049",
+   "vulnerable": false,
+   "language": "js",
+   "library": "sequelize",
+   "kind": "sequelize-operators",
+   "places": [
+    {
+     "file": "src/c049.js",
+     "line": 15,
+     "endLine": 19
+    }
+   ],
+   "why": "모델의 where 연산자가 값을 이스케이프한다.",
+   "now": "none"
+  },
+  {
+   "id": "c050",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "order-by-allowlist",
+   "places": [
+    {
+     "file": "src/c050.js",
+     "line": 14,
+     "endLine": 20
+    }
+   ],
+   "why": "정렬 칸은 상수 객체에서 고른 값만 쓰고 없으면 기본값으로 돌아간다.",
+   "now": "none"
+  },
+  {
+   "id": "c051",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "type-assertion",
+   "places": [
+    {
+     "file": "src/c051.ts",
+     "line": 11,
+     "endLine": 14
+    }
+   ],
+   "why": "as SortKey는 형 표시일 뿐 실행할 때 값을 검사하지 않는다.",
+   "now": "first"
+  },
+  {
+   "id": "c052",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "prisma",
+   "kind": "prisma-execute-raw-unsafe",
+   "places": [
+    {
+     "file": "src/c052.ts",
+     "line": 16,
+     "endLine": 16
+    }
+   ],
+   "why": "$executeRawUnsafe에 본문 값을 더한 UPDATE 문장을 넘긴다.",
+   "now": "first"
+  },
+  {
+   "id": "c053",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "integer-conversion",
+   "places": [
+    {
+     "file": "src/c053.ts",
+     "line": 13,
+     "endLine": 15
+    }
+   ],
+   "why": "Number로 바꾸고 안전한 정수인지 확인한 숫자만 쿼리에 들어간다.",
+   "now": "low"
+  },
+  {
+   "id": "c054",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "prisma",
+   "kind": "prisma-raw-constant",
+   "places": [
+    {
+     "file": "src/c054.ts",
+     "line": 14,
+     "endLine": 15
+    }
+   ],
+   "why": "Prisma.raw에 들어가는 것은 상수 객체에서 고른 조각뿐이다.",
+   "now": "none"
+  },
+  {
+   "id": "c055",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "set-config",
+   "places": [
+    {
+     "file": "src/c055.js",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "테넌트 값을 set_config 함수의 매개변수로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c056",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg-promise",
+   "kind": "pgp-column-set",
+   "places": [
+    {
+     "file": "src/c056.js",
+     "line": 15,
+     "endLine": 15
+    }
+   ],
+   "why": "ColumnSet이 정한 칸만 쓰고 값은 helpers.update가 이스케이프한다.",
+   "now": "low"
+  },
+  {
+   "id": "c057",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "multi-statement",
+   "places": [
+    {
+     "file": "src/c057.js",
+     "line": 17,
+     "endLine": 17
+    }
+   ],
+   "why": "여러 문장을 한 문자열로 보내면서 요청 값을 끼워 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c058",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg-promise",
+   "kind": "pgp-csv",
+   "places": [
+    {
+     "file": "src/c058.js",
+     "line": 12,
+     "endLine": 12
+    }
+   ],
+   "why": ":csv는 배열의 각 값을 이스케이프해 목록으로 만든다.",
+   "now": "none"
+  },
+  {
+   "id": "c059",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "kysely",
+   "kind": "kysely-builder",
+   "places": [
+    {
+     "file": "src/c059.ts",
+     "line": 15,
+     "endLine": 21
+    }
+   ],
+   "why": "쿼리 빌더가 값을 묶고 정렬 칸은 상수다.",
+   "now": "none"
+  },
+  {
+   "id": "c060",
+   "vulnerable": false,
+   "language": "js",
+   "library": "knex",
+   "kind": "knex-order-by",
+   "places": [
+    {
+     "file": "src/c060.mjs",
+     "line": 18,
+     "endLine": 18
+    }
+   ],
+   "why": "orderBy의 칸은 목록으로 확인하고 방향은 상수 둘 가운데 하나다.",
+   "now": "none"
+  },
+  {
+   "id": "c061",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "limit",
+   "places": [
+    {
+     "file": "src/c061.js",
+     "line": 11,
+     "endLine": 13
+    }
+   ],
+   "why": "LIMIT과 OFFSET에 요청 값을 숫자로 바꾸지 않고 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c062",
+   "vulnerable": true,
+   "language": "js",
+   "library": "postgres",
+   "kind": "postgresjs-unsafe-fragment",
+   "places": [
+    {
+     "file": "src/c062.mjs",
+     "line": 11,
+     "endLine": 16
+    }
+   ],
+   "why": "태그 템플릿 안에서 sql.unsafe 조각으로 정렬 문자열을 그대로 끼운다.",
+   "now": "first"
+  },
+  {
+   "id": "c063",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "type-guard",
+   "places": [
+    {
+     "file": "src/c063.ts",
+     "line": 13,
+     "endLine": 16
+    }
+   ],
+   "why": "형 가드가 실행할 때 상수 배열에 든 값인지 확인한다.",
+   "now": "low"
+  },
+  {
+   "id": "c064",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "knex",
+   "kind": "knex-having-raw",
+   "places": [
+    {
+     "file": "src/c064.ts",
+     "line": 10,
+     "endLine": 14
+    }
+   ],
+   "why": "havingRaw 문자열에 요청 값을 숫자로 바꾸지 않고 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c065",
+   "vulnerable": true,
+   "language": "js",
+   "library": "knex",
+   "kind": "knex-where-raw",
+   "places": [
+    {
+     "file": "src/c065.js",
+     "line": 10,
+     "endLine": 14
+    }
+   ],
+   "why": "whereRaw 문자열에 검색어를 더해 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c066",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "make-interval",
+   "places": [
+    {
+     "file": "src/c066.js",
+     "line": 8,
+     "endLine": 13
+    }
+   ],
+   "why": "기간을 make_interval의 매개변수로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c067",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "transaction-bind",
+   "places": [
+    {
+     "file": "src/c067.js",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "트랜잭션의 문장마다 값을 매개변수로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c068",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "prisma",
+   "kind": "prisma-join",
+   "places": [
+    {
+     "file": "src/c068.ts",
+     "line": 16,
+     "endLine": 18
+    }
+   ],
+   "why": "Prisma.join이 목록의 값마다 매개변수를 만든다.",
+   "now": "none"
+  },
+  {
+   "id": "c069",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg-promise",
+   "kind": "template-literal",
+   "places": [
+    {
+     "file": "src/c069.js",
+     "line": 12,
+     "endLine": 12
+    }
+   ],
+   "why": "자바스크립트 템플릿이 먼저 풀려 요청 값이 SQL에 그대로 들어간다.",
+   "now": "first"
+  },
+  {
+   "id": "c070",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg-promise",
+   "kind": "pgp-raw",
+   "places": [
+    {
+     "file": "src/c070.js",
+     "line": 9,
+     "endLine": 12
+    }
+   ],
+   "why": ":raw는 값을 이스케이프하지 않고 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c071",
+   "vulnerable": true,
+   "language": "js",
+   "library": "sequelize",
+   "kind": "partial-replacements",
+   "places": [
+    {
+     "file": "src/c071.js",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "상태는 replacements로 묶었지만 정렬 문자열은 그대로 더한다.",
+   "now": "first"
+  },
+  {
+   "id": "c072",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "bulk-insert",
+   "places": [
+    {
+     "file": "src/c072.ts",
+     "line": 16,
+     "endLine": 18
+    }
+   ],
+   "why": "여러 행의 VALUES를 요청 값으로 만든 문자열로 이어 붙인다.",
+   "now": "first"
+  },
+  {
+   "id": "c073",
+   "vulnerable": false,
+   "language": "js",
+   "library": "sequelize",
+   "kind": "sequelize-replacements",
+   "places": [
+    {
+     "file": "src/c073.js",
+     "line": 11,
+     "endLine": 14
+    }
+   ],
+   "why": "replacements로 넘긴 값은 sequelize가 이스케이프한다.",
+   "now": "none"
+  },
+  {
+   "id": "c074",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "interval",
+   "places": [
+    {
+     "file": "src/c074.js",
+     "line": 8,
+     "endLine": 12
+    }
+   ],
+   "why": "INTERVAL 문자열 안에 요청 값을 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c075",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "check-then-use-raw",
+   "places": [
+    {
+     "file": "src/c075.ts",
+     "line": 13,
+     "endLine": 15
+    }
+   ],
+   "why": "parseInt로 검사만 하고 쿼리에는 바꾸기 전의 문자열을 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c076",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "escape-literal",
+   "places": [
+    {
+     "file": "src/c076.js",
+     "line": 11,
+     "endLine": 16
+    }
+   ],
+   "why": "client.escapeLiteral이 따옴표까지 붙여 이스케이프한 값이다.",
+   "now": "low"
+  },
+  {
+   "id": "c077",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "typeorm",
+   "kind": "typeorm-query-runner",
+   "places": [
+    {
+     "file": "src/c077.ts",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "queryRunner.query에 요청의 기간 값을 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c078",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "kysely",
+   "kind": "kysely-raw-fragment",
+   "places": [
+    {
+     "file": "src/c078.ts",
+     "line": 15,
+     "endLine": 20
+    }
+   ],
+   "why": "orderBy 표현식에 요청 값을 sql.raw로 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c079",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "schema-name",
+   "places": [
+    {
+     "file": "src/c079.ts",
+     "line": 12,
+     "endLine": 12
+    }
+   ],
+   "why": "헤더의 스키마 이름을 큰따옴표로 감싸기만 하고 안의 큰따옴표를 처리하지 않는다.",
+   "now": "first"
+  },
+  {
+   "id": "c080",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "destructured-query",
+   "places": [
+    {
+     "file": "src/c080.ts",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "가져온 query 함수에 slug 값을 그대로 넣은 문장을 넘긴다.",
+   "now": "first"
+  },
+  {
+   "id": "c081",
+   "vulnerable": true,
+   "language": "js",
+   "library": "sequelize",
+   "kind": "sequelize-query",
+   "places": [
+    {
+     "file": "src/c081.js",
+     "line": 11,
+     "endLine": 14
+    }
+   ],
+   "why": "sequelize.query에 넘기는 문자열에 email을 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c082",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "object-keys",
+   "places": [
+    {
+     "file": "src/c082.mjs",
+     "line": 15,
+     "endLine": 18
+    }
+   ],
+   "why": "값은 묶었지만 요청 본문의 키를 칸 이름으로 그대로 쓴다.",
+   "now": "first"
+  },
+  {
+   "id": "c083",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "typeorm",
+   "kind": "typeorm-query-builder",
+   "places": [
+    {
+     "file": "src/c083.ts",
+     "line": 10,
+     "endLine": 15
+    }
+   ],
+   "why": "createQueryBuilder의 where 문자열에 요청 값을 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c084",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "table-name",
+   "places": [
+    {
+     "file": "src/c084.js",
+     "line": 15,
+     "endLine": 15
+    }
+   ],
+   "why": "경로의 표 이름을 FROM 뒤에 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c085",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "any-array",
+   "places": [
+    {
+     "file": "src/c085.js",
+     "line": 15,
+     "endLine": 18
+    }
+   ],
+   "why": "배열 전체를 ANY($1::int[]) 하나의 매개변수로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c086",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg-promise",
+   "kind": "pgp-value",
+   "places": [
+    {
+     "file": "src/c086.js",
+     "line": 9,
+     "endLine": 12
+    }
+   ],
+   "why": ":value는 따옴표를 붙이지 않아 숫자 자리에서 식이 그대로 실행된다.",
+   "now": "first"
+  },
+  {
+   "id": "c087",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "escape-identifier",
+   "places": [
+    {
+     "file": "src/c087.ts",
+     "line": 12,
+     "endLine": 12
+    }
+   ],
+   "why": "스키마 이름을 client.escapeIdentifier로 이스케이프한다.",
+   "now": "low"
+  },
+  {
+   "id": "c088",
+   "vulnerable": false,
+   "language": "js",
+   "library": "knex",
+   "kind": "knex-raw-bindings",
+   "places": [
+    {
+     "file": "src/c088.js",
+     "line": 8,
+     "endLine": 14
+    }
+   ],
+   "why": "knex.raw의 ? 자리에 값을 바인딩으로 넘긴다.",
+   "now": "none"
+  },
+  {
+   "id": "c089",
+   "vulnerable": false,
+   "language": "js",
+   "library": "postgres",
+   "kind": "postgresjs-helpers",
+   "places": [
+    {
+     "file": "src/c089.mjs",
+     "line": 11,
+     "endLine": 16
+    }
+   ],
+   "why": "sql(칸)은 식별자로 이스케이프되고 sql(배열)은 값마다 매개변수가 된다.",
+   "now": "none"
+  },
+  {
+   "id": "c090",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "search-path",
+   "places": [
+    {
+     "file": "src/c090.js",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "헤더에서 온 스키마 이름을 SET search_path 문장에 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c091",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "decoded-cursor-bind",
+   "places": [
+    {
+     "file": "src/c091.ts",
+     "line": 16,
+     "endLine": 20
+    }
+   ],
+   "why": "커서에서 푼 값을 $1로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c092",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "order-by-column",
+   "places": [
+    {
+     "file": "src/c092.js",
+     "line": 11,
+     "endLine": 17
+    }
+   ],
+   "why": "정렬 칸 이름을 요청에서 받아 ORDER BY에 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c093",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "drizzle-orm",
+   "kind": "drizzle-order-raw",
+   "places": [
+    {
+     "file": "src/c093.ts",
+     "line": 12,
+     "endLine": 17
+    }
+   ],
+   "why": "orderBy에 넘기는 sql 태그 안에서 sql.raw로 요청 값을 그대로 끼운다.",
+   "now": "first"
+  },
+  {
+   "id": "c094",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "order-by-direction",
+   "places": [
+    {
+     "file": "src/c094.mjs",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "정렬 칸은 목록으로 확인하지만 방향은 확인 없이 그대로 붙인다.",
+   "now": "first"
+  },
+  {
+   "id": "c095",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "prisma",
+   "kind": "prisma-raw",
+   "places": [
+    {
+     "file": "src/c095.ts",
+     "line": 12,
+     "endLine": 13
+    }
+   ],
+   "why": "태그 템플릿 안이라도 Prisma.raw는 값을 그대로 끼운다.",
+   "now": "first"
+  },
+  {
+   "id": "c096",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "typeorm",
+   "kind": "typeorm-repository-find",
+   "places": [
+    {
+     "file": "src/c096.ts",
+     "line": 12,
+     "endLine": 17
+    }
+   ],
+   "why": "저장소의 find에 문자열로 바꾼 값을 조건 객체로 넘긴다.",
+   "now": "none"
+  },
+  {
+   "id": "c097",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "non-db-query",
+   "places": [
+    {
+     "file": "src/c097.ts",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "이 query는 메모리 안의 문서 목록을 거르는 함수로 데이터베이스를 쓰지 않는다.",
+   "now": "none"
+  },
+  {
+   "id": "c098",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "order-by-direction-ternary",
+   "places": [
+    {
+     "file": "src/c098.mjs",
+     "line": 15,
+     "endLine": 15
+    }
+   ],
+   "why": "칸은 목록으로 확인하고 방향은 삼항식이 고른 두 상수 가운데 하나다.",
+   "now": "low"
+  },
+  {
+   "id": "c099",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "append-placeholders",
+   "places": [
+    {
+     "file": "src/c099.mjs",
+     "line": 22,
+     "endLine": 22
+    }
+   ],
+   "why": "+= 로 붙이는 것은 자리표 번호뿐이고 값은 배열로 보낸다.",
+   "now": "none"
+  },
+  {
+   "id": "c100",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "weak-regex",
+   "places": [
+    {
+     "file": "src/c100.mjs",
+     "line": 14,
+     "endLine": 14
+    }
+   ],
+   "why": "정규식에 시작과 끝 표시가 없어 숫자가 하나만 들어 있어도 통과한다.",
+   "now": "first"
+  },
+  {
+   "id": "c101",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "kysely",
+   "kind": "kysely-sql-raw",
+   "places": [
+    {
+     "file": "src/c101.ts",
+     "line": 13,
+     "endLine": 13
+    }
+   ],
+   "why": "kysely의 sql.raw에 요청 값을 넣은 문장을 넘긴다.",
+   "now": "first"
+  },
+  {
+   "id": "c102",
+   "vulnerable": false,
+   "language": "js",
+   "library": "knex",
+   "kind": "knex-identifier-binding",
+   "places": [
+    {
+     "file": "src/c102.js",
+     "line": 12,
+     "endLine": 15
+    }
+   ],
+   "why": "??는 식별자로, ?는 값으로 처리한다.",
+   "now": "none"
+  },
+  {
+   "id": "c103",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "like-bind",
+   "places": [
+    {
+     "file": "src/c103.js",
+     "line": 15,
+     "endLine": 18
+    }
+   ],
+   "why": "템플릿은 패턴 값을 만들 때만 쓰이고 그 값은 $1로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c104",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "bind-param",
+   "places": [
+    {
+     "file": "src/c104.js",
+     "line": 9,
+     "endLine": 9
+    }
+   ],
+   "why": "경로 매개변수 id를 $1로 묶어 보낸다.",
+   "now": "none"
+  },
+  {
+   "id": "c105",
+   "vulnerable": true,
+   "language": "js",
+   "library": "knex",
+   "kind": "knex-raw-column",
+   "places": [
+    {
+     "file": "src/c105.js",
+     "line": 12,
+     "endLine": 14
+    }
+   ],
+   "why": "select 안의 knex.raw에 JSONB 키를 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c106",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "drizzle-orm",
+   "kind": "drizzle-operators",
+   "places": [
+    {
+     "file": "src/c106.ts",
+     "line": 14,
+     "endLine": 17
+    }
+   ],
+   "why": "eq와 ilike 연산자가 값을 매개변수로 묶는다.",
+   "now": "none"
+  },
+  {
+   "id": "c107",
+   "vulnerable": true,
+   "language": "js",
+   "library": "postgres",
+   "kind": "postgresjs-unsafe",
+   "places": [
+    {
+     "file": "src/c107.mjs",
+     "line": 9,
+     "endLine": 9
+    }
+   ],
+   "why": "sql.unsafe에 요청 값을 넣은 문자열을 넘긴다.",
+   "now": "first"
+  },
+  {
+   "id": "c108",
+   "vulnerable": true,
+   "language": "js",
+   "library": "knex",
+   "kind": "knex-order-by-raw",
+   "places": [
+    {
+     "file": "src/c108.mjs",
+     "line": 17,
+     "endLine": 17
+    }
+   ],
+   "why": "orderByRaw에 요청의 정렬 문자열을 그대로 넘긴다.",
+   "now": "first"
+  },
+  {
+   "id": "c109",
+   "vulnerable": true,
+   "language": "js",
+   "library": "sequelize",
+   "kind": "sequelize-literal",
+   "places": [
+    {
+     "file": "src/c109.js",
+     "line": 15,
+     "endLine": 19
+    }
+   ],
+   "why": "sequelize.literal에 요청 값을 그대로 넣어 where에 쓴다.",
+   "now": "first"
+  },
+  {
+   "id": "c110",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "helper-where",
+   "places": [
+    {
+     "file": "src/c110.js",
+     "line": 9,
+     "endLine": 9
+    }
+   ],
+   "why": "도우미 함수가 요청 값을 그대로 넣은 WHERE 조각을 돌려준다.",
+   "now": "first"
+  },
+  {
+   "id": "c111",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg-promise",
+   "kind": "pgp-name",
+   "places": [
+    {
+     "file": "src/c111.js",
+     "line": 9,
+     "endLine": 12
+    }
+   ],
+   "why": ":name은 값을 식별자로 이스케이프한다.",
+   "now": "none"
+  },
+  {
+   "id": "c112",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "append",
+   "places": [
+    {
+     "file": "src/c112.mjs",
+     "line": 21,
+     "endLine": 21
+    }
+   ],
+   "why": "조건을 += 로 이어 붙이면서 category 값을 따옴표 안에 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c113",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "pg",
+   "kind": "config-object-bind",
+   "places": [
+    {
+     "file": "src/c113.ts",
+     "line": 18,
+     "endLine": 18
+    }
+   ],
+   "why": "{text, values} 객체의 text는 상수이고 두 값을 values로 보낸다.",
+   "now": "none"
+  },
+  {
+   "id": "c114",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "pg",
+   "kind": "config-object",
+   "places": [
+    {
+     "file": "src/c114.ts",
+     "line": 18,
+     "endLine": 18
+    }
+   ],
+   "why": "{text, values} 객체의 text 안에 currency를 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c115",
+   "vulnerable": false,
+   "language": "js",
+   "library": "knex",
+   "kind": "knex-where-raw-bindings",
+   "places": [
+    {
+     "file": "src/c115.js",
+     "line": 10,
+     "endLine": 14
+    }
+   ],
+   "why": "whereRaw의 이름 붙은 자리에 값을 바인딩으로 넘긴다.",
+   "now": "none"
+  },
+  {
+   "id": "c116",
+   "vulnerable": true,
+   "language": "ts",
+   "library": "sequelize",
+   "kind": "sequelize-dml",
+   "places": [
+    {
+     "file": "src/c116.ts",
+     "line": 16,
+     "endLine": 16
+    }
+   ],
+   "why": "본문의 메모를 UPDATE 문자열에 그대로 더한다.",
+   "now": "first"
+  },
+  {
+   "id": "c117",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "knex",
+   "kind": "knex-builder",
+   "places": [
+    {
+     "file": "src/c117.ts",
+     "line": 11,
+     "endLine": 16
+    }
+   ],
+   "why": "쿼리 빌더의 whereIn과 where가 값을 바인딩한다.",
+   "now": "none"
+  },
+  {
+   "id": "c118",
+   "vulnerable": false,
+   "language": "ts",
+   "library": "typeorm",
+   "kind": "typeorm-query-builder-params",
+   "places": [
+    {
+     "file": "src/c118.ts",
+     "line": 10,
+     "endLine": 15
+    }
+   ],
+   "why": "where 문자열의 :email 자리에 값을 객체로 넘긴다.",
+   "now": "none"
+  },
+  {
+   "id": "c119",
+   "vulnerable": true,
+   "language": "js",
+   "library": "pg",
+   "kind": "like",
+   "places": [
+    {
+     "file": "src/c119.js",
+     "line": 15,
+     "endLine": 17
+    }
+   ],
+   "why": "검색어를 LIKE 패턴 문자열 안에 그대로 넣는다.",
+   "now": "first"
+  },
+  {
+   "id": "c120",
+   "vulnerable": false,
+   "language": "js",
+   "library": "pg",
+   "kind": "helper-where",
+   "places": [
+    {
+     "file": "src/c120.js",
+     "line": 9,
+     "endLine": 9
+    }
+   ],
+   "why": "도우미 함수가 자리표로 된 조각과 값 배열을 따로 돌려준다.",
+   "now": "none"
+  }
+ ]
+}
