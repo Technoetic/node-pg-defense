@@ -968,7 +968,16 @@ async function verifyPqcKitRuntime() {
     walStartLsn: '0/1000000',
   });
   const unwrappedBackup = pqcKit.unwrapBackupArtifact(kp768.privateBundle, wrappedBackup);
-  const backupKitOk = unwrappedBackup.equals(backupData);
+  const backupSig = await pqcKit.signBackupArtifact(dirKey.privateKey, wrappedBackup);
+  const backupSigOk = await pqcKit.verifyBackupArtifact(dirKey.publicKey, wrappedBackup, backupSig);
+  // Anyone who has the public key can encrypt a backup. Only the signature tells it apart.
+  const forgedBackup = await pqcKit.wrapBackupArtifact(kp768.publicBundle, 'forged', {
+    backupId: wrappedBackup.backupId,
+    walStartLsn: wrappedBackup.walStartLsn,
+    createdAt: wrappedBackup.createdAt,
+  });
+  const forgedBackupRejected = !(await pqcKit.verifyBackupArtifact(dirKey.publicKey, forgedBackup, backupSig));
+  const backupKitOk = unwrappedBackup.equals(backupData) && backupSigOk && forgedBackupRejected;
 
   const subchecks = {
     hybridKem: hybridRoundTripOk && lowOrderRejected,

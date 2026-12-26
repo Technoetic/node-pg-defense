@@ -481,3 +481,94 @@ test('HPKE and signatures name data that is too large', needsNative, async () =>
   await assert.rejects(kit.verifyPqAsync(signer.publicKey, claimedBuffer(TOO_LARGE), Buffer.alloc(3309)), tooLarge);
   assert.equal(await kit.verifyPqAsync(signer.publicKey, 'x', Buffer.alloc(3309)), false);
 });
+
+async function signedBackup() {
+  const signer = crypto.generateKeyPairSync('ml-dsa-65');
+  const kp = await kit.generateHybridKemKeyPair();
+  const bundle = await kit.wrapBackupArtifact(kp.publicBundle, 'wal bytes', { backupId: 'b-1', walStartLsn: '0/10', createdAt: '2026-12-01T03:00:00.000Z' });
+  const signature = await kit.signBackupArtifact(signer.privateKey, bundle);
+  return { signer, kp, bundle, signature, verify: (b, s = signature) => kit.verifyBackupArtifact(signer.publicKey, b, s) };
+}
+
+// Every leaf of the bundle as a path of names, for example ['payload', 'iv'].
+function leafPaths(value, path = []) {
+  if (value === null || typeof value !== 'object' || Buffer.isBuffer(value)) return [path];
+  return Object.entries(value).flatMap(([name, inner]) => leafPaths(inner, [...path, name]));
+}
+
+function withChangedLeaf(value, path) {
+  if (path.length > 0) return { ...value, [path[0]]: withChangedLeaf(value[path[0]], path.slice(1)) };
+  if (Buffer.isBuffer(value)) {
+    const copy = Buffer.from(value);
+    copy[copy.length - 1] ^= 1;
+    return copy;
+  }
+  return typeof value === 'number' ? value + 1 : value + 'x';
+}
+
+test('a backup signature covers every field of the bundle', needsNative, async () => {
+  const { signer, kp, bundle, signature, verify } = await signedBackup();
+  assert.equal(signature.length, 3309);
+  assert.equal(await verify(bundle), true);
+  assert.equal(await verify(fromJson(JSON.stringify(bundle)), Buffer.from(signature.toString('base64'), 'base64')), true);
+
+  const paths = leafPaths(bundle);
+  assert.equal(paths.length, 21, paths.map((p) => p.join('.')).join(' '));
+  for (const path of paths) assert.equal(await verify(withChangedLeaf(bundle, path)), false, path.join('.'));
+  // The same characters, divided differently between two neighbouring fields.
+  assert.equal(await verify({ ...bundle, backupId: 'b-10', walStartLsn: '/10' }), false);
+
+  // Encrypting to the public key alone makes a backup that opens. The signature is what tells it apart.
+  const forged = await kit.wrapBackupArtifact(kp.publicBundle, 'DROP TABLE accounts', bundle);
+  assert.equal(kit.unwrapBackupArtifact(kp.privateBundle, forged).toString(), 'DROP TABLE accounts');
+  assert.equal(await verify(forged), false);
+  const stranger = crypto.generateKeyPairSync('ml-dsa-65');
+  assert.equal(await verify(bundle, await kit.signBackupArtifact(stranger.privateKey, bundle)), false);
+  assert.equal(await kit.verifyBackupArtifact(stranger.publicKey, bundle, signature), false);
+  assert.equal(await kit.verifyBackupArtifact(signer.privateKey, bundle, signature), false);
+
+  // The signature stays optional for opening, so backups made by v0.31.0 can still be read.
+  assert.equal(kit.unwrapBackupArtifact(kp.privateBundle, bundle).toString(), 'wal bytes');
+});
+
+test('an incomplete backup bundle is neither signed nor accepted', needsNative, async () => {
+  const { signer, bundle, signature, verify } = await signedBackup();
+  const incomplete = [undefined, null, {}, 'text', JSON.parse(JSON.stringify(bundle)), { ...bundle, schema: 'x' }];
+  for (const name of Object.keys(bundle)) incomplete.push({ ...bundle, [name]: undefined });
+  for (const broken of incomplete) {
+    assert.equal(await verify(broken), false);
+    await assert.rejects(kit.signBackupArtifact(signer.privateKey, broken), hasCode('PQC_INVALID_CIPHERTEXT', /wrapBackupArtifact/));
+  }
+  for (const none of [null, '', signature.toString('base64'), Buffer.alloc(0), {}]) assert.equal(await verify(bundle, none), false);
+  assert.equal(await kit.verifyBackupArtifact(signer.publicKey, bundle), false);
+
+  const big = { ...bundle, payload: { ...bundle.payload, ciphertext: claimedBuffer(TOO_LARGE - 1) } };
+  await assert.rejects(kit.signBackupArtifact(signer.privateKey, big), hasCode('PQC_INPUT_TOO_LARGE', /Split the file/));
+  await assert.rejects(verify(big), hasCode('PQC_INPUT_TOO_LARGE'));
+});
+
+test('the signed backup bytes and their FIPS 204 context stay as they were released', needsNative, async () => {
+  const { signer, bundle, verify } = await signedBackup();
+  const { encapsulation, wrapped } = bundle.wrappedDek;
+  const envelope = (e) => ['1', 'AES-256-GCM-CTX', e.keyVersion, e.iv, e.ciphertext, e.authTag, e.commitTag];
+  const bytes = Buffer.concat([
+    'node-pg-defense/pq-backup-envelope/v1', 'b-1', '0/10', '2026-12-01T03:00:00.000Z',
+    'X25519MLKEM768', encapsulation.mlkemCiphertext, encapsulation.x25519EphemeralPublic, ...envelope(wrapped), ...envelope(bundle.payload),
+  ].flatMap((field) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(Buffer.byteLength(field));
+    return [length, Buffer.from(field)];
+  }));
+  const context = 'node-pg-defense/backup-artifact/v1';
+  assert.equal(await verify(bundle, await kit.signPqAsync(signer.privateKey, bytes, { context })), true);
+  // A signature the same key made for another purpose does not count.
+  for (const other of [undefined, '', DIRECTORY_CONTEXT]) {
+    assert.equal(await verify(bundle, await kit.signPqAsync(signer.privateKey, bytes, { context: other })), false);
+  }
+});
+
+const beforeNode24 = Number(process.versions.node.split('.')[0]) < 24;
+test('the backup signature functions refuse a runtime without native signatures', { skip: !beforeNode24 && 'only for Node.js before 24' }, async () => {
+  await assert.rejects(kit.signBackupArtifact({}, {}), hasCode('PQC_UNSUPPORTED_RUNTIME'));
+  await assert.rejects(kit.verifyBackupArtifact({}, {}, Buffer.alloc(1)), hasCode('PQC_UNSUPPORTED_RUNTIME'));
+});
