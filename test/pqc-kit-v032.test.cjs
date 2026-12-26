@@ -707,3 +707,25 @@ test('the DEK cache refuses options it cannot use', () => {
     assert.throws(() => new kit.ZeroizingDekCache(options), hasCode('PQC_INVALID_INPUT'));
   }
 });
+
+test('visibly broken seeds are refused, and the check does not claim more than that', () => {
+  const bytes = (length, f) => Buffer.from(Array.from({ length }, (_, i) => f(i) & 0xff));
+  const check = (seed, asymmetricKeyType = seed.length === 64 ? 'ml-kem-768' : 'ml-dsa-65') => kit.assertSeedEntropy(seed, { asymmetricKeyType });
+  const half = crypto.randomBytes(32);
+  for (const [name, seed, reason] of [
+    ['0..63', bytes(64, (i) => i), /counts up/], ['200..263', bytes(64, (i) => i + 200), /counts up/], ['63..0', bytes(64, (i) => 63 - i), /counts down/],
+    ['0..31', bytes(32, (i) => i), /counts up/], ['abcdefgh x 8', Buffer.from('abcdefgh'.repeat(8)), /8-byte pattern/],
+    ['the same half twice', Buffer.concat([half, half]), /32-byte pattern/], ['a 24-byte pattern, last one cut off', bytes(64, (i) => (i % 24) * 9), /24-byte pattern/],
+    ['zeros', Buffer.alloc(64), /all-zero/],
+  ]) {
+    assert.throws(() => check(seed), hasCode('PQC_DEGENERATE_SEED', reason), name);
+  }
+  // The codes for the older cases stay the same.
+  assert.throws(() => check(Buffer.alloc(64, 0x11)), hasCode('PQC_LOW_ENTROPY_SEED'));
+  assert.throws(() => check(bytes(64, (i) => i % 2)), hasCode('PQC_LOW_ENTROPY_SEED'));
+
+  for (let i = 0; i < 200; i++) assert.equal(check(crypto.randomBytes(i % 2 ? 64 : 32)).length, i % 2 ? 64 : 32);
+  // Predictable, but not visibly broken: the check passes it, and the documentation says so.
+  assert.equal(check(crypto.createHash('sha512').update('password').digest()).length, 64);
+  assert.equal(check(bytes(64, (i) => i * 3)).distinctBytes, 64);
+});
