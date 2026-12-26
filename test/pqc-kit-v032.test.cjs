@@ -6,6 +6,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -793,4 +795,107 @@ test('verify-pqc says which results are built-in examples and which checks did n
     assert.equal(checks.combinerBinding.otsLedgerScope, 'built-in-example');
     assert.equal(checks.pqcKit.ok, true);
   }
+});
+
+const NOT_AUDITED = 'This kit has not been audited by an outside cryptographer.';
+
+test('the kit and its document say first that nobody outside has audited them', () => {
+  const source = fs.readFileSync(require.resolve('../lib/pqc-kit.cjs'), 'utf8');
+  assert.equal(source.split(/\r?\n/).find((line) => line.startsWith('//')), '// ' + NOT_AUDITED);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'pqc-kit.md'), 'utf8');
+  const [title, first] = doc.split(/\r?\n/).filter((line) => line.trim());
+  assert.match(title, /^# /);
+  assert.ok(first.includes(NOT_AUDITED), first);
+  for (const name of Object.keys(kit)) assert.ok(doc.includes('`' + name + '`'), 'docs/pqc-kit.md does not explain ' + name);
+});
+
+// Stand-in for the pg driver: keeps rows in memory and knows only the statements of the document.
+// It takes the column names from the generated SQL, so a column that does not exist is an error.
+function pgStandIn(target, ourKit) {
+  const tables = {};
+  const fail = (code, message) => Object.assign(new Error(message), { code });
+  const names = (text) => text.split(',').map((name) => name.trim());
+  target.Client = class Client {
+    async connect() {}
+    async end() {}
+    async query(text, values = []) {
+      if (text.startsWith('CREATE SCHEMA')) {
+        for (const [, name, body] of text.matchAll(/CREATE TABLE IF NOT EXISTS ([\w.]+) \(\n([\s\S]*?)\n\);/g)) {
+          tables[name] = { columns: new Set(body.split('\n').map((line) => line.trim().split(' ')[0])), rows: [] };
+        }
+        return { rows: [] };
+      }
+      const [, verb, name] = text.match(/^\s*(INSERT INTO|SELECT \* FROM|UPDATE) ([\w.]+)/);
+      const table = tables[name];
+      const value = (placeholder) => values[Number(placeholder.trim().slice(1)) - 1];
+      const known = (column) => {
+        if (!table.columns.has(column)) throw fail('42703', 'column ' + column + ' does not exist');
+        return column;
+      };
+      if (verb === 'INSERT INTO') {
+        const [, columns, placeholders] = text.match(/\(([^)]+)\)\s*VALUES \(([^)]+)\)\s*$/);
+        const cells = names(placeholders).map(value);
+        if (cells.length !== values.length || cells.length !== names(columns).length || cells.includes(undefined)) throw fail('42601', 'wrong number of values');
+        table.rows.push(Object.fromEntries(names(columns).map((column, i) => [known(column), cells[i]])));
+        return { rows: [] };
+      }
+      const conditions = text.split('WHERE')[1].split('AND').map((part) => part.split('='));
+      const rows = table.rows.filter((row) => conditions.every(([column, placeholder]) => row[known(column.trim())] === value(placeholder)));
+      if (verb === 'UPDATE') {
+        const state = value(text.match(/SET state = (\$\d+)/)[1]);
+        for (const row of rows) {
+          if (row.state !== state && !ourKit.canTransitionKeyState(row.state, state)) throw fail('23514', 'state change refused');
+          row.state = state;
+        }
+      }
+      return { rows };
+    }
+  };
+}
+
+// Stand-in for the v0.31.0 kit with the strings that version bound, missing values included.
+function v031StandIn(target, ourKit) {
+  const domain = 'node-pg-defense/tenant-dek-wrap/v1';
+  const cell = ({ tenantId, epoch, keyId }) => ({ table: 'tenant_deks', rowId: tenantId + ':' + epoch, column: 'wrapped_dek', keyVersion: String(keyId) });
+  const info = ({ tenantId, epoch, keyId }) => [tenantId, epoch, keyId].map(String).join('|');
+  target.wrapTenantDek = async (bundle, dek, options) => {
+    const { encapsulation, sharedKey } = await ourKit.hybridEncapsulate(bundle, { domain, info: info(options) });
+    return { encapsulation, wrapped: ourKit.encryptEnvelope({ dek: sharedKey, plaintext: dek, ...cell(options) }) };
+  };
+  target.unwrapTenantDek = (bundle, { encapsulation, wrapped }, options) => ourKit.decryptEnvelope({
+    dek: ourKit.hybridDecapsulate(bundle, encapsulation, { domain, info: info(options) }), envelope: wrapped, ...cell(options),
+  });
+}
+
+// Loads the blocks one after the other: the next one starts when the one before has nothing left to do.
+function runBlocks(count) {
+  let next = 1;
+  process.on('beforeExit', () => {
+    if (next > count) return;
+    console.log('block ' + next);
+    require('./block-' + next + '.cjs');
+    next += 1;
+    setImmediate(() => {});
+  });
+}
+
+test('every code block in docs/pqc-kit.md runs', needsNative, (t) => {
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'pqc-kit.md'), 'utf8').replace(/\r\n/g, '\n');
+  const blocks = [...doc.matchAll(/^```(\w*)\n([\s\S]*?)^```$/gm)];
+  assert.equal(doc.match(/^```/gm).length, blocks.length * 2);
+  assert.deepEqual(blocks.map(([, language]) => language), Array(6).fill('js'), 'a block in another language would not be tested');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-pqc-kit-doc-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'node_modules', 'pg'), { recursive: true });
+  fs.copyFileSync(require.resolve('../lib/pqc-kit.cjs'), path.join(dir, 'pqc-kit.cjs'));
+  const standIn = (make, kitPath) => '(' + make + ')(module.exports, require(' + JSON.stringify(kitPath) + '));\n';
+  fs.writeFileSync(path.join(dir, 'node_modules', 'pg', 'index.js'), standIn(pgStandIn, '../../pqc-kit.cjs'));
+  fs.writeFileSync(path.join(dir, 'pqc-kit-v0.31.0.cjs'), standIn(v031StandIn, './pqc-kit.cjs'));
+  blocks.forEach(([, , code], i) => fs.writeFileSync(path.join(dir, 'block-' + (i + 1) + '.cjs'), code));
+  fs.writeFileSync(path.join(dir, 'run.cjs'), '(' + runBlocks + ')(' + blocks.length + ');\n');
+
+  const run = spawnSync(process.execPath, ['run.cjs'], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.deepEqual(run.stdout.trim().split(/\r?\n/), blocks.map((_, i) => 'block ' + (i + 1)));
 });
