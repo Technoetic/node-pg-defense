@@ -1,0 +1,344 @@
+=== resolvers with a schema that the server checks
+--- src/server.ts
+import { ApolloServer } from '@apollo/server';
+import { typeDefs } from './schema';
+import { resolvers } from './resolvers';
+export const server = new ApolloServer({ typeDefs, resolvers });
+--- src/schema.ts
+export const typeDefs = `#graphql
+  enum Direction { ASC DESC }
+  input Page { limit: Int = 20, offset: Int, after: String }
+  "All items"
+  type Query {
+    # the list
+    items(orderBy: String, dir: Direction = ASC, limit: Int!, ids: [Int!]): [Item!]!
+    paged(page: Page): [Item!]!
+    item(id: ID!): Item
+  }
+  type Mutation { rename(id: Int!, name: String!): Item }
+  type Item { id: Int!, name: String, notes(like: String): [String] }
+`;
+--- src/resolvers.ts
+import { pool } from './db';
+export const resolvers = {
+  Query: {
+    items: async (_: unknown, { orderBy, dir, limit, ids }: any) => (await pool.query(`SELECT * FROM t
+      WHERE id IN (${ids.join(',')}) //> low | ids | an IN list
+      ORDER BY ${orderBy} //> first | orderBy | ORDER BY
+      ${dir} //> low | dir | ORDER BY
+      LIMIT ${limit}`)).rows, //> low | limit | LIMIT
+    paged: async (_: unknown, args: any) => (await pool.query(`SELECT * FROM t
+      WHERE name > '${args.page.after}' //> first | args.page.after | a value between quotes
+      LIMIT ${args.page.limit}`)).rows, //> low | args.page.limit | LIMIT
+    item: (_: unknown, args: { id: number }) => pool.query('SELECT * FROM t WHERE id = ' + args.id), //> first | args.id | a condition
+  },
+  Mutation: {
+    async rename(_parent: unknown, { id, name }: { id: number; name: string }) {
+      await pool.query(`UPDATE t SET name = '${name}' //> first | name | a value between quotes
+        WHERE id = ${id}`); //> low | id | a condition
+      return null;
+    },
+  },
+  Item: {
+    notes: async (item: any, { like }: any) => (await pool.query(`SELECT * FROM notes
+      WHERE item = ${item.id} //> check | item.id | a condition
+      AND body LIKE '%${like}%'`)).rows, //> first | like | a LIKE pattern between quotes
+  },
+};
+--- src/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== resolvers of several files that a package merges
+--- src/schema.js
+const { makeExecutableSchema } = require('@graphql-tools/schema');
+const { mergeResolvers } = require('@graphql-tools/merge');
+const { loadFilesSync } = require('@graphql-tools/load-files');
+module.exports = makeExecutableSchema({ typeDefs: loadFilesSync('./**/*.graphql'), resolvers: mergeResolvers([require('./items'), require('./users')]) });
+--- src/items.js
+const pool = require('./db');
+module.exports = { Query: { items: (root, args) => pool.query('SELECT * FROM t ORDER BY ' + args.sort) } }; //> first | args.sort | ORDER BY
+--- src/users.js
+const pool = require('./db');
+const users = async (root, { sort }) => {
+  if (!['name', 'age'].includes(sort)) throw new Error('sort');
+  return pool.query('SELECT * FROM u ORDER BY ' + sort); //> low | sort | ORDER BY
+};
+module.exports = { Query: { users } };
+--- src/db.js
+module.exports = new (require('pg').Pool)();
+
+=== a root value that is a class
+--- src/app.js
+const express = require('express');
+const { graphqlHTTP } = require('express-graphql');
+const { buildSchema } = require('graphql');
+const pool = new (require('pg').Pool)();
+const schema = buildSchema('type Query { items(name: String!, limit: Int): [String] }');
+class Root {
+  async items({ name, limit }) {
+    return (await pool.query(`SELECT * FROM t WHERE name = '${name}' //> first | name | a value between quotes
+      LIMIT ${limit}`)).rows; //> low | limit | LIMIT
+  }
+}
+express().use('/graphql', graphqlHTTP({ schema, rootValue: new Root() })).listen(3000);
+
+=== types that are built in code
+--- src/schema.js
+const { GraphQLObjectType, GraphQLSchema, GraphQLString, GraphQLInt, GraphQLNonNull, GraphQLEnumType, GraphQLList } = require('graphql');
+const pool = new (require('pg').Pool)();
+const Sort = new GraphQLEnumType({ name: 'Sort', values: { NAME: { value: 'name' }, PRICE: { value: 'price' } } });
+const Query = new GraphQLObjectType({
+  name: 'Query',
+  fields: () => ({
+    items: {
+      type: new GraphQLList(GraphQLString),
+      args: { where: { type: GraphQLString }, limit: { type: new GraphQLNonNull(GraphQLInt) }, sort: { type: Sort } },
+      resolve: async (_, { where, limit, sort }) => (await pool.query(`SELECT * FROM t
+        WHERE ${where} //> first | where | a condition
+        ORDER BY ${sort} //> low | sort | ORDER BY
+        LIMIT ${limit}`)).rows, //> low | limit | LIMIT
+    },
+  }),
+});
+module.exports = new GraphQLSchema({ query: Query });
+
+=== a plugin of Fastify in a function that starts the server
+--- src/main.js
+const fastify = require('fastify')();
+const mercurius = require('mercurius');
+const pool = new (require('pg').Pool)();
+const schema = 'type Query { add(x: Int, y: Int): Int, find(q: String): [String] }';
+const resolvers = {
+  Query: {
+    add: async (_, { x, y }) => (await pool.query(`SELECT ${x} //> low | x | a select list
+      + ${y}`)).rows[0], //> low | y | a select list
+    find: async (_, obj) => {
+      const { q } = obj;
+      return (await pool.query("SELECT * FROM t WHERE name = '" + q + "'")).rows; //> first | q | a value between quotes
+    },
+  },
+};
+async function start() {
+  await fastify.register(mercurius, { schema, resolvers });
+  await fastify.listen({ port: 3000 });
+}
+start();
+
+=== resolver classes with decorators
+--- src/items.resolver.ts
+import { Resolver, Query, Arg, Args, Int } from 'type-graphql';
+import { pool } from './db';
+@Resolver()
+export class ItemsResolver {
+  @Query(() => [String])
+  async items(@Arg('orderBy') orderBy: string, @Arg('limit', () => Int) limit: number) {
+    return (await pool.query(`SELECT * FROM t ORDER BY ${orderBy} //> first | orderBy | ORDER BY
+      LIMIT ${limit}`)).rows; //> low | limit | LIMIT
+  }
+}
+--- src/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== a table of functions with the same names, without GraphQL
+--- src/a.js
+const pool = new (require('pg').Pool)();
+const commands = { Query: { items: async (_, { sort }) => pool.query('SELECT * FROM t ORDER BY ' + sort) } }; //> check | sort | ORDER BY
+module.exports = commands;
+
+=== an argument that the schema does not name, and a scalar of the package
+--- src/server.js
+const { createSchema, createYoga } = require('graphql-yoga');
+const pool = new (require('pg').Pool)();
+const schema = createSchema({
+  typeDefs: /* GraphQL */ `
+    scalar JSON
+    type Query { items(filter: JSON, active: Boolean, ratio: Float): [String] }
+  `,
+  resolvers: { Query: { items: async (parent, args, context, info) => (await pool.query(`SELECT * FROM t
+    WHERE ${args.filter} //> first | args.filter | a condition
+    AND active = ${args.active} //> low | args.active | a condition
+    AND ratio > ${args.ratio} //> low | args.ratio | a condition
+    AND x = ${args.other}`)).rows } }, //> first | args.other | a condition
+});
+module.exports = createYoga({ schema });
+
+=== types and arguments of nexus
+--- src/schema.ts
+import { makeSchema, objectType, extendType, stringArg, intArg, nonNull, enumType, arg } from 'nexus';
+import { pool } from './db';
+const Sort = enumType({ name: 'Sort', members: { NAME: 'name', PRICE: 'price DESC' } });
+const Query = objectType({
+  name: 'Query',
+  definition(t) {
+    t.list.field('items', {
+      type: 'Item',
+      args: { search: stringArg(), limit: nonNull(intArg()), sort: arg({ type: Sort }) },
+      resolve: async (_root, { search, limit, sort }, ctx) => (await pool.query(`SELECT * FROM t
+        WHERE name = '${search}' //> first | search | a value between quotes
+        ORDER BY ${sort} //> low | sort | ORDER BY
+        LIMIT ${limit}`)).rows, //> low | limit | LIMIT
+    });
+  },
+});
+const More = extendType({ type: 'Query', definition(t) {
+  t.string('one', { args: { id: nonNull(stringArg()) }, resolve: (_, args) => pool.query('SELECT * FROM t WHERE id = ' + args.id) }); //> first | args.id | a condition
+} });
+export const schema = makeSchema({ types: [Query, More, Sort] });
+--- src/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== fields and arguments of pothos
+--- src/schema.ts
+import SchemaBuilder from '@pothos/core';
+import { pool } from './db';
+const builder = new SchemaBuilder({});
+builder.queryField('items', (t) => t.field({
+  type: ['String'],
+  args: { sort: t.arg.string(), limit: t.arg.int({ required: true }), ids: t.arg.intList() },
+  resolve: async (parent, args) => (await pool.query(`SELECT * FROM t
+    WHERE id IN (${args.ids.join(',')}) //> low | args.ids | an IN list
+    ORDER BY ${args.sort} //> first | args.sort | ORDER BY
+    LIMIT ${args.limit}`)).rows, //> low | args.limit | LIMIT
+}));
+export const schema = builder.toSchema();
+--- src/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== classes of arguments in NestJS
+--- src/items.args.ts
+import { ArgsType, Field, InputType, Int, registerEnumType } from '@nestjs/graphql';
+export enum Order { NAME = 'name', PRICE = 'price' }
+registerEnumType(Order, { name: 'Order' });
+@InputType()
+export class Filter { @Field({ nullable: true }) minimum?: number; @Field() name: string; }
+@ArgsType()
+export class ItemsArgs {
+  @Field(() => Int) take = 10;
+  @Field(() => Order) order: Order;
+  @Field(() => Filter) filter: Filter;
+  @Field(() => [Int], { nullable: true }) ids?: number[];
+  inner: number;
+}
+--- src/items.resolver.ts
+import { Args, Float, Query, Resolver } from '@nestjs/graphql';
+import { pool } from './db';
+import { ItemsArgs, Filter } from './items.args';
+@Resolver()
+export class ItemsResolver {
+  @Query(() => [String])
+  async items(@Args() args: ItemsArgs, @Args('sort') sort: string, @Args('ratio', { type: () => Float }) ratio: number, @Args('page') page: number) {
+    return (await pool.query(`SELECT * FROM t
+      WHERE price > ${args.filter.minimum} //> low | args.filter.minimum | a condition
+      AND name = '${args.filter.name}' //> first | args.filter.name | a value between quotes
+      AND ratio > ${ratio} //> low | ratio | a condition
+      ORDER BY ${args.order}, //> low | args.order | ORDER BY
+      ${sort} //> first | sort | ORDER BY
+      LIMIT ${args.take} //> low | args.take | LIMIT
+      OFFSET ${page}`)).rows; //> low | page | OFFSET
+  }
+  @Query(() => String)
+  async one(@Args('filter') filter: Filter, @Args() { inner, ids }: ItemsArgs) {
+    return pool.query(`SELECT * FROM t WHERE a = '${filter.name}' //> first | filter.name | a value between quotes
+      AND b IN (${ids.join(', ')}) //> low | ids | an IN list
+      AND c = ${inner}`); //> first | inner | a condition
+  }
+}
+--- src/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== what the context holds
+--- src/server.js
+const { ApolloServer, gql } = require('apollo-server-express');
+const pool = new (require('pg').Pool)();
+const typeDefs = gql`type Query { mine(a: String): [String], tenant: [String] }`;
+const resolvers = {
+  Query: {
+    mine: async (parent, args, { db, user }) => (await db.query(`SELECT * FROM t WHERE owner = '${user.id}' //> check | user.id | a value between quotes
+      AND a = '${args.a}'`)).rows, //> first | args.a | a value between quotes
+    tenant: async (parent, args, context) => (await context.pool.query(`SELECT * FROM ${context.req.headers['x-tenant']}.t`)).rows, //> first | context.req.headers["x-tenant"] | a table or schema name
+  },
+};
+module.exports = new ApolloServer({ typeDefs, resolvers, context: ({ req }) => ({ req, user: req.user, db: pool, pool }) });
+
+=== two schemas with the same field
+--- src/one.js
+const { makeExecutableSchema } = require('@graphql-tools/schema');
+const pool = new (require('pg').Pool)();
+exports.one = makeExecutableSchema({ typeDefs: 'type Query { page(limit: Int, size: Int): String }', resolvers: { Query: { page: (_, { limit, size }) => pool.query(`SELECT * FROM t LIMIT ${limit} //> first | limit | LIMIT
+  OFFSET ${size}`) } } }); //> low | size | OFFSET
+--- src/two.js
+const { makeExecutableSchema } = require('@graphql-tools/schema');
+exports.two = makeExecutableSchema({ typeDefs: 'type Query { page(limit: String): String }', resolvers: {} });
+
+=== resolvers behind a wrapper of the package, and a service in another file
+--- src/resolvers.ts
+import { list } from './items';
+const signedIn = (next) => async (root, args, ctx, info) => {
+  if (!ctx.user) throw new Error('no');
+  return next(root, args, ctx, info);
+};
+export const resolvers = {
+  Query: { items: signedIn((_, args) => list(args)), other: signedIn(async (_, { limit = 10, orderBy = 'id' } = {}) => list({ sort: orderBy, limit })) },
+};
+--- src/items.ts
+import { pool } from './db';
+export const list = async ({ sort, limit }: { sort: string; limit: number }) => (await pool.query(`SELECT * FROM t
+  ORDER BY ${sort} //> first | sort | ORDER BY
+  LIMIT ${limit}`)).rows; //> low | limit | LIMIT
+--- src/schema.ts
+import { gql } from 'graphql-tag';
+export const typeDefs = gql`
+  extend type Query { items(sort: String, limit: Int): [String] other(orderBy: String, limit: Int): [String] }
+`;
+--- src/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== options that a function makes for each request
+--- src/app.js
+const express = require('express');
+const { graphqlHTTP } = require('express-graphql');
+const { schema } = require('./schema');
+const root = require('./root');
+express().use('/graphql', graphqlHTTP(async (req) => ({ schema, rootValue: root, graphiql: true })));
+--- src/schema.js
+exports.schema = require('graphql').buildSchema(`
+  type Mutation { rename(id: Int!, name: String!): String }
+`);
+--- src/root.js
+const pool = new (require('pg').Pool)();
+module.exports = { rename: ({ id, name }, req) => pool.query(`UPDATE t SET name = '${name}' WHERE id = ${id} AND owner = '${req.user.id}'`) }; //> first | name | a value between quotes ;; low | id | a condition ;; check | req.user.id | a value between quotes
+
+=== numbers that only the code declares
+--- src/resolvers.ts
+import { pool } from './db';
+type Args = { limit: number; sort: string };
+export default { Query: { items: async (_: unknown, { limit, sort }: Args) => (await pool.query(`SELECT * FROM t ORDER BY ${sort} LIMIT ${limit}`)).rows } }; //> first | sort | ORDER BY ;; check | limit | LIMIT
+--- src/server.ts
+import { startStandaloneServer } from '@apollo/server/standalone';
+import { loadFilesSync } from '@graphql-tools/load-files';
+import resolvers from './resolvers';
+startStandaloneServer({ typeDefs: loadFilesSync('./schema.graphql'), resolvers });
+--- src/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== checks inside a resolver
+--- src/resolvers.js
+const { ApolloServer } = require('@apollo/server');
+const pool = new (require('pg').Pool)();
+const COLUMNS = { name: 'name', price: 'price' };
+const resolvers = { Query: {
+  a: async (_, { sort }) => {
+    if (!/^[a-z_]+$/.test(sort)) throw new Error('sort');
+    return pool.query(`SELECT * FROM t ORDER BY ${sort}`); //> low | sort | ORDER BY
+  },
+  b: async (_, { sort }) => pool.query(`SELECT * FROM t ORDER BY ${COLUMNS[sort] ?? 'name'}`),
+  c: async (_, { sort }) => pool.query('SELECT * FROM t WHERE a = $1', [sort]),
+} };
+module.exports = new ApolloServer({ typeDefs: 'type Query { a(sort: String): String b(sort: String): String c(sort: String): String }', resolvers });

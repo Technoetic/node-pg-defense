@@ -51,6 +51,12 @@ const GROWING = {
     files.push(js(`const app = require('express')();\nconst { f } = require('./m${Math.min(n, 60)}');\napp.get('/x', (req) => f(req.query.a));\n`));
     return files;
   },
+  'middlewares of the application': (n) => js(`${APP}\n${rep(n, (i) => `app.use((req, res, next) => { req.a${i} = req.query.a${i}; next(); });\n`)}app.get('/x', (req) => pool.query('SELECT ' + req.query.a));\n`),
+  'middlewares with two ways on': (n) => js(`${APP}\n${rep(n, (i) => `app.use((req, res, next) => { if (req.query.a${i}) return next(); next(); });\n`)}app.get('/x', (req) => pool.query('SELECT ' + req.query.a));\n`),
+  'routers inside each other': (n) => js(`${APP}\nconst { Router } = require('express');\nconst r0 = Router();\nr0.get('/x', (req) => pool.query('SELECT ' + req.query.a));\n${rep(n, (i) => `const r${i + 1} = Router();\nr${i + 1}.use((req, res, next) => next());\nr${i + 1}.use('/r', r${i});\n`)}app.use(r${n});\n`),
+  'mounts of one router': (n) => js(`${APP}\nconst r = require('express').Router();\nr.get('/x', (req) => pool.query('SELECT ' + req.query.a));\n${rep(n, (i) => `app.use('/r${i}', (req, res, next) => next(), r);\n`)}`),
+  'routes that write one list': (n) => js(`${APP}\nconst all = [];\n${rep(n, (i) => `app.post('/x${i}', (req) => { all.push(req.body.a${i}); });\n`)}app.get('/x', () => pool.query('SELECT ' + all.join(',')));\n`),
+  'input types of GraphQL': (n) => js(`const { ApolloServer } = require('@apollo/server');\n${APP}\nconst typeDefs = \`${rep(n, (i) => `input I${i} { a: String, b: I${i + 1}, c: I${i + 1} }\n`)}input I${n} { a: String }\ntype Query { x(i: I0, a: String): String }\`;\nnew ApolloServer({ typeDefs, resolvers: { Query: { x: (_, args) => pool.query('SELECT ' + args.a) } } });\n`),
 };
 // These two cost seconds for each size: every loop is run again, and every part has two versions.
 const SIZES = { 'nested loops': [1, 8, 65], 'open conditions': [1, 26, 130, 420] };

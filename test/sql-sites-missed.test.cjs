@@ -1669,6 +1669,42 @@ export async function addItem(formData: FormData) {
 //// app/db.ts
 import { Pool } from 'pg';
 export const pool = new Pool();`],
+  ['NestJS own parameter decorator', null, `//// src/tenant.decorator.ts
+import { createParamDecorator, ExecutionContext } from '@nestjs/common';
+export const Tenant = createParamDecorator((_: unknown, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().headers['x-tenant']);
+//// src/items.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Pool } from 'pg';
+import { Tenant } from './tenant.decorator';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly pool: Pool) {}
+  @Get() async list(@Tenant() tenant: string) { return (await this.pool.query(\`SELECT * FROM \${tenant}.items\`)).rows; }
+}`],
+  ['tRPC procedure with a free text', null, `//// src/router.ts
+import { initTRPC } from '@trpc/server';
+import { z } from 'zod';
+import { Pool } from 'pg';
+const pool = new Pool();
+const t = initTRPC.create();
+export const router = t.router({
+  items: t.procedure.input(z.object({ sort: z.string() })).query(async ({ input }) => (await pool.query(\`SELECT * FROM items ORDER BY \${input.sort}\`)).rows),
+});`],
+  ['GraphQL resolver arguments', null, `//// src/resolvers.js
+const { ApolloServer } = require('@apollo/server');
+const { Pool } = require('pg');
+const pool = new Pool();
+const typeDefs = 'type Query { items(orderBy: String): [String] }';
+const resolvers = { Query: { items: async (_parent, { orderBy }, ctx) => (await pool.query(\`SELECT * FROM items ORDER BY \${orderBy}\`)).rows } };
+module.exports = new ApolloServer({ typeDefs, resolvers });`],
+  ['GraphQL root value functions', null, `//// src/schema.js
+const { buildSchema } = require('graphql');
+const { createHandler } = require('graphql-http/lib/use/express');
+const { Pool } = require('pg');
+const pool = new Pool();
+const schema = buildSchema('type Query { items(name: String!): [String] }');
+const rootValue = { items: async ({ name }) => (await pool.query("SELECT * FROM items WHERE name = '" + name + "'")).rows };
+module.exports = createHandler({ schema, rootValue });`],
 ];
 
 const OPEN = [
@@ -1770,42 +1806,6 @@ SELECT * FROM items ORDER BY {{order}}`],
 app.get('/items', async (req, res) => { res.json(await db.items.where(req.query.where)); });`],
   ['delay with setTimeout and arguments', 'GET /?name={Q}', `const audit = (note, next) => { pool.query("INSERT INTO audit (note) VALUES ('" + note + "')").catch(next); };
 app.get('/', (req, res, next) => { setTimeout(audit, 1, req.query.name, next); });`],
-  ['NestJS own parameter decorator', null, `//// src/tenant.decorator.ts
-import { createParamDecorator, ExecutionContext } from '@nestjs/common';
-export const Tenant = createParamDecorator((_: unknown, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().headers['x-tenant']);
-//// src/items.controller.ts
-import { Controller, Get } from '@nestjs/common';
-import { Pool } from 'pg';
-import { Tenant } from './tenant.decorator';
-@Controller('items')
-export class ItemsController {
-  constructor(private readonly pool: Pool) {}
-  @Get() async list(@Tenant() tenant: string) { return (await this.pool.query(\`SELECT * FROM \${tenant}.items\`)).rows; }
-}`],
-  ['tRPC procedure with a free text', null, `//// src/router.ts
-import { initTRPC } from '@trpc/server';
-import { z } from 'zod';
-import { Pool } from 'pg';
-const pool = new Pool();
-const t = initTRPC.create();
-export const router = t.router({
-  items: t.procedure.input(z.object({ sort: z.string() })).query(async ({ input }) => (await pool.query(\`SELECT * FROM items ORDER BY \${input.sort}\`)).rows),
-});`],
-  ['GraphQL resolver arguments', null, `//// src/resolvers.js
-const { ApolloServer } = require('@apollo/server');
-const { Pool } = require('pg');
-const pool = new Pool();
-const typeDefs = 'type Query { items(orderBy: String): [String] }';
-const resolvers = { Query: { items: async (_parent, { orderBy }, ctx) => (await pool.query(\`SELECT * FROM items ORDER BY \${orderBy}\`)).rows } };
-module.exports = new ApolloServer({ typeDefs, resolvers });`],
-  ['GraphQL root value functions', null, `//// src/schema.js
-const { buildSchema } = require('graphql');
-const { createHandler } = require('graphql-http/lib/use/express');
-const { Pool } = require('pg');
-const pool = new Pool();
-const schema = buildSchema('type Query { items(name: String!): [String] }');
-const rootValue = { items: async ({ name }) => (await pool.query("SELECT * FROM items WHERE name = '" + name + "'")).rows };
-module.exports = createHandler({ schema, rootValue });`],
   ['zod passthrough keeps unknown keys', null, `const { z } = require('zod');
 const Filter = z.object({ page: z.coerce.number() }).passthrough();
 app.get('/', async (req, res) => {

@@ -16,7 +16,7 @@ function hasPlaces({ files, expected }) {
   assert.equal(out.stats.complete, true);
 }
 
-for (const group of ['modules', 'checks', 'places', 'flow', 'shapes', 'state', 'middlewares', 'entries']) {
+for (const group of ['modules', 'checks', 'places', 'flow', 'shapes', 'state', 'middlewares', 'entries', 'graphql']) {
   test(`places of the packages in ${group}.txt`, async (t) => {
     for (const one of readPackages(group)) await t.test(one.name, () => hasPlaces(one));
   });

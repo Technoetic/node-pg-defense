@@ -2147,7 +2147,6 @@ const OPEN = new Set([
   'other frameworks: koa with ctx.throw',
   'other frameworks: hono with a validator',
   'other frameworks: hapi with joi',
-  'other frameworks: trpc input',
   'the same checks, written in other ways: the errors are collected',
   'the same checks, written in other ways: router.use with a check for all routes',
   'the same checks, written in other ways: assert.ok',
@@ -2169,7 +2168,6 @@ const OPEN = new Set([
   // Not protected, and shown as 'check' or not at all.
   'validation libraries: the error of joi is not looked at',
   'validation libraries: zod passthrough keeps the names that a sender adds',
-  'other frameworks: trpc input with any text',
   'the same checks, written in other ways: the zod object is loose',
   'the same checks, written in other ways: zod catchall keeps the names that a sender adds',
   'shapes from public apps: the request helper returns the query as it came',
