@@ -97,8 +97,9 @@ for (const item of recorded.cases) {
 }
 
 // The same functions in other shapes: in a second file, in TypeScript, with a text that has several versions. The
-// answers follow from the recorded calls; the samples were not executed. 'first' and 'check' are exact, and 'safe'
-// says that nothing is left to look at.
+// answers follow from the recorded calls; the samples were not executed. A text that already holds values and is
+// formatted again was seen with pgp.as.format() of 12.9.0: format("UPDATE t SET name='n$1' WHERE id = $1", [x]) writes
+// the quotes of x into the name. 'first' and 'check' are exact, and 'safe' says that nothing is left to look at.
 const HEAD = "const express = require('express');\nconst app = express();\napp.use(express.json());\n";
 const ROUTE = (head, body) => ({ 'src/app.js': `${HEAD}${head}\napp.post('/', async (req, res) => {\n${body}\n});\n` });
 const KNEX = "const knex = require('knex')({ client: 'pg' });";
@@ -146,6 +147,11 @@ const SHAPES = [
   ['pg-promise: a choice behind the number, the open value is constant', 'safe', ROUTE(PGP, "let text = 'SELECT * FROM t ORDER BY ';\ntext += req.query.x ? '$1:' : '$2:';\ntext += req.query.y ? 'name' : 'alias';\nawait db.any(text, ['id', req.query.s]);")],
   ['pg-promise: a mark out of a list that the request chooses from', 'first', ROUTE(PGP, "if (!['raw', 'name'].includes(req.query.m)) return res.status(400).end();\nawait db.any(`SELECT * FROM t ORDER BY $1:${req.query.m}`, [req.query.s]);")],
   ['pg-promise: a mark out of the settings', 'check', ROUTE(PGP, "await db.any(`SELECT * FROM t ORDER BY $1:${process.env.MODE}`, [req.query.s]);")],
+  ['pg-promise: an update with values that is formatted again', 'check', ROUTE(PGP, "const cs = new pgp.helpers.ColumnSet(['name', 'note'], { table: 't' });\nawait db.none(pgp.helpers.update(req.body, cs) + ' WHERE id = $1', [req.query.id]);")],
+  ['pg-promise: an update that is formatted again with a number', 'safe', ROUTE(PGP, "const cs = new pgp.helpers.ColumnSet(['name', 'note'], { table: 't' });\nawait db.none(pgp.helpers.update(req.body, cs) + ' WHERE id = $1', [Number(req.query.id)]);")],
+  ['pg-promise: an update and a condition that has its values', 'safe', ROUTE(PGP, "const cs = new pgp.helpers.ColumnSet(['name', 'note'], { table: 't' });\nawait db.none(pgp.helpers.update(req.body, cs) + pgp.as.format(' WHERE id = $1', [req.query.id]));")],
+  ['pg-promise: a quoted name in a text with values', 'check', ROUTE(PGP, "await db.any(`SELECT * FROM t WHERE a = $1 ORDER BY ${pgp.as.name(req.query.s)}`, [req.query.a]);")],
+  ['pg-promise: a checked name in a text with values', 'safe', ROUTE(PGP, "if (!/^[a-z]+$/.test(req.query.s)) return res.status(400).end();\nawait db.any(`SELECT * FROM t WHERE a = $1 ORDER BY ${pgp.as.name(req.query.s)}`, [req.query.a]);")],
   ['pg-format: two versions that share the percent sign', 'first', ROUTE(PG, "let f = 'SELECT * FROM t';\nif (req.query.x) f += ' WHERE a = %L'; else f += ' WHERE a = %s';\nawait pool.query(format(f, req.query.s));")],
   ['pg-format: two versions that share the percent sign, both with quotes', 'safe', ROUTE(PG, "let f = 'SELECT * FROM t';\nif (req.query.x) f += ' WHERE a = %L'; else f += ' WHERE a = %I';\nawait pool.query(format(f, req.query.s));")],
   ['pg-format: a computed position', 'first', ROUTE(PG, "const n = Number(req.query.n);\nawait pool.query(format('SELECT * FROM t ORDER BY %' + n + '$s', 'id', req.query.s));")],
