@@ -555,6 +555,91 @@ app.get('/', async (req, res) => {
   await pool.query(`SELECT * FROM ${table} WHERE ${column} = 1`); //> first | column | a condition
 });
 
+=== 03 two results of find(), one of them checked
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const a = req.body.find((x) => x.k === 1), b = req.body.find((x) => x.k === 2);
+  if (!/^\w+$/.test(a.name)) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + b.name); //> first | b.name | ORDER BY
+});
+
+=== the search parameters as an object and as a list
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { searchParams } = new URL(req.url, 'http://x');
+  const q = Object.fromEntries(searchParams);
+  await pool.query(`SELECT * FROM t ORDER BY ${q.sort}`); //> first | q.sort | ORDER BY
+  if (!/^\w+$/.test(q.dir)) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY id ${searchParams.get('dir')}`); //> low | searchParams.get("dir") | ORDER BY
+  for (const [name, value] of searchParams) {
+    if (!['a', 'b'].includes(name)) continue;
+    await pool.query(`SELECT * FROM t WHERE ${name} = '${value}'`); //> low | name | a condition ;; first | value | a value between quotes
+  }
+  const filter = {};
+  searchParams.forEach((value, name) => { filter[name] = value; });
+  await pool.query(`SELECT ${Object.keys(filter)} FROM t WHERE a = '${filter.a}'`); //> first | Object.keys(filter) | a select list ;; first | filter.a | a value between quotes
+});
+
+=== names of the body that were filtered, and names that were not
+--- a.js
+%app
+const FIELDS = new Set(['name', 'price']);
+app.post('/', async (req, res) => {
+  const pairs = Object.entries(req.body).filter((pair) => FIELDS.has(pair[0]));
+  await pool.query(`UPDATE t SET ${pairs.map(([k]) => `${k} = 1`)}`); //> low | k | a SET list
+  await pool.query(`UPDATE t SET ${pairs.map(([, v]) => `a = '${v}'`)}`); //> first | v | a value between quotes
+  const clean = Object.fromEntries(pairs);
+  for (const name in clean) await pool.query(`SELECT ${name} FROM t`); //> low | name | a select list
+  const mixed = { ...clean, ...req.query };
+  await pool.query(`INSERT INTO t (${Object.keys(mixed)}) VALUES (1)`); //> first | Object.keys(mixed) | the statement text
+  clean[req.query.more] = 1;
+  await pool.query(`INSERT INTO u (${Object.keys(clean)}) VALUES (1)`); //> first | Object.keys(clean) | the statement text
+  const others = Object.entries(req.body).filter(([k]) => k !== 'id');
+  await pool.query(`UPDATE t SET ${others.map(([k]) => `${k} = 1`)}`); //> first | k | a SET list
+});
+
+=== a list of objects, filtered by one of the properties
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const sorts = req.body.sorts.filter((s) => ['id', 'name'].includes(s.column));
+  await pool.query(`SELECT * FROM t ORDER BY ${sorts.map((s) => `${s.column} ${s.dir}`)}`); //> low | s.column | ORDER BY ;; first | s.dir | ORDER BY
+  const hit = req.body.sorts.find((s) => /^\w+$/.test(s.column));
+  await pool.query(`SELECT * FROM t ORDER BY ${hit.column}`); //> low | hit.column | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${req.body.sorts[0].column}`); //> first | req.body.sorts[0].column | ORDER BY
+});
+
+=== a check in a callback that may never run
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { cols, s } = req.query;
+  cols.split(',').forEach((c) => {
+    if (!/^\w+$/.test(c)) throw new Error('bad column');
+    if (!/^\w+$/.test(s)) throw new Error('bad order');
+  });
+  await pool.query(`SELECT ${cols.split(',').join(', ')} FROM t ORDER BY ${s}`); //> low | cols.split(",") | a select list ;; first | s | ORDER BY
+  ['a', 'b'].forEach((k) => { if (!/^\w+$/.test(req.body[k])) throw new Error('bad ' + k); });
+  await pool.query(`SELECT * FROM t ORDER BY ${req.body.a}, ${req.body.c}`); //> low | req.body.a | ORDER BY ;; first | req.body.c | ORDER BY
+});
+
+=== groups of a match are values of their own, and names of a Map
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { groups } = req.query.f.match(/^(?<key>[a-z]+):(?<value>.*)$/) ?? {};
+  await pool.query(`SELECT * FROM t WHERE ${groups.key} = '${groups.value}'`); //> low | groups.key | a condition ;; first | groups.value | a value between quotes
+  const cols = [...req.query.cols.matchAll(/\[(.+?)\]/g)].map((m) => m[1]);
+  await pool.query(`SELECT ${cols[0]} FROM t`); //> first | cols[0] | a select list
+  const seen = new Map();
+  seen.set(req.query.a, 1);
+  if (!seen.has(req.query.b)) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.b}`); //> first | req.query.b | ORDER BY
+  for (const [kind] of Object.entries(Object.groupBy(req.body.rows, (r) => r.kind))) await pool.query(`TRUNCATE ${kind}`); //> first | kind | a table or schema name
+});
+
 === a function that always throws
 --- a.js
 %app

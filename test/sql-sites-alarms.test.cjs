@@ -2147,7 +2147,6 @@ const OPEN = new Set([
   'validation libraries: fastify schema',
   'validation libraries: class-validator IsIn behind a ValidationPipe',
   'quoting by the library: pg-promise helpers with a ColumnSet',
-  'columns for INSERT and UPDATE: the entries of the body, filtered with a Set',
   'columns for INSERT and UPDATE: a loop over the body that refuses',
   'other frameworks: koa with ctx.assert',
   'other frameworks: koa with ctx.throw',
@@ -2157,7 +2156,6 @@ const OPEN = new Set([
   'the same checks, written in other ways: the errors are collected',
   'the same checks, written in other ways: router.use with a check for all routes',
   'the same checks, written in other ways: assert.ok',
-  'the same checks, written in other ways: fromEntries of the filtered entries',
   'shapes from public apps: the check runs only when a value was sent',
   'shapes from public apps: the check runs only when the value is not undefined',
   'shapes from public apps: a checked value makes an optional fragment',
@@ -2177,7 +2175,6 @@ const OPEN = new Set([
   'other frameworks: trpc input with any text',
   'the same checks, written in other ways: the zod object is loose',
   'the same checks, written in other ways: zod catchall keeps the names that a sender adds',
-  'shapes from public apps: the request helper returns the query as it came',
   'shapes from public apps: the middleware passes the value on without a check',
 ]);
 

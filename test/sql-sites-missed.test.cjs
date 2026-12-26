@@ -352,6 +352,32 @@ SELECT * FROM items ORDER BY {{order}}`],
   const sql = 'SELECT * FROM items ORDER BY :order'.split(':order').join(req.query.sort);
   res.json((await pool.query(sql)).rows);
 });`],
+  ['Object.fromEntries of URLSearchParams', 'GET /?sort={B}', `app.get('/', async (req, res) => {
+  const q = Object.fromEntries(new URLSearchParams(req.originalUrl.split('?')[1]));
+  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${q.sort}\`)).rows);
+});`],
+  ['for of over URLSearchParams', 'GET /?name={Q}', `app.get('/', async (req, res) => {
+  const where = [];
+  for (const [key, value] of new URL(req.url, 'http://x').searchParams) where.push(\`\${key} = '\${value}'\`);
+  res.json((await pool.query('SELECT * FROM items WHERE ' + where.join(' AND '))).rows);
+});`],
+  ['Object.groupBy and entries', { m: 'POST', u: '/', b: { rows: [{ kind: '{Q}' }] } }, `app.post('/', async (req, res) => {
+  const groups = Object.groupBy(req.body.rows, (r) => r.kind);
+  for (const [kind, rows] of Object.entries(groups)) await pool.query(\`INSERT INTO audit (note) VALUES ('\${kind}: \${rows.length}')\`);
+  res.end();
+});`],
+  ['Map filled in a loop and read with entries', { m: 'POST', u: '/', b: { rows: [{ kind: '{Q}', n: 1 }] } }, `app.post('/', async (req, res) => {
+  const sums = new Map();
+  for (const r of req.body.rows) sums.set(r.kind, (sums.get(r.kind) ?? 0) + Number(r.n));
+  const values = [...sums].map(([kind, n]) => \`('\${kind}', \${n})\`);
+  await pool.query('INSERT INTO items (name, price) VALUES ' + values.join(','));
+  res.end();
+});`],
+  ['regular expression groups', 'GET /?f=name:{Q}', `app.get('/', async (req, res) => {
+  const { groups } = req.query.f.match(/^(?<key>\\w+):(?<value>.*)$/) ?? {};
+  if (!groups) return res.sendStatus(400);
+  res.json((await pool.query(\`SELECT * FROM items WHERE \${groups.key} = '\${groups.value}'\`)).rows);
+});`],
   ['util.format', 'GET /?name={Q}', `const util = require('node:util');
 app.get('/', async (req, res) => { res.json((await pool.query(util.format("SELECT * FROM items WHERE name = '%s'", req.query.name))).rows); });`],
   ['pg-format with %s', 'GET /?sort={B}', `const format = require('pg-format');
@@ -1627,15 +1653,6 @@ const store = new AsyncLocalStorage();
 app.use((req, res, next) => store.run({ tenant: req.headers['x-tenant'] }, next));
 const table = (name) => \`\${store.getStore().tenant}.\${name}\`;
 app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${table('items')}\`)).rows); });`],
-  ['Object.fromEntries of URLSearchParams', 'GET /?sort={B}', `app.get('/', async (req, res) => {
-  const q = Object.fromEntries(new URLSearchParams(req.originalUrl.split('?')[1]));
-  res.json((await pool.query(\`SELECT * FROM items ORDER BY \${q.sort}\`)).rows);
-});`],
-  ['for of over URLSearchParams', 'GET /?name={Q}', `app.get('/', async (req, res) => {
-  const where = [];
-  for (const [key, value] of new URL(req.url, 'http://x').searchParams) where.push(\`\${key} = '\${value}'\`);
-  res.json((await pool.query('SELECT * FROM items WHERE ' + where.join(' AND '))).rows);
-});`],
   ['raw body collected from chunks', { m: 'POST', u: '/', h: { 'content-type': 'text/plain' }, b: '{Q}' }, `app.post('/', (req, res, next) => {
   let body = '';
   req.on('data', (chunk) => { body += chunk; });
@@ -1875,18 +1892,6 @@ app.get('/', async (req, res) => { res.json((await pool.query('SELECT * FROM ite
   const name = String.fromCharCode(...req.query.codes.split(',').map(Number));
   res.json((await pool.query(\`SELECT * FROM items WHERE name = '\${name}'\`)).rows);
 });`],
-  ['Object.groupBy and entries', { m: 'POST', u: '/', b: { rows: [{ kind: '{Q}' }] } }, `app.post('/', async (req, res) => {
-  const groups = Object.groupBy(req.body.rows, (r) => r.kind);
-  for (const [kind, rows] of Object.entries(groups)) await pool.query(\`INSERT INTO audit (note) VALUES ('\${kind}: \${rows.length}')\`);
-  res.end();
-});`],
-  ['Map filled in a loop and read with entries', { m: 'POST', u: '/', b: { rows: [{ kind: '{Q}', n: 1 }] } }, `app.post('/', async (req, res) => {
-  const sums = new Map();
-  for (const r of req.body.rows) sums.set(r.kind, (sums.get(r.kind) ?? 0) + Number(r.n));
-  const values = [...sums].map(([kind, n]) => \`('\${kind}', \${n})\`);
-  await pool.query('INSERT INTO items (name, price) VALUES ' + values.join(','));
-  res.end();
-});`],
   ['knex where with this', 'GET /?name={Q}', KNEX + `app.get('/', async (req, res) => {
   const { name } = req.query;
   res.json(await knex('items').where(function () { this.whereRaw("name = '" + name + "'"); }));
@@ -1966,11 +1971,6 @@ app.use((req, res, next) => { ctx.tenant = req.headers['x-tenant']; next(); });
 app.get('/', async (req, res) => { res.json((await pool.query(\`SELECT * FROM \${ctx.tenant}.items\`)).rows); });
 //// src/ctx.js
 module.exports = { tenant: 'public' };`],
-  ['regular expression groups', 'GET /?f=name:{Q}', `app.get('/', async (req, res) => {
-  const { groups } = req.query.f.match(/^(?<key>\\w+):(?<value>.*)$/) ?? {};
-  if (!groups) return res.sendStatus(400);
-  res.json((await pool.query(\`SELECT * FROM items WHERE \${groups.key} = '\${groups.value}'\`)).rows);
-});`],
 ];
 
 // One line between the reading of the query and its use in ORDER BY. s is req.query.s and t is req.query.t.
@@ -2016,6 +2016,9 @@ if (s == 'id') console.log(1);
 if (s !== 'id' && s !== 'name') console.warn('odd column');
 if (s !== 'id' && s !== 'name') res.status(400).json({});
 if (s === 'x') return;
+if (s.match(/^\w+$/) === undefined) return;
+const o = new Map([[s, 1]]); s = [...o.keys()].join();
+(t ? t.split(',') : []).forEach(() => { if (!/^\w+$/.test(s)) throw new Error('bad'); });
 s = ['id'].with(0, s)[0];
 s = ['id', s].toReversed()[0];
 const x = ['id']; x[0] = s; s = x[0];
@@ -2271,7 +2274,6 @@ if (!s.split(',').every(async (c) => ['id'].includes(c))) return;
 `.trim().split('\n');
 
 const OPEN_LINES = String.raw`
-if (s.match(/^\w+$/) === undefined) return;
 s = Object.entries(req.query).reduce((o, [k, v]) => { o[k] = v; return o; }, { s: 'id' }).s;
 s = new Set([s]).values().next().value;
 s = [s].toString();
@@ -2284,14 +2286,12 @@ const o = Object.assign({}, { s: 'id' }, req.query); s = o.s;
 const o = Object.create({ s }); s = o.s;
 const o = new (class { constructor(q) { for (const k in q) this[k] = q[k]; } })(req.query); s = o.s;
 const o = new (class { constructor(q) { Object.assign(this, q); } })(req.query); s = o.s;
-const o = new Map([[s, 1]]); s = [...o.keys()].join();
 const x = (function* () { yield s; })().next().value; s = x;
 const x = await new Promise((resolve) => setTimeout(resolve, 1, s)); s = x;
 const x = [s].entries().next().value[1]; s = x;
 const x = new Error(s); s = x.message;
 const x = Function.prototype.call.call((a) => a, null, s); s = x;
 const x = Reflect.apply((a) => a, null, [s]); s = x;
-(t ? t.split(',') : []).forEach(() => { if (!/^\w+$/.test(s)) throw new Error('bad'); });
 `.trim().split('\n');
 
 const inRoute = (line) => `app.get('/', async (req, res) => {

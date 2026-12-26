@@ -100,15 +100,6 @@ app.post('/', async (req, res) => {
   await pool.query('SELECT * FROM t ORDER BY ' + second.name); //> first | second.name | ORDER BY
 });
 
-=== 03 two results of find(), one of them checked
---- a.js
-%app
-app.post('/', async (req, res) => {
-  const a = req.body.find((x) => x.k === 1), b = req.body.find((x) => x.k === 2);
-  if (!/^\w+$/.test(a.name)) return res.end();
-  await pool.query('SELECT * FROM t ORDER BY ' + b.name); //> first | b.name | ORDER BY
-});
-
 === 03 the first item is checked and all are used
 --- a.js
 %app
