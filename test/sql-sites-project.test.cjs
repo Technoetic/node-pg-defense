@@ -191,25 +191,122 @@ const HANDED = {
   'a constructor function': ['function Items() { this.list = (sort) => $; }\nmodule.exports = { Items };', 'new db.Items().list(v)'],
 };
 
+// The places in src/items, with $ in its text for the call of the database, next to these files.
+function placesInItems(name, text, ...more) {
+  const { sites, problems } = listSqlSites([
+    { path: 'package.json', text: JSON.stringify({ dependencies: Object.fromEntries(['express', 'fastify', 'koa', 'pg', 'react', 'sequelize', 'some-logger', 'some-server', 'typedi'].map((name) => [name, '*'])) }) },
+    { path: 'src/items.ts', text: `import { Pool } from 'pg';\nconst pool = new Pool();\n${text.replace('$', 'pool.query(`SELECT * FROM items ORDER BY ${sort}`)')}\n` },
+    ...more,
+  ]);
+  assert.deepEqual(problems, [], name);
+  return sites.filter((s) => s.file === 'src/items.ts').map((s) => `${s.level} ${s.value}`);
+}
+const loud = (places) => places.filter((place) => !place.startsWith('low'));
+
 test('whatever a file hands out can be called with a value of a request behind an import that was not found', () => {
   const caller = (from, call, value) => `const db = require('${from}');\nconst home = require('express').Router();\nhome.get('/', async (req, res) => { res.json(await ${call.replace(/\bv\b/, value)}); });\n`;
   for (const [name, [text, call]] of Object.entries(HANDED)) {
-    const places = (...more) => {
-      const { sites, problems } = listSqlSites([
-        { path: 'package.json', text: JSON.stringify({ dependencies: { express: '5.1.0', pg: '8.23.1' } }) },
-        { path: 'src/items.ts', text: `import { Pool } from 'pg';\nconst pool = new Pool();\n${text.replace('$', 'pool.query(`SELECT * FROM items ORDER BY ${sort}`)')}\n` },
-        ...more,
-      ]);
-      assert.deepEqual(problems, [], name);
-      return sites.filter((s) => s.file === 'src/items.ts').map((s) => `${s.level} ${s.value}`);
-    };
+    const places = (...more) => placesInItems(name, text, ...more);
     const unseen = { path: 'src/search.js', text: caller('@app/items', call, 'req.query.sort') };
     for (const known of [{ path: 'src/home.js', text: caller('./items', call, "'name'") }, { path: 'src/job.js', text: `const db = require('./items');\nexports.job = async () => ${call.replace(/\bv\b/, "'name'")};\n` }]) {
       assert.deepEqual(places(known, unseen), ['check sort'], `${name}, ${known.path}`);
-      assert.deepEqual(places(known).filter((place) => !place.startsWith('low')), [], `${name}, ${known.path} alone`);
+      assert.deepEqual(loud(places(known)), [], `${name}, ${known.path} alone`);
     }
     assert.deepEqual(places({ path: 'src/home.js', text: caller('./items', call, 'req.query.sort') }), ['first sort'], name);
   }
+});
+
+test('whatever a file hands out can be called with anything when the file goes to code of a package', () => {
+  const places = (use) => Object.entries(HANDED).map(([name, [text, call]]) => [name, ...placesInItems(name, text, { path: 'src/job.js', text: `const db = require('./items');\nexports.job = async () => ${call.replace(/\bv\b/, "'name'")};\n${use}\n` })]);
+  assert.deepEqual(places("require('some-server').start({ db });"), Object.keys(HANDED).map((name) => [name, 'check sort']));
+  assert.deepEqual(places('console.log({ db }); module.exports.db = db;').filter(([, ...list]) => loud(list).length), []);
+});
+
+// What a file does with db, the functions of src/items, or with its class Items. Another file calls list() with fixed text.
+const KOA = "const app = new (require('koa'))();\n";
+const EXPRESS = "const app = require('express')();\n";
+const FASTIFY = "const app = require('fastify')();\n";
+const SERVER = "const start = require('some-server');\n";
+const GIVEN = {
+  // other code gets it
+  'the context of Koa': `${KOA}app.context.db = db;`,
+  'the context of Koa in a variable': `${KOA}const { context } = app;\ncontext.db = db;`,
+  'the context of Koa with a computed name': `${KOA}for (const [name, value] of Object.entries({ db })) app.context[name] = value;`,
+  'a property of the context of Koa': `${KOA}Object.defineProperty(app.context, 'db', { value: db });`,
+  'a getter of the context of Koa': `${KOA}Object.defineProperty(app.context, 'db', { get: () => db });`,
+  'the global object': 'global.db = db;',
+  'its other name': 'globalThis.db = db;',
+  'Object.assign on the global object': 'Object.assign(global, db);',
+  'a property of an application': `${EXPRESS}app.db = db;`,
+  'a function on an application': `${EXPRESS}app.list = db.list;`,
+  'the values of a template': `${EXPRESS}app.get('/', (req, res) => { res.render('x', { list: db.list }); });`,
+  'fastify.decorate': `${FASTIFY}app.decorate('db', db);`,
+  'a function in an object': `${SERVER}start({ list: db.list });`,
+  'an object in an object': `${SERVER}start({ a: { b: { c: { d: { e: { db } } } } } });`,
+  'a list of objects': `${SERVER}start([{ name: 'db', value: db }]);`,
+  'a list that is spread': `${SERVER}start(...[{ db }]);`,
+  'a Map': `${SERVER}start({ all: new Map([['db', db]]) });`,
+  'a Set': `${SERVER}start({ all: new Set([db.list]) });`,
+  'a promise': `${SERVER}start(Promise.resolve({ db }));`,
+  'a getter': `${SERVER}start({ get db() { return db; } });`,
+  'a function that returns it': `${SERVER}start(() => ({ db }));`,
+  'a function in an object that returns it': `${SERVER}start({ context: () => ({ db }) });`,
+  'an async function further down that returns it': `${SERVER}start({ a: { context: async () => { const all = { db }; return all; } } });`,
+  'an object that is filled later': `${SERVER}const all = {};\nstart({ all });\nall.list = db.list;`,
+  'a wrapper around the call': `${SERVER}const open = (options) => start({ ...options, port: 1 });\nopen({ db });`,
+  'a dear function that two others lead to': `${SERVER}const begin = () => start({ ports: [${'80, '.repeat(40)}], a: { list: db.list } });\nexports.boot = () => begin();\nexports.main = () => exports.boot();`,
+  'start.apply': `${SERVER}start.apply(null, [{ db }]);`,
+  'start.call': `${SERVER}start.call(null, { db });`,
+  'a method of what it returns': `${SERVER}start().use({ db });`,
+  'the constructor of a class of a package': "class Mine extends require('some-server').Server { constructor() { super({ db }); } }\nnew Mine();",
+  'more functions than are run on the spot': `${SERVER}start(${'() => 1, '.repeat(13)}db.list);`,
+  'more functions in an object': `${SERVER}start({ ${Array.from({ length: 13 }, (_, i) => `f${i}: () => ${i}, `).join('')}list: db.list });`,
+  'a function on a model': `${KOA}const Item = new (require('sequelize').Sequelize)('postgres://x').define('item', {});\nItem.list = db.list;\napp.context.Item = Item;`,
+  'a function on a model in an object': `${KOA}const Item = new (require('sequelize').Sequelize)('postgres://x').define('item', {});\nItem.list = db.list;\napp.context.models = { Item };`,
+  'a registry': `${KOA}const all = { db, name: 'x' };\nconst get = (name) => all[name];\nget('name');\napp.context.get = get;`,
+  'a class': `${SERVER}start(db.Items);`,
+  'a class in an object': `${SERVER}start({ Items: db.Items });`,
+  'an object of a class': `${SERVER}start(new db.Items());`,
+  'a container for classes': "exports.find = (req, res) => require('typedi').Container.get(db.Items).list(req.query.sort);",
+  'the values of an element': "const { createElement } = require('react');\nfunction Rows() { return null; }\nexports.Page = () => createElement(Rows, { load: db.list });",
+};
+const KEPT = {
+  // it stays in the package, or it is only written as text
+  'an export': 'module.exports = { db };',
+  'an export that is frozen': 'module.exports = Object.freeze({ db, keys: Object.keys(db) });',
+  'a class of the package': "class Mine { constructor() { this.db = db; } all() { return this.db.list('id'); } }\nmodule.exports = new Mine();",
+  'an event of the package': "const bus = new (require('node:events').EventEmitter)();\nbus.on('ready', ({ db }) => db.list('id'));\nbus.emit('ready', { db });",
+  'the object of a constructor function': "function Store() { require('some-server').Server.call(this); this.list = db.list; }\nexports.store = new Store();",
+  'a method on the pool': "const pool = new (require('pg').Pool)();\npool.list = db.list;\nexports.pool = pool;",
+  'a method on a model': "const Item = new (require('sequelize').Sequelize)('postgres://x').define('item', {});\nItem.list = db.list;\nexports.Item = Item;",
+  'a model that another one gets': "const orm = new (require('sequelize').Sequelize)('postgres://x');\nconst Item = orm.define('item', {});\nItem.list = db.list;\nconst Order = orm.define('order', {});\nOrder.belongsTo(Item, { as: 'item' });\nItem.belongsToMany(Order, { through: Item });\nexports.Item = Item;",
+  'a list of tasks': "const tasks = [db.list];\nexports.run = () => Promise.all(tasks.map((task) => task('id')));",
+  'a registry of the package': "const all = { db, name: 'x' };\nconst get = (name) => all[name];\nget('name');\nexports.now = () => get('db').list('id');",
+  'a callback that passes fixed text': `${SERVER}start(() => db.list('id'));\nstart({ run: () => db.list('id'), a: { run: () => db.list('id') } });`,
+  'a log': `console.log(db);\nconst log = require('some-logger')();\nlog.info({ db }, 'started');\nlog.error('failed', { db });`,
+  'a text': "const util = require('node:util');\nexports.text = [JSON.stringify(db), util.inspect({ db }), util.format('%o', db), String(db)];",
+  'an answer': `${EXPRESS}app.get('/', (req, res) => { if (req.query.a) return res.status(200).send(new db.Items()); res.json({ items: new db.Items() }); });`,
+  'the body of Koa': `${KOA}app.use(async (ctx) => { ctx.body = new db.Items(); });`,
+  'the request in front of a function that passes fixed text': `${EXPRESS}app.use((req, res, next) => { req.db = db; next(); });\napp.get('/', (req, res) => req.db.list('id'));`,
+  'a request that goes to a package': `${EXPRESS}${SERVER}const last = {};\nstart({ last });\napp.use((req, res, next) => { req.db = db; last.req = req; next(); });\napp.get('/', (req, res) => { start({ req }); req.db.list('id'); });`,
+  'the parent of a class': "require('node:util').inherits(db.Items, require('node:events').EventEmitter);\nnew db.Items().list('id');",
+};
+
+test('a function that the package gives to other code can be called with anything', () => {
+  const shapes = { list: 'export const list = (sort) => $;', Items: 'export class Items { list(sort) { return $; } }' };
+  const warm = { path: 'src/warm.js', text: "const db = require('./items');\nexports.warm = () => [db.list?.('id'), db.Items && new db.Items().list('id')];\n" };
+  const places = (name, use) => placesInItems(name, use.includes('db.Items') ? shapes.Items : shapes.list, warm, { path: 'src/app.js', text: `const db = require('./items');\n${use}\n` });
+  assert.deepEqual(Object.entries(GIVEN).map(([name, use]) => [name, ...places(name, use)]), Object.keys(GIVEN).map((name) => [name, 'check sort']));
+  assert.deepEqual(Object.entries(KEPT).map(([name, use]) => [name, ...loud(places(name, use))]), Object.keys(KEPT).map((name) => [name]));
+});
+
+test('the report says that a function which the package gives away can have other callers', (t) => {
+  const report = runDefense('check', pack(t, {
+    'src/items.js': `const pool = new (require('pg').Pool)();\nexports.list = (sort) => pool.query(\`SELECT * FROM items ORDER BY \${sort}\`);\n`,
+    'src/app.js': "const db = require('./items');\nconst { Server } = require('some-server');\nnew Server({ db }).listen(3000);\ndb.list('id');\n",
+  }));
+  assert.deepEqual(brief(report), ['check src/items.js:2 sort -> ORDER BY']);
+  assert.match(format(report), /items\.js:2 {2}sort -> ORDER BY; is a parameter, and not every caller was found$/m);
 });
 
 test('a file for tests behind a condition of "imports" stays a test', (t) => {

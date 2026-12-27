@@ -203,6 +203,60 @@ test('loops in each other that only fill another list are read once each', () =>
   assert.ok(eight < one * 3, `${one} and ${eight} steps`);
 });
 
+// What a program does with db, whose n functions compose a statement. Every caller that is seen passes fixed text.
+const GIVEN = {
+  'functions of one file': (n) => ['start({ db });', n],
+  'functions in one object': (n) => [`start({ ${rep(n, (i) => `f${i}: db.f${i}, `)}});`, n],
+  'calls that get the same object': (n) => [rep(n, (i) => `start({ db }, ${i});\n`)],
+  'objects inside each other': (n) => [`start(${'{ a: '.repeat(n)}db${' }'.repeat(n)});`],
+  'objects that stand twice in the next one': (n) => [`exports.open = () => {\nlet o = { db };\n${rep(n, () => 'o = { a: o, b: o };\n')}start(o);\n};`],
+  'objects that hold each other': (n) => [`exports.open = () => {\nconst o = { db };\n${rep(n, (i) => `o.k${i} = { o, list: [o, o] };\n`)}start(o);\n};`],
+  'more objects than are looked through at once': (n) => [`exports.open = () => { start({ ${rep(20 * n, (i) => `k${i}: { i: ${i} }, `)}z: { db } }); };`],
+  'functions that give the next one away': (n) => [rep(n, (i) => `const g${i} = (x) => { start({ next: g${i + 1} }); return x; };\n`) + `const g${n} = (x) => { start({ db }); return x; };\nstart({ first: g0 });`],
+};
+
+test('functions that go to a package are looked at once each, however they get there', () => {
+  for (const [name, make] of Object.entries(GIVEN)) {
+    const [small, large] = [50, 200].map((n) => {
+      const [use, count = 1] = make(n);
+      const out = run([
+        js(`const pool = new (require('pg').Pool)();\n${rep(count, (i) => `exports.f${i} = (a) => pool.query('SELECT ' + a);\n`)}`, 'src/db.js'),
+        js(`const db = require('./db');\nconst start = require('some-server');\n${rep(count, (i) => `db.f${i}('1');\n`)}${use}\n`),
+      ]);
+      assert.deepEqual(out.problems, [], `${name}, ${n}`);
+      assert.deepEqual(levels(out), Array(count).fill('check'), `${name}, ${n}`);
+      return out.stats.steps;
+    });
+    assert.ok(large <= small * 4.4, `${name}: ${small} and ${large} steps`);
+  }
+});
+
+test('the functions that go to a package do not use up the steps, and what is left out is listed as not reached', () => {
+  const LAST = 12;
+  // Every caller passes fixed text. The last function costs the least.
+  const given = (times, end, more = '') => {
+    const db = Array.from({ length: LAST + 1 }, (_, i) => js(`const pool = new (require('pg').Pool)();\nexports.run = (a) => {\nlet n = 0;\n${rep(i < LAST ? 30 : 1, (j) => `if (a.k${j}) n += ${j};\n`)}return ${end};\n};\n${more}`, `src/db${i}.js`));
+    const use = (last) => js(`const all = { ${db.map((_, i) => `db${i}: require('./db${i}'), `).join('')}};\n${db.map((_, i) => `all.db${i}.run({ by: '1' });\n`).join('')}${last}\n`);
+    const alone = run([...db, use('')]);
+    assert.deepEqual(alone.problems, []);
+    // Each function would run once more. Half of the steps that are left are enough for a part of them.
+    const steps = times * alone.stats.steps;
+    const out = run([...db, use("require('some-server')({ all });")], { limits: { steps } });
+    assert.ok(out.stats.finished && out.stats.steps < 0.9 * steps, `${alone.stats.steps} and ${out.stats.steps} steps`);
+    assert.ok(out.problems.length > 2 && out.problems.length < 10 && out.problems.every((p) => p.reason === 'stopped_at_limit'), JSON.stringify(out.problems));
+    assert.ok(out.problems.every((p) => p.file !== db[LAST].path), 'what costs the least comes first');
+    // One entry for each file, whether its function was left out or not.
+    assert.deepEqual(out.sites.map((s) => `${s.file} ${s.level}`).sort(), db.map((f) => `${f.path} check`).sort());
+    return { alone, out, isLeft: (s) => out.problems.some((p) => p.file === s.file) };
+  };
+  const { alone, out, isLeft } = given(2, "pool.query('SELECT * FROM t ORDER BY ' + a.by)");
+  assert.deepEqual(alone.sites, []);
+  for (const s of out.sites) assert.equal(s.reason, isLeft(s) ? 'stands in code that the analysis did not reach' : 'is a parameter, and not every caller was found', s.file);
+  // These texts are on the list already, because another function passes an argument on.
+  const composed = given(1.5, "'SELECT * FROM t ORDER BY ' + a.by", 'exports.other = (x) => exports.run(x);\n');
+  assert.deepEqual(levels(composed.alone), Array(LAST + 1).fill('check'));
+});
+
 test('small budgets end in problems, never in an exception', () => {
   const file = GROWING['handlers in one file'](300);
   for (const limits of [{ steps: 0 }, { steps: 1 }, { steps: 50 }, { rootSteps: 0 }, { rootSteps: 1 }, { rootSteps: 5 }, { steps: 200, rootSteps: 10 }]) {
