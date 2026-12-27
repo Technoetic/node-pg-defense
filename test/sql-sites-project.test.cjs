@@ -237,6 +237,11 @@ test('editable places in tests come last', (t) => {
   assert.deepEqual(text.match(/^ {4}\S+\.js:5/gm).map((l) => l.trim()), ['src/a.js:5', 'src/b.js:5', '__tests__/a.js:5', '__tests__/b.js:5', 'src/a.test.js:5']);
 });
 
+test('the first line of the list does not say that a setting was checked', (t) => {
+  const text = format(runDefense('check', pack(t, { 'a.js': "const { Pool } = require('pg');\nconst pool = new Pool();\nconst schema = process.env.SCHEMA;\npool.query(`SELECT * FROM ${schema}.t`);\n" })));
+  assert.match(text, /^SQL text built from other values: nothing to look at first, 1 not from outside, or checked, converted or quoted on the way \(--all lists them\)$/m);
+});
+
 test('a package that cannot be edited has one warning for one place', (t) => {
   const handler = "app.get('/', async (req, res) => res.json(await pool.query(`SELECT * FROM t WHERE a = '${req.query.a}'`)));\n";
   for (const dependencies of [{ express: '5', pg: 'catalog:' }, { express: '5' }]) {
