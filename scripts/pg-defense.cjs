@@ -36,7 +36,7 @@ const {
 const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
 const { buildOverview, formatReport, formatDiff } = require('../lib/report-text.cjs');
 const { kindOf } = require('../lib/warning-kind.cjs');
-const { buildSqlSites, markAutomaticEdits, siteWarnings } = require('../lib/site-findings.cjs');
+const { LIST_ONLY, buildSqlSites, markAutomaticEdits, siteWarnings } = require('../lib/site-findings.cjs');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
 const { scanProject, missingDriver, atomicApply, editBlocker, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
@@ -383,7 +383,8 @@ function runDefense(command, project, opts = {}) {
   }
   const { root, files, skipped, notRead, stack, otherDatabase, canTransformPg } = scanProject(path.resolve(project));
   if (stack === null && (command === 'apply' || otherDatabase)) throw missingDriver(otherDatabase);
-  const { sqlSites, covers, replaces } = buildSqlSites(files);
+  let heldBack = 0; // edits that apply would make if the driver, the lock file and the workspace were clear
+  const { sqlSites, covers, replaces, followed } = buildSqlSites(files);
   // Packages of a monorepo often get the driver from another package. Their SQL is read all the same.
   if (stack === null && !sqlSites.sites.length && !sqlSites.calls.found && !files.some((f) => /\.sql$/i.test(f.path)))
     throw missingDriver(null);
@@ -454,7 +455,8 @@ function runDefense(command, project, opts = {}) {
     for (const r of result.findings) {
       if (r.kind === 'notice') {
         if (/\.[cm]?tsx?$/i.test(f.path) && covers(f.path)) continue;
-        pushNotice(f.path, r.control, r.line, r.message);
+        const listOnly = /\.jsx$/i.test(f.path) && covers(f.path) && followed(f.path);
+        pushNotice(f.path, r.control, r.line, listOnly ? LIST_ONLY : r.message);
       }
       else pushFinding(f.path, r.control, r.line, r.message);
     }
@@ -477,10 +479,15 @@ function runDefense(command, project, opts = {}) {
       continue;
     }
     if (!canTransformPg) {
+      heldBack += result.edits.length;
+      // A place to look at first is a warning of the list already. One warning for a place is enough.
+      const isWarning = (line) => sqlSites.sites.some((s) => s.level === 'first' && s.runs?.file === f.path && s.runs.line === line);
+      const open = result.edits.find((e) => !isWarning(e.line));
+      if (!open) continue;
       pushFinding(
         f.path,
         '01',
-        result.edits[0].line,
+        open.line,
         'Resolve the driver identity, lockfile and enclosing workspace before editing this package.',
       );
       continue;
@@ -537,11 +544,13 @@ function runDefense(command, project, opts = {}) {
         control: e.control,
         line: e.line,
         values: e.values,
+        alone: e.alone,
         check: 'value_not_already_quote_doubled',
       })),
     );
   }
   markAutomaticEdits(sqlSites, locations);
+  for (const c of locations) delete c.alone;
   for (const { file, control, line, message, site } of siteWarnings(sqlSites)) {
     findings.push({ file, control, line, message, site });
     controlFindings.push({ file, control, line });
@@ -647,6 +656,7 @@ function runDefense(command, project, opts = {}) {
       findings,
       candidates: locations,
       applied: tx !== null,
+      heldBack,
       sqlSites,
       postgresqlConfirmed: stack !== null,
     }),

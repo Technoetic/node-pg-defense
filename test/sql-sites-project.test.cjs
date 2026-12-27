@@ -1,0 +1,147 @@
+'use strict';
+
+// Whole packages on disk through the command's own code: which files reach the list of SQL places, and what the
+// reports say about places that an edit, another call on the line or an older report also names.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { runDefense, runDiff, format } = require('../scripts/pg-defense.cjs');
+const { listSqlSites } = require('../lib/sql-sites.cjs');
+const { Project } = require('../lib/sites/project.cjs');
+const { toSarif } = require('../lib/sarif.cjs');
+
+function pack(t, files, dependencies = { express: '5.1.0', pg: '8.23.1' }) {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'npd-project-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [name, text] of Object.entries({ 'package.json': JSON.stringify({ name: 'app', private: true, dependencies }), ...files })) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), text);
+  }
+  return dir;
+}
+
+test('a module of Node.js is never taken for an import that got lost', () => {
+  const project = new Project([{ path: 'package.json', text: '{}' }]);
+  const names = require('node:module').builtinModules.filter((name) => !name.startsWith('_'));
+  assert.ok(names.length > 40);
+  assert.deepEqual(names.filter((name) => project.isLost(name)), []);
+  assert.deepEqual(['express', '@db/items', 'fsx'].filter((name) => project.isLost(name)), ['express', '@db/items', 'fsx']);
+});
+
+const brief = (report) => report.sqlSites.sites.map((s) => `${s.level} ${s.file}:${s.line} ${s.value} -> ${s.place}`);
+const APP = "const express = require('express');\nconst { Pool } = require('pg');\nconst app = express();\nconst pool = new Pool();\n";
+
+const ITEMS = "import { pool } from './pool';\nexport const items = (sort: string) => pool.query(`SELECT * FROM items ORDER BY ${sort}`);\n";
+const POOL = "import { Pool } from 'pg';\nexport const pool = new Pool();\n";
+const FIXED = "import { items } from './items';\nexport const newest = () => items('created_at');\n";
+const ROUTE = "import express from 'express';\nimport { items } from '@db/items';\nconst app = express();\napp.get('/', async (req, res) => res.json(await items(req.query.sort as string)));\n";
+
+test('a path alias of tsconfig.json leads the request value to the place', (t) => {
+  const report = runDefense('check', pack(t, {
+    'tsconfig.json': '{ // comment\n "compilerOptions": { "baseUrl": ".", "paths": { "@db/*": ["src/database/*"] }, }, }',
+    'src/database/pool.ts': POOL, 'src/database/items.ts': ITEMS, 'src/database/newest.ts': FIXED, 'src/app.ts': ROUTE,
+  }));
+  assert.deepEqual(brief(report), ['first src/database/items.ts:2 sort -> ORDER BY']);
+});
+
+test('a caller behind an alias that nobody declares keeps the place open', (t) => {
+  // Without the setting the only caller that was found passes fixed text. That must not make the place harmless.
+  const report = runDefense('check', pack(t, {
+    'src/database/pool.ts': POOL, 'src/database/items.ts': ITEMS, 'src/database/newest.ts': FIXED, 'src/app.ts': ROUTE,
+  }));
+  assert.deepEqual(brief(report), ['check src/database/items.ts:2 sort -> ORDER BY']);
+  // When every import is found, the callers in the package are all there are.
+  const closed = runDefense('check', pack(t, { 'src/database/pool.ts': POOL, 'src/database/items.ts': ITEMS, 'src/database/newest.ts': FIXED }));
+  assert.deepEqual(brief(closed), ['low src/database/items.ts:2 sort -> ORDER BY']);
+});
+
+test('files that hand a name on in a circle do not stop the check', (t) => {
+  const query = "import { Pool } from 'pg';\nconst pool = new Pool();\nexport const one = (req: any) => pool.query(`SELECT * FROM t WHERE a = '${req.query.a}'`);\n";
+  for (const files of [
+    { 'src/a.ts': "export { x } from './b';\n" + query, 'src/b.ts': "export { x } from './a';\n" },
+    { 'src/@prisma/client.ts': "import { PrismaClient } from '@prisma/client';\nexport { PrismaClient };\n" + query },
+    { 'src/a.ts': "export * from './b';\n" + query, 'src/b.ts': "export * from './a';\nimport { y } from './a';\nexport { y };\n" },
+  ]) {
+    const { sites } = runDefense('check', pack(t, files)).sqlSites;
+    assert.deepEqual(sites.map((s) => [s.level, s.value]), [['first', 'req.query.a']]);
+  }
+});
+
+test('syntax that one set of parser options refuses is read with another', () => {
+  const read = (file, text) => {
+    const out = listSqlSites([{ path: file, text }]);
+    assert.deepEqual(out.problems, []);
+    return out.sites.map((s) => [s.level, s.line]);
+  };
+  const query = "  find(req: any) { return this.pool.query(`SELECT * FROM t WHERE a = '${req.query.a}'`); }\n";
+  const head = "import { Pool } from 'pg';\n";
+  assert.deepEqual(read('a.ts', `${head}export @Injectable() class A {\n  pool = new Pool();\n${query}}\n`), [['first', 4]]);
+  assert.deepEqual(read('b.ts', `${head}export class A {\n  accessor pool = new Pool();\n${query}}\n`), [['first', 4]]);
+  assert.deepEqual(read('c.ts', `${head}@Injectable()\nexport class A {\n  constructor(@Inject(DB) private readonly pool: Pool) {}\n${query}}\n`), [['first', 5]]);
+  assert.deepEqual(read('d.js', "\ufeff#!/usr/bin/env node\nconst { Pool } = require('pg');\nexports.f = (req) => new Pool().query(`SELECT ${req.query.a}`);\n"), [['first', 3]]);
+});
+
+test('an edit speaks only for the values that it binds', (t) => {
+  // Two statements on one line: the first can be edited, the second holds a name.
+  const line = "app.get('/', async (req, res) => {\n  const { q, sort } = req.query;\n  const rows = q ? await pool.query(`SELECT * FROM t WHERE a = '${q}' AND b = '${q}'`) : await pool.query(`SELECT * FROM t ORDER BY ${sort}`);\n  res.json(rows);\n});\n";
+  const dir = pack(t, { 'app.js': APP + line });
+  const report = runDefense('check', dir);
+  const sort = report.sqlSites.sites.find((s) => s.value === 'sort');
+  assert.deepEqual([sort.level, sort.control, sort.automaticEdit], ['first', '10', false]);
+  assert.ok(report.findings.some((f) => f.control === '10' && f.line === 7));
+  assert.match(format(report), /app\.js:7 {2}sort \(req\.query\.sort\) -> ORDER BY/);
+  assert.equal(report.candidates.some((c) => 'alone' in c), false);
+  if (report.candidates.length) assert.match(format(runDefense('apply', dir)), /sort \(req\.query\.sort\) -> ORDER BY/);
+});
+
+test('a place that an edit can bind stands in the reports once', (t) => {
+  const handler = "app.get('/:d', async (req, res) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(req.params.d)) return res.sendStatus(400);\n  res.json(await pool.query(`SELECT * FROM t WHERE day = '${req.params.d}'`));\n});\n";
+  const report = runDefense('check', pack(t, { 'app.js': APP + handler }));
+  assert.equal(report.candidates.length, 1);
+  assert.deepEqual(report.sqlSites.sites.map((s) => [s.level, s.automaticEdit]), [['low', true]]);
+  assert.match(format(report), /SQL text built from other values: 1 to look at first\n/);
+  assert.equal(format(report, { all: true }).split('\n').filter((l) => /app\.js:7/.test(l) && !/^ {2}\d\d {2}/.test(l)).length, 1);
+  assert.equal(toSarif(report, { all: true }).runs[0].results.filter((r) => r.ruleId.endsWith('01')).length, 1);
+});
+
+test('a package that cannot be edited has one warning for one place', (t) => {
+  const handler = "app.get('/', async (req, res) => res.json(await pool.query(`SELECT * FROM t WHERE a = '${req.query.a}'`)));\n";
+  for (const dependencies of [{ express: '5', pg: 'catalog:' }, { express: '5' }]) {
+    const report = runDefense('check', pack(t, { 'app.js': APP + handler }, dependencies));
+    assert.deepEqual(report.findings.filter((f) => f.kind !== 'notice' && f.file === 'app.js').map((f) => [f.control, f.line]), [['01', 5]]);
+  }
+});
+
+test('a JSX file whose SQL was followed is not called unread', (t) => {
+  const page = "import { Pool } from 'pg';\nconst pool = new Pool();\nexport async function getServerSideProps({ query }) {\n  const { rows } = await pool.query(`SELECT * FROM t ORDER BY ${query.sort}`);\n  return { props: { rows } };\n}\nexport default ({ rows }) => <p>{rows.length}</p>;\n";
+  const text = format(runDefense('check', pack(t, { 'pages/list.jsx': page }, { next: '15', pg: '8.23.1' })));
+  assert.match(text, /pages\/list\.jsx:4 {2}query\.sort/);
+  assert.match(text, /In 1 JSX file the rules outside the SQL list could not read the code\./);
+  assert.doesNotMatch(text, /Not parsed/);
+  const broken = format(runDefense('check', pack(t, { 'pages/list.jsx': 'const a = <p>;\n' })));
+  assert.match(broken, /Not parsed: 1 JavaScript file \(pages\/list\.jsx\)/);
+});
+
+test('diff does not call a warning gone when the later list did not read the file, and says when the place is still listed', (t) => {
+  const write = (name, report) => {
+    const file = path.join(t.dir, name);
+    fs.writeFileSync(file, JSON.stringify(report));
+    return file;
+  };
+  const handler = (value, more = '') => `${APP}const clean = require('some-package');\napp.get('/', async (req, res) => {\n  const sort = ${value};\n  res.json(await pool.query(\`SELECT * FROM t ORDER BY \${sort}\`));\n});\n${more}`;
+  t.dir = pack(t, {});
+  const check = (text) => runDefense('check', pack(t, { 'app.js': text }));
+  const before = write('before.json', check(handler('req.query.sort')));
+  const unread = runDiff(before, write('unread.json', check(handler("'id'", `// ${'x'.repeat(1024 * 1024)}\n`))));
+  assert.deepEqual(unread.diff.disappeared, []);
+  assert.deepEqual(unread.diff.unassessed.map((u) => [u.side, u.reason]), [['after', 'sql_list:not_analysed']]);
+  const lower = runDiff(before, write('lower.json', check(handler('clean(req.query.sort)'))));
+  assert.deepEqual(lower.diff.disappeared.map((d) => d.stillListed), ['check']);
+  assert.match(format(lower), /still listed as a place to check/);
+  const fixed = runDiff(before, write('fixed.json', check(handler("'id'"))));
+  assert.deepEqual(fixed.diff.disappeared.map((d) => 'stillListed' in d), [false]);
+});

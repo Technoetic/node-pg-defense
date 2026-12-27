@@ -57,12 +57,12 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json --fail-
 | 종료 코드 | 조건 |
 | --- | --- |
 | `1` | 실행 또는 입력 오류. 명령이 쓰지 않는 옵션을 붙여도 변경 전에 거부한다. |
-| `3` | `check --fail-on-incomplete`가 켜져 있고 `coverageFingerprint.complete`가 거짓이다. `4`와 `2`보다 우선한다. |
+| `3` | `check --fail-on-incomplete`가 켜져 있고 `coverageFingerprint.complete`나 `sqlSites.complete`가 거짓이다. `4`와 `2`보다 우선한다. |
 | `4` | `check --fail-on-warning`이 켜져 있고 경고가 있다. 또는 `diff --fail-on-new-warning`이 켜져 있고 앞 보고서에 없던 경고가 있다. 양자내성암호로 접은 경고는 `--pqc`를 함께 붙였을 때만 센다. |
 | `2` | `check --fail-on-candidate`가 켜져 있고 자동으로 고칠 수 있는 곳이 있다. |
 | `0` | 위 조건에 해당하지 않는다. 경고가 남았을 수 있고, 안전하다는 뜻이 아니다. |
 
-종료 코드 `2`, `3`, `4`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`와 `skipped`를 확인한다. TypeScript를 포함한 패키지에서는 SQL 목록 밖의 규칙이 이름만 견주므로 늘 `3`이 나온다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
+종료 코드 `2`, `3`, `4`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`, `skipped`, `sqlSites.files.notAnalysed`, `sqlSites.finished`를 확인한다. TypeScript를 포함한 패키지에서는 SQL 목록 밖의 규칙이 이름만 견주므로 늘 `3`이 나온다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
 
 `absenceProof.absentEverywhereIsProven`은 v0.32.0부터 늘 `false`다. 소스를 훑어 인젝션이 없다는 것을 증명할 수는 없다. 고른 파일을 모두 분석했는지는 `absenceProof.noKnownGapInSelectedFiles`가 알려 준다. SQL 글을 끝까지 따라갔는지는 `sqlSites.finished`와 `sqlSites.complete`에 있다.
 

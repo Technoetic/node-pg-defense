@@ -191,7 +191,7 @@ app.use((req, res, next) => {
 });
 app.get('/', async (req, res) => {
   await pool.query(`SET search_path TO "${req.tenant}"`); //> first | req.tenant | a quoted name
-  await pool.query(`SET ROLE ${res.locals.role}`); //> first | res.locals.role | a SET list
+  await pool.query(`SET ROLE ${res.locals.role}`); //> first | res.locals.role | a setting
   await pool.query(`SELECT * FROM ${req[Symbol.for('tenant')]}.t`); //> first | req[Symbol.for("tenant")] | a table or schema name
   await pool.query(`SELECT * FROM ${req.ctx.schema}.t`); //> first | req.ctx.schema | a table or schema name
   await pool.query(`SELECT * FROM ${req.ctx.fixed}.t`);

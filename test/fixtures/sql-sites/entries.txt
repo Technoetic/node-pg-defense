@@ -283,7 +283,7 @@ import { cookies, headers } from 'next/headers';
 import { pool } from '../../lib/pool';
 export default async function Page() {
   const tenant = (await headers()).get('x-tenant');
-  await pool.query(`SET search_path TO ${tenant}`); //> first | tenant | a SET list
+  await pool.query(`SET search_path TO ${tenant}`); //> first | tenant | a setting
   const store = await cookies();
   const { rows } = await pool.query(`SELECT * FROM t ORDER BY ${store.get('sort')?.value}`); //> first | store.get("sort").value | ORDER BY
   return null;

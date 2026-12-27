@@ -169,9 +169,11 @@ test('an automatic edit covers a place when it binds every value of the call', (
     return sites.map((s) => s.automaticEdit);
   };
   const at = (line, file = 'a.js') => ({ file, line });
-  const edit = (line, values) => ({ file: 'a.js', line, values });
+  const edit = (line, values, alone = true) => ({ file: 'a.js', line, values, alone });
   assert.deepEqual(marks([site(3, at(3)), site(4, at(3)), site(9, at(9))], [edit(3, 2)]), [true, true, false]);
   assert.deepEqual(marks([site(3, at(3)), site(4, at(3))], [edit(3, 1)]), [false, false], 'more places than values');
+  assert.deepEqual(marks([site(3, at(3))], [edit(3, 1, false)]), [false], 'another call stands on the same line');
+  assert.deepEqual(marks([{ ...site(3, at(3)), place: 'ORDER BY' }], [edit(3, 1)]), [false], 'a name cannot be bound');
   assert.deepEqual(marks([site(3, at(3)), { ...site(4, at(3)), file: 'b.js' }], [edit(3, 2)]), [false, false], 'a part comes from another file');
   assert.deepEqual(marks([site(3, null)], [edit(3, 1)]), [false], 'the call was not found');
   assert.deepEqual(marks([site(3, at(3, 'b.js'))], [edit(3, 1)]), [false], 'the text runs in another file');

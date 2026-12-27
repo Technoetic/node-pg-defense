@@ -168,9 +168,16 @@ test('a package below another package gets a finding instead of an edit', (t) =>
   for (const name of ['package.json', 'lookup.cjs']) fs.copyFileSync(path.join(dir, name), path.join(inner, name));
   const { data } = run(inner, 'check');
   assert.equal(data.summary.plannedEdits, 0);
-  assert.ok(data.findings.some((f) => f.message === 'Resolve the driver identity, lockfile and enclosing workspace before editing this package.'));
+  // The list has the place as one to check, so the held-back edit is the warning.
+  assert.deepEqual([data.driverEligibleForAutomaticEdit, data.overview.automaticEdits.heldBack, data.overview.warnings.total], [false, 1, 1]);
+  const text = spawnSync(process.execPath, [cli, 'check', '--project', inner], { encoding: 'utf8' }).stdout;
+  assert.match(text, /Automatic edits: none in this package\. Resolve the driver identity, lockfile and enclosing workspace first/);
   assert.equal(run(inner, 'apply').data.summary.appliedEdits, 0);
   assert.equal(fs.readFileSync(path.join(inner, 'lookup.cjs'), 'utf8'), code);
+  // A value of a request is a warning of the list already: still one warning, and no second one about the edit.
+  fs.writeFileSync(path.join(inner, 'lookup.cjs'), code.replace('exports.lookup = email => db', "require('express')().get('/', (req, res) => db").replaceAll('email}', 'req.query.email}').replace('`);', '`));'));
+  const second = run(inner, 'check').data;
+  assert.deepEqual([second.overview.automaticEdits.heldBack, second.overview.warnings.total, second.sqlSites.counts.first], [1, 1, 1]);
 });
 
 test('an edit whose result is too large to restore is left out, and one byte less is edited', (t) => {
