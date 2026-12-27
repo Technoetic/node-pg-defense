@@ -215,6 +215,7 @@ app.get('/', async (req, res) => {
   await pool.query(`SELECT * FROM t WHERE a IS DISTINCT FROM ${view.table_name}`); //> first | view.table_name | a condition
   await pool.query(`CREATE INDEX i ON t (${view.table_name})`); //> first | view.table_name | a column name
   await pool.query(`INSERT INTO t (a) VALUES (${view.table_name})`); //> first | view.table_name | a VALUES list
+  await pool.query(`SELECT sum(a) OVER (PARTITION BY ${view.table_name}) FROM t`); //> first | view.table_name | a select list
   res.end();
 });
 
@@ -240,6 +241,7 @@ app.get('/', async (req, res) => {
   await pool.query(`GRANT SELECT ON ${tenant.tenant_table} TO reader`); //> check | tenant.tenant_table | a whole condition
   await pool.query(`ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES ${tenant.tenant_table} (id)`); //> check | tenant.tenant_table | the statement text
   await pool.query(`VACUUM ANALYZE ${tenant.tenant_table}`); //> check | tenant.tenant_table | the statement text
+  await pool.query(`CREATE TABLE p PARTITION OF ${tenant.tenant_table} DEFAULT`); //> check | tenant.tenant_table | the statement text
   res.end();
 });
 
