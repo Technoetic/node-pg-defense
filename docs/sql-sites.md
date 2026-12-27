@@ -70,7 +70,7 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 checked, co
 - `The SQL analysis used up its steps before it had followed every function, so places can be missing below.` 이 줄이 나오면 목록에 빠진 자리가 있을 수 있습니다. 더 작은 패키지를 골라 다시 검사하세요.
 - `SQL text not followed to the end in: ...` 뒤에 적힌 파일은 끝까지 읽지 못했으니 직접 읽으세요.
 
-끝까지 읽지 못한 파일에는 v0.32.0까지 쓰던 규칙을 그대로 적용합니다. 한도 너머의 값은 안전하다고 하지 않고 확인할 곳으로 둡니다.
+끝까지 읽지 못한 파일에는 v0.33.0까지 쓰던 규칙을 그대로 적용합니다. 한도 너머의 값은 안전하다고 하지 않고 확인할 곳으로 둡니다.
 
 ## JSON
 
