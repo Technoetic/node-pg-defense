@@ -269,3 +269,81 @@ app.post('/5', async (req, res) => {
   c.push(req.query.x);
   await pool.query(`SELECT ${c.join(', ')} FROM t`); //> first | c | a select list
 });
+
+=== a direction with a default is checked in another case
+--- a.js
+%app
+app.get('/1', async (req, res) => {
+  const { o = 'asc' } = req.query;
+  if (!['asc', 'desc'].includes(o.toLowerCase())) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${o}`); //> low | o | ORDER BY
+});
+app.get('/2', async (req, res) => {
+  const o = req.query.o || 'asc';
+  if (!/^(asc|desc)$/.test(o.toLowerCase())) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${o}`); //> low | o | ORDER BY
+});
+app.get('/3', async (req, res) => {
+  const { o = 'ASC' } = req.query;
+  if (!['ASC', 'DESC'].includes(o.toUpperCase())) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${o.toUpperCase()}`); //> low | o.toUpperCase() | ORDER BY
+});
+app.get('/4', async (req, res) => {
+  const { o = 'asc' } = req.query;
+  if (o.toLowerCase() !== 'asc' && o.toLowerCase() !== 'desc') return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${o}`); //> low | o | ORDER BY
+});
+app.get('/5', async (req, res) => {
+  const { o = 'asc' } = req.query;
+  const way = ['asc', 'desc'].includes(o.toLowerCase()) ? o : 'asc';
+  await pool.query(`SELECT * FROM t ORDER BY name ${way}`); //> low | way | ORDER BY
+});
+app.get('/6', async (req, res) => {
+  const { o = 'asc' } = req.query;
+  if (!['asc', 'desc'].includes(o.replace(/\s/g, ''))) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${o.replace(/\s/g, '')}`); //> low | o.replace(...) | ORDER BY
+});
+app.get('/7', async (req, res) => {
+  const { o = 'asc' } = req.query;
+  if (!['asc', 'desc'].includes(o.trim().toLowerCase())) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${o}`); //> low | o | ORDER BY
+});
+app.get('/8', async (req, res) => {
+  const { o = 'zzz' } = req.query;
+  if (!['asc', 'desc'].includes(o.toLowerCase())) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${o}`); //> low | o | ORDER BY
+});
+
+=== a direction with a default whose check says nothing about what is written
+--- a.js
+%app
+app.get('/1', async (req, res) => {
+  const { o = 'asc' } = req.query;
+  if (['asc', 'desc'].includes(o.toLowerCase())) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${o}`); //> first | o | ORDER BY
+});
+app.get('/2', async (req, res) => {
+  const o = req.query.all ? 'asc' : req.query.o;
+  if (!['asc', 'desc'].includes(o.toLowerCase())) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${req.query.o}`); //> first | req.query.o | ORDER BY
+});
+app.get('/3', async (req, res) => {
+  const { o = 'asc', p = 'asc' } = req.query;
+  if (!['asc', 'desc'].includes(o.toLowerCase())) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${p}`); //> first | p | ORDER BY
+});
+app.get('/4', async (req, res) => {
+  const { o = 'asc' } = req.query;
+  if (!['asc', 'desc'].includes(o.replace(/;.*/, ''))) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${o}`); //> first | o | ORDER BY
+});
+app.get('/5', async (req, res) => {
+  const { o = 'asc' } = req.query;
+  if (!['asc', 'desc'].includes(o.replace(/;.*/, ''))) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${o.replace(/a/, '')}`); //> first | o.replace(...) | ORDER BY
+});
+app.get('/6', async (req, res) => {
+  const { o = 'asc' } = req.query;
+  if (!/^(asc|desc)/.test(o.toLowerCase())) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY name ${o}`); //> first | o | ORDER BY
+});
