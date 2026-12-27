@@ -1186,3 +1186,60 @@ app.get('/b', (req, res) => {
   if (BAD.test(s)) return res.end();
   pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> low | s | a value between quotes
 });
+
+=== the result of run() is asked for before and after somebody has waited for it, in calls that look alike
+--- app.js
+%app
+const { query, validationResult } = require('express-validator');
+const words = (v) => v.split(' ').map((w) => w.trim()).filter((w) => w.length > 1).join(' ');
+const passed = (req) => {
+  console.log(words(req.path), words(req.path), words(req.path));
+  return validationResult(req).isEmpty();
+};
+app.get('/a', async (req, res) => {
+  const work = query('s').isAlpha().run(req);
+  if (!passed(req)) console.log(1);
+  if (!passed(req)) console.log(2);
+  if (!passed(req)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${req.query.s}'`); //> first | req.query.s | a value between quotes
+  await work;
+});
+app.get('/b', async (req, res) => {
+  const work = query('s').isAlpha().run(req);
+  if (!passed(req)) console.log(1);
+  if (!passed(req)) console.log(2);
+  await work;
+  if (!passed(req)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${req.query.s}'`); //> low | req.query.s | a value between quotes
+});
+
+=== includes() of one character in calls that look alike
+--- app.js
+%app
+const words = (v) => v.split(' ').map((w) => w.trim()).filter((w) => w.length > 1).join(' ');
+const quoted = (v, path) => {
+  console.log(words(path), words(path), words(path));
+  return v.includes("'");
+};
+app.get('/a', (req, res) => {
+  const { s } = req.query;
+  console.log(s.trim());
+  if (quoted(s, req.path)) console.log(1);
+  if (quoted(s, req.path)) console.log(2);
+  if (quoted(s, req.path)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> low | s | a value between quotes
+});
+app.get('/b', (req, res) => {
+  const { s } = req.query;
+  if (quoted(s, req.path)) console.log(1);
+  if (quoted(s, req.path)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> first | s | a value between quotes
+});
+app.get('/c', (req, res) => {
+  const { s } = req.query;
+  if (quoted(s, req.path)) console.log(1);
+  if (quoted(s, req.path)) console.log(2);
+  console.log(s.trim());
+  if (quoted(s, req.path)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> low | s | a value between quotes
+});
