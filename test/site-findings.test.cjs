@@ -4,9 +4,10 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { CALL_SHAPE_MESSAGES, MSG_ESCAPING: ESCAPING } = require('../lib/js-scan.cjs');
-const { UNFIXED_TEXT } = require('../lib/refactor.cjs');
-const { REPLACED, buildSqlSites, markAutomaticEdits, placeNote, siteGroups, siteLine, siteWarnings } = require('../lib/site-findings.cjs');
+const { UNFIXED_TEXT, analyzeSource } = require('../lib/refactor.cjs');
+const { REPLACED, buildSqlSites, placeNote, siteGroups, siteLine, siteWarnings } = require('../lib/site-findings.cjs');
 const { APP, MANIFEST } = require('./fixtures/sql-sites/read.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 const plain = (text) => String(text);
 const js = (file, ...lines) => ({ path: file, text: lines.join('\n') + '\n' });
@@ -111,14 +112,15 @@ test('the groups of the text report: what to do first, then the places to check,
   assert.equal(groups.usualCall, null);
 });
 
-test('a helper that runs most statements is named once', () => {
+test('a helper that runs most statements is named once, and a place that runs its own text says so', () => {
   const { sqlSites } = build(
-    js('db.js', "const pool = new (require('pg').Pool)();", 'exports.run = (text) => pool.query(text);'),
-    js('a.js', "const app = require('express')();", "const { run } = require('./db');", ...['a', 'b', 'c'].map((k) => `app.get('/${k}', (req) => run('SELECT * FROM t WHERE a = ' + req.query.${k}));`)),
+    js('db.js', "const pool = new (require('pg').Pool)();", 'exports.run = (text) => pool.query(text);', 'exports.pool = pool;'),
+    js('a.js', "const app = require('express')();", "const { run, pool } = require('./db');", ...['a', 'b', 'c'].map((k) => `app.get('/${k}', (req) => run('SELECT * FROM t WHERE a = ' + req.query.${k}));`), "app.get('/d', (req) => pool.query('SELECT * FROM t WHERE a = ' + req.query.d));"),
   );
   const groups = siteGroups(sqlSites, plain);
   assert.equal(groups.usualCall, 'db.js:2');
-  assert.deepEqual(groups.first[0].lines, ['a', 'b', 'c'].map((k, i) => `a.js:${i + 3}  req.query.${k} -> a condition`));
+  assert.deepEqual(groups.first[0].lines, [...['a', 'b', 'c'].map((k, i) => `a.js:${i + 3}  req.query.${k} -> a condition`), 'a.js:6  req.query.d -> a condition; runs here']);
+  assert.equal(siteLine(sqlSites.sites[3], plain), 'a.js:6  req.query.d -> a condition');
   assert.equal(siteLine(sqlSites.sites[0], plain), 'a.js:3  req.query.a -> a condition; runs in db.js:2');
   assert.equal(placeNote(sqlSites.sites[0]), ' (runs in db.js:2)');
 });
@@ -161,23 +163,70 @@ test('nothing is replaced when the analysis used up its steps', () => {
   assert.equal(replaces(ESCAPING, 'a.js', 3), false);
 });
 
-test('an automatic edit covers a place when it binds every value of the call', () => {
-  const site = (line, runs) => ({ file: 'a.js', line, endLine: line, level: 'first', value: 'v', source: null, place: 'a condition', reason: 'comes from the request', note: null, runs, automaticEdit: false });
-  const marks = (sites, candidates) => {
-    const sqlSites = { sites };
-    markAutomaticEdits(sqlSites, candidates);
-    return sites.map((s) => s.automaticEdit);
+const POOL = ["const { Pool } = require('pg');", 'const pool = new Pool();', "const app = require('express')();"];
+// The list after the edits that the codemod plans for these files, or for the ones that are chosen.
+function marked(files, chosen = () => true) {
+  const { sqlSites, markAutomaticEdits } = build(...files);
+  const edits = files.filter((f) => chosen(f.path)).flatMap(({ path, text }) => analyzeSource(text, path).edits.map((e) => [{ file: path, line: e.line }, e.call]));
+  markAutomaticEdits(new Map(edits));
+  assert.deepEqual(sqlSites.sites.map((s) => s.level), sqlSites.sites.map((s) => s.level).sort((a, b) => 'first check low'.indexOf(a) - 'first check low'.indexOf(b)));
+  return [edits.length, ...sqlSites.sites.map((s) => `${s.automaticEdit ? 'edit' : 'open'} ${s.level} ${s.file}:${s.line} ${s.value} -> ${s.place}`)];
+}
+
+test('an automatic edit covers the places of its own call and nothing else', () => {
+  const at = (...lines) => js('a.js', ...POOL, "app.get('/', async (req, res) => {", ...lines, '});');
+  const NAME = "await pool.query(`SELECT a FROM t WHERE a = '${name}'`);";
+  assert.deepEqual(marked([at("await pool.query(`SELECT a FROM t WHERE a = '${req.query.a}' AND b = '${req.query.b}'`);")]), [1, 'edit first a.js:5 req.query.a -> a value between quotes', 'edit first a.js:5 req.query.b -> a value between quotes']);
+  assert.deepEqual(marked([at('const name = req.query.a;', NAME, "await pool.query(`SELECT a FROM t WHERE a = '${name}' LIMIT 1`);")]), [1, 'edit first a.js:6 name -> a value between quotes', 'open first a.js:7 name -> a value between quotes']);
+  // The text of the value closes the quotes itself: this is a name, and binding it changes what the statement does.
+  assert.deepEqual(marked([at("const name = `x' ORDER BY ${req.query.a}`;", NAME)]), [1, 'open first a.js:5 req.query.a -> ORDER BY']);
+  // No call was found that runs this text.
+  assert.deepEqual(marked([at('const name = req.query.a;', NAME, "res.locals.text = `SELECT a FROM t WHERE a = '${name}'`;")]), [1, 'edit first a.js:6 name -> a value between quotes', 'open check a.js:7 name -> a value between quotes']);
+  // The same text in another file ends its call at the same position there.
+  const [a, b] = ['a.js', 'b.js'].map((file) => ({ ...at('const name = req.query.a;', NAME), path: file }));
+  assert.deepEqual(marked([a, b], (file) => file === 'b.js'), [1, 'open first a.js:6 name -> a value between quotes', 'edit first b.js:6 name -> a value between quotes']);
+  assert.deepEqual(marked([a], () => false), [0, 'open first a.js:6 name -> a value between quotes']);
+});
+
+test('a value that enters two statements is judged for each of them', () => {
+  const both = (other, ...callers) => js('a.js', ...POOL, `const f = (v) => Promise.all([pool.query(\`SELECT a FROM t WHERE a = '\${v}'\`), ${other}]);`, ...callers);
+  const ORDER = 'pool.query(`SELECT a FROM t ORDER BY ${v}`)';
+  assert.deepEqual(marked([both(ORDER, "app.get('/', (req) => f(req.query.a));")]), [1, 'edit first a.js:4 v -> a value between quotes', 'open first a.js:4 v -> ORDER BY']);
+  assert.deepEqual(marked([both('/^[a-z]+$/.test(v) && ' + ORDER, "app.get('/', (req) => f(req.query.a));")]), [1, 'edit first a.js:4 v -> a value between quotes', 'open low a.js:4 v -> ORDER BY']);
+  assert.deepEqual(marked([both(ORDER, "app.get('/', (req) => f(Number(req.query.a)));")]), [1, 'edit low a.js:4 v -> a value between quotes', 'open low a.js:4 v -> ORDER BY']);
+  assert.deepEqual(marked([both(ORDER, 'exports.f = f;')]), [1, 'edit check a.js:4 v -> a value between quotes', 'open check a.js:4 v -> ORDER BY']);
+  // What is left stands behind the other places to look at first.
+  const more = "app.get('/b', (req) => pool.query(`SELECT a FROM t LIMIT ${req.query.n}`));";
+  assert.deepEqual(marked([both('/^[a-z]+$/.test(v) && ' + ORDER, "app.get('/', (req) => f(req.query.a));", more)]), [1, 'edit first a.js:4 v -> a value between quotes', 'open first a.js:6 req.query.n -> LIMIT', 'open low a.js:4 v -> ORDER BY']);
+  // The first statement has so many callers that not every finding is kept. The second one still has its entry.
+  const callers = ['one', 'two'].flatMap((name) => Array.from({ length: 450 }, (_, i) => `app.get('/${name}/${i}', (req) => ${name}(req.session.k${i}));`));
+  const crowded = js('a.js', ...POOL, 'const word = (v) => `${v} x`;', "const one = (v) => { const k = word(v); return pool.query(`SELECT a FROM t WHERE a = '${k}'`); };", 'const two = (v) => { const k = word(v); return pool.query(`SELECT a FROM t ORDER BY ${k}`); };', ...callers);
+  assert.deepEqual(marked([crowded]), [1, 'edit check a.js:4 v -> a value between quotes', 'open check a.js:4 v -> ORDER BY']);
+});
+
+test('the two entries of a divided place name their own calls and the way there', () => {
+  const [ONE, TWO] = ["await pool.query(`SELECT a FROM t WHERE a = '${k}'`);", "await many(`SELECT a FROM u WHERE a = '${k}'`);"];
+  const entries = (...calls) => {
+    const { path, text } = js('a.js', ...POOL, 'const word = (v) => `${v} x`;', 'const many = (text) => pool.query(text);', "app.get('/', async (req) => {", 'const k = word(req.query.k);', ...calls, '});');
+    const { sqlSites, markAutomaticEdits } = build({ path, text });
+    markAutomaticEdits(new Map(analyzeSource(text, path).edits.map((e) => [{ file: path, line: e.line }, e.call])));
+    return sqlSites.sites.filter((s) => s.line === 4).map((s) => [s.automaticEdit, s.runs.line, s.via]);
   };
-  const at = (line, file = 'a.js') => ({ file, line });
-  const edit = (line, values, alone = true) => ({ file: 'a.js', line, values, alone });
-  assert.deepEqual(marks([site(3, at(3)), site(4, at(3)), site(9, at(9))], [edit(3, 2)]), [true, true, false]);
-  assert.deepEqual(marks([site(3, at(3)), site(4, at(3))], [edit(3, 1)]), [false, false], 'more places than values');
-  assert.deepEqual(marks([site(3, at(3))], [edit(3, 1, false)]), [false], 'another call stands on the same line');
-  assert.deepEqual(marks([{ ...site(3, at(3)), place: 'ORDER BY' }], [edit(3, 1)]), [false], 'a name cannot be bound');
-  assert.deepEqual(marks([site(3, at(3)), { ...site(4, at(3)), file: 'b.js' }], [edit(3, 2)]), [false, false], 'a part comes from another file');
-  assert.deepEqual(marks([site(3, null)], [edit(3, 1)]), [false], 'the call was not found');
-  assert.deepEqual(marks([site(3, at(3, 'b.js'))], [edit(3, 1)]), [false], 'the text runs in another file');
-  assert.deepEqual(marks([site(3, at(3))], []), [false]);
+  const [bound, other] = [[true, 8, ['a.js:6']], [false, 5, ['a.js:9', 'a.js:6']]];
+  assert.deepEqual(entries(ONE, TWO), [bound, other]);
+  // They are the entries that each call has when the other one is not there.
+  assert.deepEqual(entries(ONE, ''), [bound]);
+  assert.deepEqual(entries('', TWO), [other]);
+});
+
+testLinear('many calls that share their values are marked in step with their number', 4000, (size, measure) => {
+  const values = Array.from({ length: 60 }, (_, i) => `if (process.argv[${i}]) k = word(process.env.A${i});`);
+  const { path, text } = js('a.js', ...POOL, 'const word = (v) => `${v} x`;', 'let k = 1;', ...values, ...Array(size).fill("pool.query(`SELECT a FROM t WHERE a = '${k}'`);"));
+  const { sqlSites, markAutomaticEdits } = build({ path, text });
+  const edits = new Map(analyzeSource(text, path).edits.map((e) => [{ file: path, line: e.line }, e.call]));
+  measure('marking the calls', () => markAutomaticEdits(edits));
+  assert.equal(edits.size, size);
+  assert.deepEqual(sqlSites.sites.map((s) => [s.line, s.value, s.automaticEdit]), [[4, 'v', true]]);
 });
 
 test('a place at the call of a helper takes the place of the older warning about that call', () => {

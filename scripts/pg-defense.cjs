@@ -36,7 +36,7 @@ const {
 const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
 const { buildOverview, formatReport, formatDiff } = require('../lib/report-text.cjs');
 const { kindOf } = require('../lib/warning-kind.cjs');
-const { LIST_ONLY, buildSqlSites, markAutomaticEdits, siteWarnings } = require('../lib/site-findings.cjs');
+const { LIST_ONLY, buildSqlSites, siteWarnings } = require('../lib/site-findings.cjs');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
 const { scanProject, missingDriver, atomicApply, editBlocker, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
@@ -48,7 +48,7 @@ check --project <package-directory>    read the package and report; changes noth
   --all                   every line and the checklist (the default report stays below 10 KB)
   --pqc                   include the post-quantum checks
   --json                  full data
-  --sarif                 warnings in SARIF 2.1.0 for code-scanning pages and editors
+  --sarif                 warnings in SARIF 2.1.0 for code-scanning pages and editors; --all adds places to check as notes
   --fail-on-warning       exit 4 when there is a warning (post-quantum only with --pqc)
   --fail-on-candidate     exit 2 when a warning can be edited automatically
   --fail-on-incomplete    exit 3 when a selected file was skipped or not analysed
@@ -384,7 +384,7 @@ function runDefense(command, project, opts = {}) {
   const { root, files, skipped, notRead, stack, otherDatabase, canTransformPg } = scanProject(path.resolve(project));
   if (stack === null && (command === 'apply' || otherDatabase)) throw missingDriver(otherDatabase);
   let heldBack = 0; // edits that apply would make if the driver, the lock file and the workspace were clear
-  const { sqlSites, covers, replaces, followed } = buildSqlSites(files);
+  const { sqlSites, covers, replaces, followed, markAutomaticEdits } = buildSqlSites(files);
   // Packages of a monorepo often get the driver from another package. Their SQL is read all the same.
   if (stack === null && !sqlSites.sites.length && !sqlSites.calls.found && !files.some((f) => /\.sql$/i.test(f.path)))
     throw missingDriver(null);
@@ -396,9 +396,9 @@ function runDefense(command, project, opts = {}) {
     return detectConfigReadOnlySurface(f.text);
   });
   const changes = [],
-    locations = [],
     findings = [],
     controlFindings = [];
+  const edits = new Map(); // entry of candidates in the report -> where its call ends in the file
   let unicodeFindings = 0;
   const parseFailedPaths = new Set();
   function pushFinding(file, control, line, message, detail) {
@@ -538,19 +538,11 @@ function runDefense(command, project, opts = {}) {
       continue;
     }
     changes.push({ path: f.path, before: f.text, after });
-    locations.push(
-      ...result.edits.map((e) => ({
-        file: f.path,
-        control: e.control,
-        line: e.line,
-        values: e.values,
-        alone: e.alone,
-        check: 'value_not_already_quote_doubled',
-      })),
-    );
+    for (const e of result.edits)
+      edits.set({ file: f.path, control: e.control, line: e.line, values: e.values, check: 'value_not_already_quote_doubled' }, e.call);
   }
-  markAutomaticEdits(sqlSites, locations);
-  for (const c of locations) delete c.alone;
+  const locations = [...edits.keys()];
+  markAutomaticEdits(edits);
   for (const { file, control, line, message, site } of siteWarnings(sqlSites)) {
     findings.push({ file, control, line, message, site });
     controlFindings.push({ file, control, line });

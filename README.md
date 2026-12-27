@@ -131,7 +131,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json
 
 | 옵션 | 종료 코드 | 언제 |
 | --- | ---: | --- |
-| `--fail-on-incomplete` | 3 | 고른 파일 가운데 건너뛰거나 분석하지 못한 것이 있을 때. TypeScript 파일이 있으면 늘 여기에 걸립니다. |
+| `--fail-on-incomplete` | 3 | 고른 파일 가운데 건너뛰거나 분석하지 못한 것이 있을 때. TypeScript 파일이나 `pnpm-lock.yaml`, `yarn.lock`이 있으면 늘 여기에 걸립니다. |
 | `--fail-on-warning` | 4 | 경고가 있을 때. 자동으로 고칠 수 있는 곳도 경고입니다. |
 | `--fail-on-candidate` | 2 | 자동 수정 후보가 있을 때 |
 | `diff --fail-on-new-warning` | 4 | 앞 보고서에 없던 경고가 있을 때 |

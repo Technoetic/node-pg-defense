@@ -9,10 +9,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { runDefense, runDiff, format } = require('../scripts/pg-defense.cjs');
+const { runDefense, runDiff, format, exitCodeFor } = require('../scripts/pg-defense.cjs');
+const { diffDefenseReports } = require('../lib/contracts.cjs');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
 const { Project } = require('../lib/sites/project.cjs');
 const { toSarif } = require('../lib/sarif.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 function pack(t, files, dependencies = { express: '5.1.0', pg: '8.23.1' }) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'npd-project-')));
@@ -138,17 +140,77 @@ test('syntax that one set of parser options refuses is read with another', () =>
   assert.deepEqual(read('d.js', "\ufeff#!/usr/bin/env node\nconst { Pool } = require('pg');\nexports.f = (req) => new Pool().query(`SELECT ${req.query.a}`);\n"), [['first', 3]]);
 });
 
-test('an edit speaks only for the values that it binds', (t) => {
-  // Two statements on one line: the first can be edited, the second holds a name.
-  const line = "app.get('/', async (req, res) => {\n  const { q, sort } = req.query;\n  const rows = q ? await pool.query(`SELECT * FROM t WHERE a = '${q}' AND b = '${q}'`) : await pool.query(`SELECT * FROM t ORDER BY ${sort}`);\n  res.json(rows);\n});\n";
-  const dir = pack(t, { 'app.js': APP + line });
-  const report = runDefense('check', dir);
-  const sort = report.sqlSites.sites.find((s) => s.value === 'sort');
-  assert.deepEqual([sort.level, sort.control, sort.automaticEdit], ['first', '10', false]);
+// What stands in the list beside the edits, and where its text runs.
+const beside = (report) => report.sqlSites.sites.filter((s) => !s.automaticEdit).map((s) => `${s.level} ${s.file}:${s.line} ${s.value} -> ${s.place} (${s.runs?.file}:${s.runs?.line})`);
+const route = (...lines) => `${APP}app.get('/', async (req, res) => {\n${lines.map((l) => `  ${l}\n`).join('')}});\n`;
+const ONE = "pool.query(`SELECT id FROM t WHERE k = '${req.query.k}'`)";
+const ID = "pool.query(`SELECT id FROM t WHERE k = '${id}'`)";
+
+// check, apply, and check again. After apply the list has to be what the next check finds.
+function editAndCheck(t, files, edits, left) {
+  const dir = pack(t, files);
+  const before = runDefense('check', dir);
+  assert.equal(before.candidates.length, edits);
+  assert.deepEqual(beside(before), left);
+  const open = left.filter((line) => line.startsWith('first ')).length;
+  assert.deepEqual([before.overview.warnings.total, before.overview.warnings.withAutomaticEdit], [edits + open, edits]);
+  assert.match(format(before), new RegExp(`^SQL text built from other values: ${edits + open} to look at first`, 'm'));
+  assert.equal(toSarif(before).runs[0].results.length, edits + open);
+  assert.deepEqual(before.sqlSites.counts, Object.fromEntries(['first', 'check', 'low'].map((level) => [level, before.sqlSites.sites.filter((s) => s.level === level).length])));
+  const applied = runDefense('apply', dir);
+  for (const line of [`Edited ${edits} places?: `, `Warnings left: ${open}\\.`]) assert.match(format(applied), new RegExp('^' + line, 'm'));
+  const after = runDefense('check', dir);
+  assert.deepEqual([beside(after), after.candidates, after.overview.warnings.total], [left, [], open]);
+  assert.deepEqual([beside(applied), applied.overview.warnings.total], [left, open]);
+  return before;
+}
+
+test('an edit and the places that it binds are one warning, whatever else stands on the line', (t) => {
+  for (const [edits, ...lines] of [
+    // Other calls that say nothing about the statement.
+    [1, `const r = await ${ONE}; res.json(r.rows);`],
+    [1, `${ONE}.then((r) => res.json(r.rows));`],
+    [1, `if (req.get('x')) res.json(await ${ONE});`],
+    // Two edits: each one binds its own value, and both bind the same one.
+    [2, `res.json(await Promise.all([${ONE}, ${ONE.replace('query.k', 'query.m')}]));`],
+    [2, 'const { id } = req.query;', `res.json(await Promise.all([${ID}, ${ID}]));`],
+    // One edit for the two values of a text that was put together before.
+    [1, 'const id = `${req.query.a} ${req.query.b}`;', `res.json(await ${ID});`],
+  ]) {
+    editAndCheck(t, { 'app.js': route(...lines) }, edits, []);
+  }
+});
+
+test('an edit speaks only for the call that it changes', (t) => {
+  const both = (other) => `res.json(await Promise.all([${ID}, ${other}]));`;
+  // The same value enters another statement in the same line: as a name, and in a form that apply cannot edit.
+  editAndCheck(t, { 'app.js': route('const { id } = req.query;', both('pool.query(`SELECT id FROM u ORDER BY ${id}`)')) }, 1, ['first app.js:7 id -> ORDER BY (app.js:7)']);
+  editAndCheck(t, { 'app.js': route('const { id } = req.query;', both("pool.query(`SELECT id FROM u WHERE k = '${id}' ORDER BY k`)")) }, 1, ['first app.js:7 id -> a value between quotes (app.js:7)']);
+  // What is left can be less than what was bound.
+  editAndCheck(t, { 'app.js': route('const { id } = req.query;', both('/^[0-9]+$/.test(id) ? pool.query(`SELECT id FROM u LIMIT ${id}`) : null')) }, 1, ['low app.js:7 id -> LIMIT (app.js:7)']);
+  editAndCheck(t, { 'app.js': route('const id = `${req.query.a} x`;', `await ${ID};`, 'res.json(await pool.query(`SELECT id FROM t ORDER BY ${id}`));') }, 1, ['first app.js:6 req.query.a -> ORDER BY (app.js:8)']);
+  // Two statements with different values in one line.
+  const report = editAndCheck(t, { 'app.js': route('const { q, sort } = req.query;', "const rows = q ? await pool.query(`SELECT * FROM t WHERE a = '${q}' AND b = '${q}'`) : await pool.query(`SELECT * FROM t ORDER BY ${sort}`);", 'res.json(rows);') }, 1, ['first app.js:7 sort -> ORDER BY (app.js:7)']);
   assert.ok(report.findings.some((f) => f.control === '10' && f.line === 7));
   assert.match(format(report), /app\.js:7 {2}sort \(req\.query\.sort\) -> ORDER BY/);
-  assert.equal(report.candidates.some((c) => 'alone' in c), false);
-  if (report.candidates.length) assert.match(format(runDefense('apply', dir)), /sort \(req\.query\.sort\) -> ORDER BY/);
+  // The same code in a file that apply does not edit, and a text from another file.
+  editAndCheck(t, { 'a.js': route(`res.json(await ${ONE});`), 'a.ts': route(`res.json(await ${ONE});`) }, 1, ['first a.ts:6 req.query.k -> a value between quotes (a.ts:6)']);
+  editAndCheck(t, { 'name.js': 'exports.nameOf = (req) => `${req.query.a} x`;\n', 'app.js': `const { nameOf } = require('./name');\n${route('const id = nameOf(req);', `res.json(await ${ID});`)}` }, 1, []);
+});
+
+test('the place of an edit is found behind a byte order mark, wide characters and other line ends', (t) => {
+  const code = route("const mark = '\u{1f418}\u00e9';", `const r = await ${ONE}; res.json([mark, r.rows]);`);
+  for (const text of [code, '\ufeff' + code, code.replaceAll('\n', '\r\n'), '\ufeff' + code.replaceAll('\n', '\r\n')]) editAndCheck(t, { 'app.js': text }, 1, []);
+});
+
+test('the report names no position of a call', (t) => {
+  const report = runDefense('check', pack(t, { 'app.js': route('const { id } = req.query;', `res.json(await Promise.all([${ID}, pool.query(\`SELECT id FROM u ORDER BY \${id}\`)]));`) }));
+  const fields = ['automaticEdit', 'control', 'endLine', 'file', 'kind', 'level', 'line', 'note', 'origin', 'place', 'reason', 'runs', 'source', 'through', 'value', 'via'];
+  assert.deepEqual(report.sqlSites.sites.map((s) => [s.place, s.automaticEdit, Object.keys(s).sort(), Object.keys(s.runs).sort()]), [
+    ['a value between quotes', true, fields, ['file', 'line', 'method']],
+    ['ORDER BY', false, fields, ['file', 'line', 'method']],
+  ]);
+  assert.deepEqual(report.candidates, [{ file: 'app.js', control: '01', line: 7, values: 1, check: 'value_not_already_quote_doubled' }]);
 });
 
 test('a place that an edit can bind stands in the reports once', (t) => {
@@ -159,6 +221,93 @@ test('a place that an edit can bind stands in the reports once', (t) => {
   assert.match(format(report), /SQL text built from other values: 1 to look at first\n/);
   assert.equal(format(report, { all: true }).split('\n').filter((l) => /app\.js:7/.test(l) && !/^ {2}\d\d {2}/.test(l)).length, 1);
   assert.equal(toSarif(report, { all: true }).runs[0].results.filter((r) => r.ruleId.endsWith('01')).length, 1);
+});
+
+test('an editable place is a warning at every level, and the line says when nothing from outside needs a look', (t) => {
+  const select = (...values) => `await pool.query(\`SELECT id FROM t WHERE ${values.map((v, i) => `c${i} = '\${${v}}'`).join(' AND ')}\`);`;
+  const cases = [
+    // Fixed, computed, set by whoever runs the app, converted and checked: the line gives the reason.
+    ['STATUS', 'low: no value from outside enters the text'],
+    ['now', 'low: no value from outside enters the text'],
+    ['REGION', 'REGION (process.env.REGION); low: is set by whoever runs the app'],
+    ['n', 'n (req.query.n); low: is converted with Number()'],
+    ['kind', "kind (req.query.kind); low: must be in [...]"],
+    ['kind, n, m, STATUS', "kind (req.query.kind), n (req.query.n), m (req.query.m); low: must be in [...]; is converted with Number()"],
+    // One value that nobody checked, or whose origin was not followed, is enough: then the line only names the values.
+    ['kind, id', 'id (req.query.id), kind (req.query.kind)'],
+    ['user', 'user (req.session.user)'],
+    ['id', 'id (req.query.id)'],
+  ];
+  const code = APP + [
+    "const STATUS = 'active';", 'const { REGION } = process.env;', "app.get('/', async (req, res) => {", 'const [n, m] = [Number(req.query.n), Number(req.query.m)];', 'const { kind, id } = req.query;', 'const { user } = req.session;',
+    'const now = Date.now();', "if (!['a', 'b'].includes(kind)) return res.sendStatus(400);", ...cases.map(([values]) => select(...values.split(', '))), 'return res.end();', select('STATUS'), '});', '',
+  ].join('\n');
+  const report = runDefense('check', pack(t, { 'app.js': code }));
+  const n = cases.length + 1;
+  assert.deepEqual([report.candidates.length, report.overview.warnings.total, exitCodeFor(report, { '--fail-on-warning': true })], [n, n, 4]);
+  assert.deepEqual(report.sqlSites.sites.filter((s) => !s.automaticEdit), []);
+  // The last call stands behind a return. Nothing is known about it, and the line says nothing.
+  const expected = [...cases.map(([, says], i) => `app.js:${i + 13}  ${says}`), `app.js:${cases.length + 14}`];
+  const shown = format(report).split('\n').filter((l) => /^ {4}app\.js:/.test(l)).map((l) => l.trim());
+  assert.deepEqual(shown, expected);
+  const all = format(report, { all: true }).split('\n').filter((l) => l.startsWith('warning '));
+  assert.deepEqual(all.map((l) => l.replace(/^warning (app\.js:\d+) \[01\] The value is written .* after the edit\.(?: \((.*)\))?$/, (m, at, says) => (says ? `${at}  ${says}` : at))), expected);
+  assert.deepEqual(toSarif(report).runs[0].results.map((r) => `${r.locations[0].physicalLocation.artifactLocation.uri}:${r.locations[0].physicalLocation.region.startLine}${r.message.text.replace(/^The value is written .* after the edit\.(?: \((.*)\))?$/, (m, says) => (says ? `  ${says}` : ''))}`), expected);
+});
+
+test('nothing is said about an editable call that the list did not read', (t) => {
+  const code = (more = '') => `${APP}const STATUS = 'active';\nexports.f = () => pool.query(\`SELECT id FROM t WHERE s = '\${STATUS}'\`);\n${more}`;
+  const report = runDefense('check', pack(t, { 'src/a.js': code(), 'src/large.js': code(`// ${'x'.repeat(1024 * 1024)}\n`), 'test/a.test.js': code() }));
+  assert.deepEqual(report.sqlSites.files.notAnalysed, [{ file: 'src/large.js', reason: 'too_large' }]);
+  const says = (text) => ['src/a.js', 'src/large.js', 'test/a.test.js'].map((file) => text.split('\n').filter((l) => l.includes(`${file}:6`) && !/^ {2}\d\d {2}/.test(l)).map((l) => l.includes('no value from outside')));
+  assert.deepEqual(says(format(report)), [[true], [false], [false]]);
+  assert.deepEqual(says(format(report, { all: true })), [[true], [false], [false]]);
+});
+
+test('the call that most places share is named once, above the first places that need it', (t) => {
+  const db = `const { Pool } = require('pg');\nconst pool = new Pool();\nexports.many = (text, values) => pool.query(text, values);\nexports.pool = pool;\n`;
+  const lines = (values) => values.map((v, i) => `exports.f${i} = (x) => many(\`SELECT id FROM t WHERE ${v} = '\${x}'\`);\n`).join('');
+  const shown = (files) => format(runDefense('check', pack(t, { 'db.js': db, ...files }))).split('\n').filter((l) => /db\.js|repo\.js|app\.js|To check|\[\d\d\]/.test(l) && !/^SQL text/.test(l)).map((l) => l.replace(/(bind it\.|warnings:) .*$/, '$1'));
+  const head = "const { many } = require('./db');\n";
+  const checks = [2, 3, 4].map((n) => `    repo.js:${n}  x -> a value between quotes; is a parameter whose callers are not in this package`);
+  const usual = 'The text runs in db.js:3 unless a line names another call.';
+  // Only places to check: the sentence stands above them.
+  assert.deepEqual(shown({ 'repo.js': head + lines(['a', 'b', 'c']) }), [`  ${usual}`, '  To check, not counted as warnings:', ...checks]);
+  // An editable place in front of them runs its text itself and does not need the sentence.
+  const own = `${APP}app.get('/', async (req, res) => res.json(await pool.query(\`SELECT id FROM t WHERE a = '\${req.query.a}'\`)));\n`;
+  assert.deepEqual(shown({ 'repo.js': head + lines(['a', 'b', 'c']), 'app.js': own }), ['  [01] The value is written into the SQL text. The apply command can bind it.', '    app.js:5  req.query.a', `  ${usual}`, '  To check, not counted as warnings:', ...checks]);
+  // Places to look at first: the sentence stands there, and once is enough.
+  const app = "const app = require('express')();\nconst { pool } = require('./db');\napp.get('/', (req) => pool.query(`SELECT id FROM t WHERE a = '${req.query.a}'`));\n";
+  assert.deepEqual(shown({ 'repo.js': head + lines(['a', 'b', 'c']), 'app.js': app }), [
+    `  A value from a request, or one read back from the database, enters the SQL text here, and no check was seen that keeps it from changing the statement. ${usual}`,
+    '  [01] Bind these values: write $1 in the text and pass the value beside it', '    app.js:3  req.query.a -> a value between quotes; runs here', '  To check, not counted as warnings:', ...checks,
+  ]);
+  // Without a call that most of them share, every line names its own.
+  assert.deepEqual(shown({ 'repo.js': head + lines(['a', 'b']) }), ['  To check, not counted as warnings:', ...checks.slice(0, 2).map((l) => l + '; runs in db.js:3')]);
+});
+
+test('editable places in tests come last', (t) => {
+  const code = `${APP}exports.f = (req) => pool.query(\`SELECT id FROM t WHERE a = '\${req.query.a}'\`);\n`;
+  const text = format(runDefense('check', pack(t, Object.fromEntries(['__tests__/a.js', '__tests__/b.js', 'src/a.js', 'src/a.test.js', 'src/b.js'].map((file) => [file, code])))));
+  assert.deepEqual(text.match(/^ {4}\S+\.js:5/gm).map((l) => l.trim()), ['src/a.js:5', 'src/b.js:5', '__tests__/a.js:5', '__tests__/b.js:5', 'src/a.test.js:5']);
+});
+
+test('neither the list nor diff says that a setting was checked', (t) => {
+  const app = (text) => `const { Pool } = require('pg');\nconst pool = new Pool();\nconst { REGION } = process.env;\npool.query(\`${text}\`);\n`;
+  const first = 'nothing to look at first, 1 not from outside, or checked, converted or quoted on the way (--all lists them)';
+  assert.ok(format(runDefense('check', pack(t, { 'app.js': app('SELECT * FROM ${REGION}.t') }))).split('\n').includes('SQL text built from other values: ' + first));
+  // A call that apply can edit is a warning. Behind it follows ORDER BY now, and only that took the warning away.
+  const text = format(compared(t, app("SELECT id FROM t WHERE r = '${REGION}'"), app("SELECT id FROM t WHERE r = '${REGION}' ORDER BY id")));
+  assert.match(text, /^disappeared app\.js:4 \[01\] .* \(no warning any more: not from outside, or checked, converted or quoted on the way\)$/m);
+});
+
+test('places to check stand in SARIF as notes, and only with --all', (t) => {
+  const code = route(`await ${ONE};`, 'await pool.query(`SELECT id FROM t ORDER BY ${req.query.s}`);', 'res.json(await pool.query(`SELECT id FROM t LIMIT ${Number(req.query.n)}`));') + 'exports.f = (y) => pool.query(`SELECT id FROM t ORDER BY ${y}`);\n';
+  const report = runDefense('check', pack(t, { 'app.js': code }));
+  assert.deepEqual(report.sqlSites.counts, { first: 2, check: 1, low: 1 });
+  const results = (options) => toSarif(report, options).runs[0].results.map((r) => `${r.level} ${r.ruleId} ${r.locations[0].physicalLocation.region.startLine}${r.message.text.startsWith('To check: ') ? ' to check' : ''}`);
+  assert.deepEqual(results(), ['warning NPD01 6', 'warning NPD10 7']);
+  assert.deepEqual(results({ all: true }), ['warning NPD01 6', 'warning NPD10 7', 'note NPD10 10 to check']);
 });
 
 test('a package that cannot be edited has one warning for one place', (t) => {
@@ -189,6 +338,147 @@ test('the report says why SQL text in a file was not followed to its end', (t) =
   };
   assert.match(left(['a.js', 'beyond_total_size']), /in: 1 file beyond the 24 MiB of source that the SQL analysis reads \(a\.js\)\. Read them by hand\./);
   assert.match(left(['a.js', 'beyond_total_size'], ['b.js', 'too_large'], ['c.js', 'beyond_total_size']), /in: 2 files beyond the 24 MiB of source that the SQL analysis reads \(a\.js, c\.js\); 1 file larger than 1 MiB \(b\.js\)\./);
+});
+
+// check before and after a change, and diff between the two reports.
+function compared(t, before, after) {
+  const dir = pack(t, {});
+  return runDiff(...[before, after].map((files, i) => {
+    const file = path.join(dir, `${i}.json`);
+    fs.writeFileSync(file, JSON.stringify(runDefense('check', pack(t, typeof files === 'string' ? { 'app.js': files } : files))));
+    return file;
+  }));
+}
+
+// What diff says about the warnings that are gone: line, control and remark.
+function gone(t, before, after) {
+  const { diff } = compared(t, before, after);
+  for (const d of diff.disappeared) assert.deepEqual(Object.keys(d).filter((k) => !['file', 'control', 'line', 'message', 'source', 'stillListed'].includes(k)), []);
+  return diff.disappeared.map((d) => `${d.line} [${d.control}] ${'stillListed' in d ? d.stillListed : '-'}`);
+}
+const CLEAN = "const clean = require('some-package');\n";
+const sorted = (value, ...lines) => CLEAN + route(...lines, `res.json(await pool.query(\`SELECT id FROM t ORDER BY \${${value}}\`));`);
+const twice = (a, b, ...more) => `${CLEAN}${APP}${[a, b].map((lines, i) => `app.get('/${i}', async (req, res) => {\n${lines.map((l) => `  ${l}\n`).join('')}});\n`).join('')}${more.join('')}`;
+
+test('diff says of a warning that is gone when its value is still listed, also inside a call', (t) => {
+  const inline = sorted('req.query.sort');
+  for (const [value, remark] of [['clean(req.query.sort)', 'check'], ['Number(req.query.sort)', 'low'], ['pool.escapeIdentifier(req.query.sort)', 'low']]) assert.deepEqual(gone(t, inline, sorted(value)), [`7 [10] ${remark}`], value);
+  const named = sorted('sort', 'const { sort } = req.query;');
+  for (const [after, remark] of [
+    [sorted('clean(sort)', 'const { sort } = req.query;'), 'check'],
+    [sorted('Number(sort)', 'const { sort } = req.query;'), 'low'],
+    [sorted('sort', 'const sort = clean(req.query.sort);'), 'check'],
+    [sorted('sort', 'const { sort } = req.query;', "if (!['id', 'name'].includes(sort)) return res.sendStatus(400);"), 'low'],
+  ]) {
+    assert.deepEqual(gone(t, named, after), [`8 [10] ${remark}`]);
+  }
+  // A call that apply could edit is a warning as well. Wrapped, or with its text in a variable, it is none any more.
+  const edit = CLEAN + route(`res.json(await ${ONE});`);
+  for (const [value, remark] of [['clean(req.query.k)', 'check'], ['Number(req.query.k)', 'low'], ["req.query.k.replace(/'/g, \"''\")", 'low']]) assert.deepEqual(gone(t, edit, edit.replace('req.query.k', () => value)), [`7 [01] ${remark}`], value);
+  // Of two values in one call the one that needs a look decides.
+  const pair = (a, b) => CLEAN + route(`res.json(await pool.query(\`SELECT id FROM t WHERE k = '\${${a}}' AND m = '\${${b}}'\`));`);
+  for (const values of [['clean(req.query.k)', 'Number(req.query.m)'], ['Number(req.query.k)', 'clean(req.query.m)']]) assert.deepEqual(gone(t, pair('req.query.k', 'req.query.m'), pair(...values)), ['7 [01] check'], values.join());
+  const user = (...lines) => route('const { user } = req.session;', ...lines);
+  assert.deepEqual(gone(t, user("res.json(await pool.query(`SELECT id FROM t WHERE k = '${user}'`));"), user("const text = `SELECT id FROM t WHERE k = '${user}'`;", 'res.json(await pool.query(text));')), ['7 [01] check']);
+});
+
+test('diff says nothing of the kind about a warning whose place was repaired', (t) => {
+  const byId = (id, table) => [`const id = ${id};`, `res.json(await pool.query(\`SELECT id FROM ${table} WHERE id = \${id}\`));`];
+  const bound = ['const { id } = req.query;', "res.json(await pool.query('SELECT id FROM a WHERE id = $1', [id]));"];
+  const [open, checked] = [byId('req.query.id', 'a'), byId('Number(req.query.id)', 'b')];
+  // The same name in another handler was fine before, and it still is, also when its line moves.
+  assert.deepEqual(gone(t, twice(open, checked), twice(bound, checked)), ['8 [01] -']);
+  assert.deepEqual(gone(t, twice(open, checked), twice(["res.json(await pool.query('SELECT id FROM a'));"], checked)), ['8 [01] -']);
+  assert.deepEqual(gone(t, twice(open, checked), twice(bound, ['// a line more', ...checked])), ['8 [01] -']);
+  assert.deepEqual(gone(t, twice(open, checked), twice(open, ["res.json(await pool.query('SELECT id FROM b'));"])), []);
+  const edit = [`res.json(await ${ONE});`];
+  assert.deepEqual(gone(t, twice(edit, ['const k = Number(req.query.k);', "const text = `SELECT id FROM b WHERE k = '${k}'`;", 'res.json(await pool.query(text));']), twice(["res.json(await pool.query('SELECT id FROM t WHERE k = $1', [req.query.k]));"], ['const k = Number(req.query.k);', "const text = `SELECT id FROM b WHERE k = '${k}'`;", 'res.json(await pool.query(text));'])), ['7 [01] -']);
+  // Another value with that name, another file and another kind of place.
+  const other = 'exports.f = (sort) => pool.query(`SELECT id FROM u ORDER BY ${sort}`);\n';
+  assert.deepEqual(gone(t, sorted('sort', 'const { sort } = req.query;'), sorted("'id'", 'const { sort } = req.query;') + other), ['8 [10] -']);
+  assert.deepEqual(gone(t, { 'app.js': sorted('req.query.sort') }, { 'app.js': sorted("'id'"), 'b.js': sorted('Number(req.query.sort)') }), ['7 [10] -']);
+  assert.deepEqual(gone(t, sorted('req.query.sort'), sorted("'id'", 'await pool.query(`SELECT id FROM t LIMIT ${Number(req.query.sort)}`);')), ['7 [10] -']);
+});
+
+test('of several warnings about one value diff names the ones that are still listed', (t) => {
+  const order = (value, table = 't') => [`res.json(await pool.query(\`SELECT id FROM ${table} ORDER BY \${${value}}\`));`];
+  const list = ["if (!['id', 'name'].includes(req.query.sort)) return res.sendStatus(400);", ...order('req.query.sort')];
+  const [open, fixed, wrapped] = [order('req.query.sort'), order("'id'"), order('clean(req.query.sort)')];
+  assert.deepEqual(gone(t, twice(open, open), twice(fixed, list)), ['7 [10] -', '10 [10] low']);
+  assert.deepEqual(gone(t, twice(open, open), twice(list, fixed)), ['7 [10] low', '10 [10] -']);
+  assert.deepEqual(gone(t, twice(open, open), twice(wrapped, list)), ['7 [10] check', '10 [10] low']);
+  assert.deepEqual(gone(t, twice(open, open), twice(list, wrapped)), ['7 [10] low', '10 [10] check']);
+  assert.deepEqual(gone(t, twice(open, open), twice(wrapped, wrapped)), ['7 [10] check', '10 [10] check']);
+  assert.deepEqual(gone(t, twice(open, open), twice(fixed, fixed)), ['7 [10] -', '10 [10] -']);
+  // A place that was fine before stands between the two, and every line below the first handler moves.
+  const between = `app.get('/x', async (req, res) => {\n  ${list.join('\n  ')}\n});\n`;
+  const [before, after] = [[open, open], [['// more', '// lines', ...fixed], list]].map(([a, b]) => twice(a, b).replace("app.get('/1'", () => between + "app.get('/1'"));
+  assert.deepEqual(gone(t, before, after), ['7 [10] -', '14 [10] low']);
+  // New lines above both of them: the first one now stands where the second one stood.
+  assert.deepEqual(gone(t, twice(open, open), '// a\n// b\n// c\n' + twice(wrapped, list)), ['7 [10] check', '10 [10] low']);
+  // Two warnings in one line.
+  const both = (value) => [`res.json(await pool.query(\`SELECT id, \${${value}} FROM t ORDER BY \${String(${value})}\`));`];
+  assert.deepEqual(gone(t, twice(both('req.query.sort'), both('req.query.sort')), twice(fixed, ['// more', ...both('Number(req.query.sort)')])).sort(), ['10 [10] low', '10 [10] low', '7 [10] -', '7 [10] -']);
+  // A new handler with that value is farther away than the place of the warning.
+  assert.deepEqual(gone(t, twice(open, []), twice(list, wrapped)), ['7 [10] low']);
+  // The editable call is the one that is still listed, not the other warning about the same value.
+  const edit = [`res.json(await ${ONE});`];
+  const first = ["const text = `SELECT id FROM t WHERE k = '${req.query.k}'`;", 'res.json(await pool.query(text));'];
+  const safe = ["res.json(await pool.query('SELECT id FROM t WHERE k = $1', [req.query.k]));"];
+  assert.deepEqual(gone(t, twice(edit, first), twice([edit[0].replace('req.query.k', 'Number(req.query.k)')], safe)).sort(), ['10 [01] -', '7 [01] low']);
+  assert.deepEqual(gone(t, twice(edit, first), twice(safe, [first[0].replace('req.query.k', 'Number(req.query.k)'), first[1]])).sort(), ['10 [01] low', '7 [01] -']);
+  // One call has the value at two places far below its first line, and both are still listed. The other call was repaired.
+  const long = (value) => ['res.json(await pool.query(`SELECT id,', '  name,', '  age', '  FROM t', `  WHERE k = '\${${value}}'`, `  AND m = '\${${value}}'\`));`];
+  assert.deepEqual(gone(t, twice(long('req.query.k'), edit), twice(long('clean(req.query.k)'), safe)), ['7 [01] check', '15 [01] -']);
+  assert.deepEqual(gone(t, twice(edit, long('req.query.k')), twice(safe, long('clean(req.query.k)'))), ['7 [01] -', '10 [01] check']);
+  // Two calls in one line: as many of the two warnings have the remark as values are still listed.
+  const line = (a, b) => [`res.json(await Promise.all([pool.query(${a}), pool.query(${b})]));`];
+  const [k, n] = [(value) => `\`SELECT id FROM t WHERE k = '\${${value}}'\``, (value) => `\`SELECT id FROM u WHERE n = '\${${value}}'\``];
+  const [boundK, boundN] = [`'SELECT id FROM t WHERE k = $1', [req.query.k]`, `'SELECT id FROM u WHERE n = $1', [req.query.n]`];
+  for (const [after, remarks] of [
+    [line(k('clean(req.query.k)'), n('Number(req.query.n)')), ['7 [01] check', '7 [01] low']],
+    [line(boundK, n('Number(req.query.n)')), ['7 [01] -', '7 [01] low']],
+    [line(k('clean(req.query.k)'), boundN), ['7 [01] -', '7 [01] check']],
+    [line(boundK, boundN), ['7 [01] -', '7 [01] -']],
+    // One of the warnings is still there.
+    [line(k('req.query.k'), n('Number(req.query.n)')), ['7 [01] low']],
+    [line(k('clean(req.query.k)'), n('req.query.n')), ['7 [01] check']],
+    [line(k('req.query.k'), boundN), ['7 [01] -']],
+  ]) {
+    assert.deepEqual(gone(t, twice(line(k('req.query.k'), n('req.query.n')), []), twice(after, [])).sort(), remarks, after[0]);
+  }
+  // A place that apply can edit is a warning, at every level.
+  const m = 'const m = Number(req.query.k);';
+  const moved = gone(t, twice(first, ['// more', ONE.replace('.k}', '.m}') + ';']), twice([m, ONE.replace('req.query.k', 'm') + ';'], ["pool.query('SELECT 1');"]));
+  assert.deepEqual(moved, ['7 [01] -']);
+});
+
+// A program in one line: only the line tells which values a warning about an editable call was about.
+testLinear('diff reads many warnings of one line in step with their number', 6000, (size, measure) => {
+  const sites = Array.from({ length: size }, (_, i) => ({ file: 'a.js', line: 1, endLine: 1, level: 'low', value: `v${i}`, source: null, control: '01', automaticEdit: true, runs: { file: 'a.js', line: 1 } }));
+  const report = (candidates, list) => ({ controls: [], findings: [], candidates, sqlSites: { finished: true, files: { notAnalysed: [], leftOutAsTests: [] }, sites: list } });
+  const before = report(sites.map(() => ({ file: 'a.js', line: 1, control: '01', values: 1 })), sites);
+  const after = report([], sites.map((site) => ({ ...site, automaticEdit: false })));
+  const { disappeared } = measure('diff', () => diffDefenseReports(before, after));
+  assert.deepEqual([disappeared.length, disappeared.filter((d) => d.stillListed === 'low').length], [size, size]);
+});
+
+test('diff reads a list of places that somebody changed by hand', (t) => {
+  const dir = pack(t, {});
+  const write = (name, report) => {
+    fs.writeFileSync(path.join(dir, name), JSON.stringify(report));
+    return path.join(dir, name);
+  };
+  const [before, after] = [sorted('req.query.sort'), sorted('clean(req.query.sort)')].map((text) => runDefense('check', pack(t, { 'app.js': text })));
+  const [site] = before.sqlSites.sites;
+  const remarks = (sites, index = 0, list = after.sqlSites) =>
+    runDiff(write('before.json', { ...before, sqlSites: { ...before.sqlSites, sites }, findings: before.findings.map((f) => (f.site === undefined ? f : { ...f, site: index })) }), write('after.json', { ...after, sqlSites: list })).diff.disappeared.map((d) => d.stillListed ?? '-');
+  assert.deepEqual(remarks([site]), ['check']);
+  for (const sites of [[], {}, null, 'x', [null], ['x'], [[]], [{}], [{ ...site, value: {}, source: [] }], [{ automaticEdit: true, runs: 3 }]]) assert.deepEqual(remarks(sites), ['-'], JSON.stringify(sites));
+  for (const index of [1, -1, 0.5, 'length', '__proto__', null, {}]) assert.deepEqual(remarks([site], index), ['-'], String(index));
+  const { sites } = after.sqlSites;
+  for (const list of [null, 3, {}, { ...after.sqlSites, sites: null }, { ...after.sqlSites, sites: [null, 'x', 3, {}, []] }]) assert.deepEqual(remarks([site], 0, list).filter((r) => r !== '-'), [], JSON.stringify(list));
+  assert.deepEqual(remarks([site], 0, { ...after.sqlSites, sites: [null, 'x', {}, ...sites] }), ['check']);
 });
 
 test('diff does not call a warning gone when the later list did not read the file, and says when the place is still listed', (t) => {

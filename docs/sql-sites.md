@@ -7,7 +7,7 @@
 ## 읽는 법
 
 ```text
-SQL text built from other values: 17 to look at first, 2 to check, 9 checked, converted or quoted on the way (--all lists them)
+SQL text built from other values: 17 to look at first, 2 to check, 9 not from outside, or checked, converted or quoted on the way (--all lists them)
   A value from a request, or one read back from the database, enters the SQL text here, and no check was seen that keeps it from changing the statement. The text runs in src/db/query.js:6 unless a line names another call.
   [01] Bind these values: write $1 in the text and pass the value beside it
     src/repositories/parts.js:19  sku (req.params.sku) -> a value between quotes
@@ -15,13 +15,21 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 checked, co
     src/repositories/parts.js:10  sort || "sku" (req.query.sort) -> ORDER BY
 ```
 
-첫 줄은 이런 뜻입니다. `src/repositories/parts.js` 19행에서 변수 `sku`가 SQL 글의 따옴표 사이에 들어갑니다. 그 값은 요청의 `req.params.sku`에서 왔고, 글을 실행하는 곳은 `src/db/query.js` 6행입니다.
+첫 줄은 이런 뜻입니다. `src/repositories/parts.js` 19행에서 변수 `sku`가 SQL 글의 따옴표 사이에 들어갑니다. 그 값은 요청의 `req.params.sku`에서 왔고, 글을 실행하는 곳은 `src/db/query.js` 6행입니다. 줄 끝에 `runs here`가 있으면 그 자리의 호출이 글을 바로 실행합니다.
 
 | 단계 | 뜻 | 경고 |
 | --- | --- | --- |
 | 먼저 볼 곳 `first` | 요청에서 온 값이나 DB에 저장됐던 글이 SQL 글에 들어가는데, 문장을 바꾸지 못하게 막는 검사를 보지 못했습니다. | 예. `--fail-on-warning`과 `--sarif`에 들어갑니다. |
-| 확인할 곳 `check` | 값이 어디서 왔는지 끝까지 알지 못했습니다. 읽지 않은 코드에서 왔거나, 모르는 함수를 거쳤거나, 부르는 곳을 찾지 못했거나 다 찾았다고 할 수 없는 함수의 인자입니다. `offset: number`처럼 TypeScript로 형만 선언한 인자도 여기에 듭니다. | 아니요. 보고서에 따로 적습니다. |
-| 거른 곳 `low` | 숫자로 바꾸거나, 정해진 목록과 견주거나, 이름이나 값으로 따옴표를 씌운 것을 보았습니다. 줄마다 무엇을 보았는지 적습니다. | 아니요. `--all`과 `--json`에만 나옵니다. |
+| 확인할 곳 `check` | 값이 어디서 왔는지 끝까지 알지 못했습니다. 읽지 않은 코드에서 왔거나, 모르는 함수를 거쳤거나, 부르는 곳을 찾지 못했거나 다 찾았다고 할 수 없는 함수의 인자입니다. `offset: number`처럼 TypeScript로 형만 선언한 인자도 여기에 듭니다. | 아니요. 보고서에 따로 적습니다. `--sarif`에는 `--all`을 함께 붙였을 때만 `note`로 들어갑니다. |
+| 거른 곳 `low` | 숫자로 바꾸거나, 정해진 목록과 견주거나, 이름이나 값으로 따옴표를 씌운 것을 보았습니다. 환경 변수에서 온 값과 경로가 정해진 파일에서 읽은 값은 앱을 돌리는 사람이 정하므로, 검사를 보지 못했어도 여기에 둡니다. 줄마다 까닭을 적습니다. | 아니요. `--all`과 `--json`에만 나옵니다. |
+
+`apply`가 고칠 수 있는 호출은 v0.33.0처럼 단계와 상관없이 01번 경고입니다. 글에 들어가는 값이 상수이거나 이미 거른 값이어도 그렇습니다. 그런 호출의 줄에는 `low:`와 까닭을 적습니다. 아래에서 13행의 값은 숫자로 바꾼 것이고, 16행에는 밖에서 온 값이 없습니다.
+
+```text
+    src/orders.js:9  id (req.query.id)
+    src/orders.js:13  number (req.query.number); low: is converted with Number()
+    src/orders.js:16  low: no value from outside enters the text
+```
 
 대괄호 안의 숫자는 [73개 항목](controls.md)의 번호이고, 고치는 방법이 다르면 묶음도 다릅니다.
 
@@ -79,11 +87,15 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 checked, co
 
 | 이름 | 뜻 |
 | --- | --- |
-| `sites[]` | 자리마다 `file`, `line`, `endLine`, `level`, `control`, `value`(코드에 적힌 이름), `source`(요청의 어느 값인지), `origin`, `place`, `reason`, `note`, `runs`(실행하는 호출), `via`(거쳐 온 호출), `automaticEdit` |
+| `sites[]` | 자리마다 `file`, `line`, `endLine`, `level`, `control`, `value`(코드에 적힌 이름), `source`(요청의 어느 값인지), `origin`, `place`, `reason`, `through`(값이 거친 함수 가운데 읽지 못한 것), `note`, `kind`(아래), `runs`(실행하는 호출), `via`(거쳐 온 호출), `automaticEdit`(`apply`가 이 값을 매개변수로 바꾸는가) |
 | `counts` | 단계마다의 수 |
 | `calls` | 찾은 데이터베이스 호출 수와, 그 가운데 글이 고정된 호출 수 |
 | `files` | 소스 파일 수와 분석한 파일 수, 빠뜨린 시험 파일, 읽지 못한 파일과 이유 |
 | `complete`, `finished` | 모든 파일을 끝까지 읽었는가, 한도 안에서 끝났는가 |
+
+`kind`는 글이 어디로 가는지 알려 줍니다. `statement`는 문장을 통째로 실행하는 호출, `fragment`는 쿼리 빌더에 넘긴 문장 조각, `function`은 저장 함수의 `EXECUTE`, `text`는 실행하는 호출을 찾지 못한 글입니다.
+
+`apply`가 고치는 호출과 고치지 않는 호출에 같은 값이 들어가면, `automaticEdit`가 참인 자리와 거짓인 자리로 나누어 적습니다.
 
 ## 보고서에 나오는 이름
 
