@@ -1186,18 +1186,28 @@ test('the document says rightly which checks answer with a value and which ones 
 
   const { signer, kp, bundle, signature } = await signedBackup();
   const stranger = crypto.generateKeyPairSync('ml-dsa-65');
+  const compSigner = await kit.generateCompositeSignKeyPair('MLDSA65-Ed25519');
+  const compStranger = await kit.generateCompositeSignKeyPair('MLDSA65-Ed25519');
+  const compSig = await kit.signCompositePqAsync(compSigner.privateBundle, 'x');
   const { entry, check } = await directorySetup();
   const dek = crypto.randomBytes(32);
   const binding = { tenantId: 'acme', epoch: 1, keyId: 'kek-1' };
   const wrapped = await kit.wrapTenantDek(kp.publicBundle, dek, binding);
   const envelope = kit.encryptEnvelope({ dek, plaintext: 'x', ...cell });
   const sealed = kit.hpkeSeal({ recipientPublicKey: kp.publicBundle.mlkemPublicKey, plaintext: 'x' });
+  const authSealed = await kit.hpkeSealAuthenticated({
+    recipientPublicKey: kp.publicBundle.mlkemPublicKey, signerPrivateKey: signer.privateKey, plaintext: 'x',
+  });
+  const streamSealed = await kit.sealBackupStream({
+    recipientPublicBundle: kp.publicBundle, signerPrivateKey: signer.privateKey, source: Buffer.from('x'), backupId: 's-1', chunkSize: 4096,
+  });
   const { token } = await kit.signPqJwt({ sub: 'u', aud: 'orders' }, signer.privateKey, { alg: 'ML-DSA-65' });
   const request = { signerPublicKey: stranger.publicKey, signature, recipientPrivateBundle: kp.privateBundle, bundle, backupId: 'b-1' };
   const changed = { ...bundle, payload: { ...bundle.payload, ciphertext: flip(bundle.payload.ciphertext) } };
   // One wrong value for every function that checks something.
   const wrong = {
     verifyPqAsync: async () => kit.verifyPqAsync(stranger.publicKey, 'x', await kit.signPqAsync(signer.privateKey, 'x')),
+    verifyCompositePqAsync: () => kit.verifyCompositePqAsync(compStranger.publicBundle, 'x', compSig),
     verifyBackupArtifact: () => kit.verifyBackupArtifact(stranger.publicKey, bundle, signature),
     verifyOpaqueSessionToken: () =>
       kit.verifyOpaqueSessionToken(kit.generateOpaqueSessionToken(), kit.hashOpaqueSessionToken(kit.generateOpaqueSessionToken())),
@@ -1205,10 +1215,19 @@ test('the document says rightly which checks answer with a value and which ones 
     verifyKeyDirectoryEntry: async () => check(await entry(), { tenantId: 'other' }),
     verifyPqJwt: () => kit.verifyPqJwt(token, stranger.publicKey, { algorithms: ['ML-DSA-65'], audience: 'orders' }),
     openVerifiedBackupArtifact: () => kit.openVerifiedBackupArtifact(request),
+    openVerifiedBackupStream: () => kit.openVerifiedBackupStream({
+      signerPublicKey: stranger.publicKey, signature: streamSealed.signature, recipientPrivateBundle: kp.privateBundle,
+      manifest: streamSealed.manifest, frames: streamSealed.frames, backupId: 's-1',
+    }),
     unwrapBackupArtifact: () => kit.unwrapBackupArtifact(kp.privateBundle, changed),
     unwrapTenantDek: () => kit.unwrapTenantDek(kp.privateBundle, wrapped, { ...binding, tenantId: 'other' }),
     decryptEnvelope: () => kit.decryptEnvelope({ dek, envelope, ...cell, rowId: 'other' }),
     hpkeOpen: () => kit.hpkeOpen({ ...sealed, recipientPrivateKey: kp.privateBundle.mlkemPrivateKey, ciphertext: flip(sealed.ciphertext) }),
+    hpkeOpenAuthenticated: () => kit.hpkeOpenAuthenticated({
+      recipientPrivateKey: kp.privateBundle.mlkemPrivateKey, signerPublicKey: stranger.publicKey,
+      enc: authSealed.enc, ciphertext: authSealed.ciphertext, signature: authSealed.signature,
+    }),
+    assertFullySpecifiedPqAlg: () => kit.assertFullySpecifiedPqAlg('EdDSA'),
     assertSeedEntropy: () => kit.assertSeedEntropy(Buffer.alloc(32), { asymmetricKeyType: 'ml-dsa-65' }),
     assertValidX25519Point: () => kit.assertValidX25519Point(Buffer.alloc(32)),
   };

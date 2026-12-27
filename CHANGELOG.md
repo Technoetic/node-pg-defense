@@ -10,6 +10,18 @@
 
 "경고가 늘 수 있습니다"는 코드를 바꾸지 않아도 새 판이 더 많은 곳을 알려 줄 수 있다는 뜻입니다. `check`는 `--fail-on-`으로 시작하는 옵션을 붙이지 않는 한 경고가 늘어도 종료 코드를 바꾸지 않습니다.
 
+## [0.33.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.33.0) · 2026-12-27
+
+v0.32.0과 100% 하위 호환됩니다. 기본 보고서(10 KB 상한), 73개 항목, 자동 수정 범위, 무의존 구조는 그대로입니다.
+
+- **STREAM 온라인 인증 스트리밍 PQC 백업 (`lib/pqc-kit.cjs`).** 단일 버퍼 2 GiB 한계와 청크 누락·재정렬 사각지대를 없애는 `sealBackupStream` / `openVerifiedBackupStream`을 추가했습니다(CRYPTO 2015 STREAM 12 B 청크 논스 + CTX 키 커밋 + RFC 9162 머클 루트 + ML-DSA/복합 서명 매니페스트).
+- **하이브리드 복합 서명·RFC 9864 가드·송신자 인증 HPKE (`lib/pqc-kit.cjs`).** 엄격 AND 검증 복합 서명(`MLDSA65-Ed25519`·`MLDSA87-Ed25519`), 다형성 `EdDSA` 차단 `assertFullySpecifiedPqAlg`, Encrypt-then-Sign 송신자 인증 HPKE(`hpkeSealAuthenticated`·`hpkeOpenAuthenticated`)를 추가했습니다.
+- **롤백 방지 머클 투명성 로그와 `t-of-n` 다중 서명자 정족수 (`lib/pqc-transparency.cjs`, `lib/evidence-receipt.cjs`).** 무의존 RFC 9162 포함/일관성 증명, C2SP 형식 서명 체크포인트(`AntiRollbackLog`·`verifyCheckpointExtension`), 발행자·독립 재현자를 분리하는 `t-of-n` ML-DSA-65 정족수 API(`signQuorumEvidenceReceipt`·`authenticateQuorumReceipt`)를 추가했습니다.
+- **비-OpenSSL 교차 라이브러리 상호운용 CI (`scripts/crosscheck-circl.cjs`).** 고정된 Go `cloudflare/circl v1.6.5`와 Node.js 24(OpenSSL 3.5+) 간 NIST ACVP 및 양방향 실시간 `ML-DSA-65`·`ML-KEM-768` 상호운용을 Verify CI에서 검증합니다.
+- **2026 보안 규칙·차세대 PQC 인지·선택형 계약 (`lib/advisories.cjs`, `lib/js-scan.cjs`, `lib/pqc-scan.cjs`, `lib/contracts.cjs`).** `@payloadcms/drizzle < 3.73.0`(CVE-2026-25544 / GHSA-xx6w-jxg9-2wh8), `SNICallback`/`addContext` 빈 `ca` + `requestCert: true`(CVE-2026-143938), PQ-JWT/AKP 경로의 RFC 9864 다형성 `EdDSA`(통제 43), NIST SP 800-232 Ascon 경계(통제 46), 실험적 `KEMTLS` 워치리스트(통제 66), 그리고 선택형 `assessMeasuredDetectionReliability`·`combineSequentialEValues`를 추가했습니다.
+
+할 일: 필수 마이그레이션은 없습니다. 위 5가지 새 규칙에 해당하는 코드나 패키지가 있으면 경고가 늘 수 있습니다.
+
 ## [0.32.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.32.0) · 2026-12-26
 
 **호환되지 않는 변경.** 화면에 나오는 보고서의 모양이 바뀌었고, JSON에서 "통과"나 "없음이 증명됨"으로 읽히던 값은 더는 그렇게 말하지 않습니다. 읽을 파일이 하나도 없는 폴더에서는 종료 코드 0 대신 `NOTHING_TO_READ` 오류로 끝납니다. 양자내성 키트(`lib/pqc-kit.cjs`)는 테넌트, 만료 시각, 받는 쪽을 빠뜨린 호출과, 개인키 묶음을 그대로 `JSON.stringify`에 넘기는 호출을 거절합니다. 전에는 키가 빠진 파일이 오류 없이 만들어졌습니다.

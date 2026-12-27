@@ -18,7 +18,7 @@
 - **JWT만 필요합니다.** [jose](https://github.com/panva/jose)처럼 꾸준히 관리되는 라이브러리를 쓰십시오. jose는 [6.1.0(2025-08-27)](https://github.com/panva/jose/blob/main/CHANGELOG.md)부터 ML-DSA를 지원합니다.
 - **키를 KMS나 HSM에 둘 수 있습니다.** 그쪽을 쓰십시오. 이 키트는 개인키를 프로세스 메모리에서 다루며 키 보관, 접근 기록, 교체 일정은 맡지 않습니다. KMS가 없을 때 키를 파일로 저장하는 방법은 [3.3](#33-키-쌍을-한-번-만들어-저장하기)에 있습니다.
 - **다른 프로그램과 암호문을 주고받아야 합니다.** 하이브리드 KEM, 봉투, 디렉터리 항목, 백업 형식은 이 프로젝트가 정한 것이라 다른 도구가 읽지 못합니다. 변형 이름 `X25519MLKEM768`은 TLS 그룹 이름과 같지만 키를 섞는 방법이 다릅니다. HPKE 함수는 RFC 9180과 `draft-ietf-hpke-pq`, JWT 함수는 RFC 9964 형식을 따릅니다.
-- **큰 파일을 흘려 보내며 암호화해야 합니다.** 이 키트는 자료 전체를 메모리에 올립니다([§5](#5-한계)).
+- **큰 파일을 흘려 보내며 암호화해야 합니다.** 단일 버퍼 백업 함수(`wrapBackupArtifact`)는 자료 전체를 메모리에 올립니다. v0.33.0에서 추가된 `sealBackupStream` / `openVerifiedBackupStream`은 CRYPTO 2015 STREAM 청크 암호화와 RFC 9162 머클 루트로 청크 단위 스트리밍을 지원합니다([§5](#5-한계)). 다만 호환 도구가 없는 이 프로젝트 전용 형식입니다.
 - **인증받은 암호 모듈이 필요합니다.** 이 키트는 FIPS 140 인증 모듈이 아닙니다.
 
 ## 2. 함수 목록
@@ -33,19 +33,22 @@
 | 키 디렉터리 | `signKeyDirectoryEntry`†, `verifyKeyDirectoryEntry`† | "이 공개키는 이 테넌트의 이 키"라는 항목에 서명하고 확인합니다. 확인 함수는 `{ ok, reason }`을 돌려줍니다. |
 | 테넌트 키 감싸기 | `wrapTenantDekForDirectoryEntry`†, `wrapTenantDek`†, `unwrapTenantDek` | 데이터 암호화 키(DEK) 32바이트를 받는 쪽 공개키로 감싸고 엽니다. 첫 번째 함수는 디렉터리 확인과 감싸기를 한 번에 합니다. |
 | 값 암호화 | `encryptEnvelope`, `decryptEnvelope`, `ctxCommitTag` | DEK로 값을 암호화하고 표·행·열·키 버전에 묶습니다. 마지막 함수는 앞의 둘이 쓰는 확인 태그입니다. |
-| 메시지 한 건 암호화 | `hpkeSeal`, `hpkeOpen` | ML-KEM을 쓰는 HPKE 기본 모드입니다. 보낸 사람은 확인하지 않습니다. |
+| 메시지 한 건 암호화 | `hpkeSeal`, `hpkeOpen`, `hpkeSealAuthenticated`†, `hpkeOpenAuthenticated`† | ML-KEM을 쓰는 HPKE 기본 모드와, Encrypt-then-Sign(ML-DSA 또는 복합 서명)으로 송신자·수신자 지문·AAD·info를 묶는 송신자 인증 모드입니다. |
 | 서명 | `signPqAsync`†, `verifyPqAsync`† | ML-DSA·SLH-DSA 서명입니다. 난수를 섞는 방식만 쓰고, 서명한 뒤 스스로 확인합니다. `verifyPqAsync`는 서명이 맞으면 `true`, 틀리면 `false`를 돌려줍니다. |
-| JWT | `signPqJwt`†, `verifyPqJwt`†, `exportAkpJwk` | ML-DSA JWT를 만들고 확인하며, 공개키를 JWK로 내보냅니다. |
+| 복합 서명 | `generateCompositeSignKeyPair`†, `signCompositePqAsync`†, `verifyCompositePqAsync`† | `MLDSA65-Ed25519`·`MLDSA87-Ed25519` 하이브리드 복합 서명입니다. BUFF 도메인 분리 프리메시지와 엄격한 AND 검증(둘 다 통과해야 참)을 강제합니다. |
+| JWT | `signPqJwt`†, `verifyPqJwt`†, `exportAkpJwk`, `assertFullySpecifiedPqAlg` | ML-DSA JWT를 만들고 확인하며, 공개키를 JWK로 내보내고, RFC 9864에 따라 다형성 알고리즘(`EdDSA` 등)을 거절합니다. |
 | 세션 쿠키 | `generateOpaqueSessionToken`, `hashOpaqueSessionToken`, `verifyOpaqueSessionToken` | ML-DSA 토큰은 쿠키 한도(4,096바이트)를 넘을 수 있어, 쿠키에는 짧은 난수 토큰을 둡니다. 마지막 함수는 쿠키의 토큰이 저장해 둔 해시와 맞으면 `true`, 틀리면 `false`를 돌려줍니다. |
 | 백업 | `wrapBackupArtifact`†, `signBackupArtifact`†, `openVerifiedBackupArtifact`† | 암호화하고, 서명하고, 서명을 확인한 뒤에 엽니다. |
+| 백업 (스트리밍) | `sealBackupStream`†, `openVerifiedBackupStream`† | CRYPTO 2015 STREAM(청크별 12 B 논스 + CTX 키 커밋)과 증분 RFC 9162 머클 프런티어로 대용량 백업을 청크 단위(`O(chunkSize + log chunkCount)` 메모리)로 암호화·서명·검증합니다. 누락·재정렬·잘림·후속 프레임을 거절합니다. |
 | 백업 (나누어 하기) | `verifyBackupArtifact`†, `unwrapBackupArtifact` | 서명 확인과 열기를 따로 합니다. 앞의 것은 서명이 맞으면 `true`, 틀리면 `false`를 돌려주고, 뒤의 것은 서명을 보지 않습니다. |
+| 투명성 로그 (`lib/pqc-transparency.cjs`) | `AntiRollbackLog`, `signCheckpoint`†, `verifyCheckpoint`†, `verifyCheckpointExtension`† | 별도 무의존 모듈로 RFC 9162 포함·일관성 증명과 C2SP 형식 ML-DSA/복합 서명 체크포인트를 검증해 롤백·분할 뷰를 탐지합니다. |
 | 키 캐시 | `ZeroizingDekCache` | DEK를 정한 시간만 메모리에 두고, 내보낼 때 0으로 덮어씁니다. |
 | PostgreSQL | `buildPg18PqcDdl`, `canTransitionKeyState` | 위 결과를 담을 표와 키 상태 트리거의 SQL을 만들고, 허용된 상태 변경인지 답합니다. |
-| 상수 | `HYBRID_VARIANTS`, `HPKE_KEMS`, `HPKE_AEADS`, `PQ_JWT_ALGS`, `KEY_LIFECYCLE_STATES` | 지원하는 이름과 크기입니다. |
+| 상수 | `HYBRID_VARIANTS`, `HPKE_KEMS`, `HPKE_AEADS`, `PQ_JWT_ALGS`, `COMPOSITE_SIG_VARIANTS`, `BACKUP_STREAM_SCHEMA`, `KEY_LIFECYCLE_STATES` | 지원하는 이름과 크기입니다. |
 
 **†가 붙은 함수는 반드시 `await`를 붙여 부르십시오.** 이 함수들은 답 대신 Promise를 먼저 돌려줍니다. `if (!kit.verifyBackupArtifact(...))`처럼 `await`를 빠뜨리면 서명이 틀려도 늘 통과합니다. `if`는 Promise를 언제나 참으로 보기 때문입니다. `verifyPqAsync`도 같습니다.
 
-확인에 실패했을 때 `verifyPqAsync`, `verifyBackupArtifact`, `verifyOpaqueSessionToken`, `verifyKeyPairConsistency`는 `false`를, `verifyKeyDirectoryEntry`는 `{ ok: false, reason }`을 돌려주고, 나머지는 오류를 던집니다. **이 다섯 함수는 서명이나 값이 틀렸을 때 오류를 내지 않으니 돌려받은 값을 꼭 확인하십시오.** 다만 `verifyPqAsync`는 서명이나 데이터가 아예 없으면 `PQC_INVALID_INPUT` 오류를 냅니다. 예를 들어 `verifyOpaqueSessionToken`의 답을 보지 않는 로그인 코드는 지어낸 쿠키도 통과시킵니다.
+확인에 실패했을 때 `verifyPqAsync`, `verifyCompositePqAsync`, `verifyBackupArtifact`, `verifyOpaqueSessionToken`, `verifyKeyPairConsistency`는 `false`를, `verifyKeyDirectoryEntry`는 `{ ok: false, reason }`을 돌려주고, 나머지는 오류를 던집니다. **이 여섯 함수는 서명이나 값이 틀렸을 때 오류를 내지 않으니 돌려받은 값을 꼭 확인하십시오.** 다만 `verifyPqAsync`는 서명이나 데이터가 아예 없으면 `PQC_INVALID_INPUT` 오류를 냅니다. 예를 들어 `verifyOpaqueSessionToken`의 답을 보지 않는 로그인 코드는 지어낸 쿠키도 통과시킵니다.
 
 키트가 거절하며 던지는 오류에는 `PQC_`로 시작하는 `code`가 있습니다. 암호문이 바뀌거나 잘렸으면 `PQC_AUTHENTICATION_FAILED`, 봉투를 다른 키나 다른 행의 값으로 열면 `PQC_COMMITMENT_MISMATCH`입니다. `hpkeOpen`은 키, `aad`, `info`가 다를 때도 `PQC_AUTHENTICATION_FAILED`를 냅니다. 옵션 자리에 `null`을 넘기는 것처럼 호출 자체가 틀리면 `PQC_` 코드가 없는 Node.js의 `TypeError`가 나올 수도 있습니다. 모르는 오류도 실패로 다루십시오.
 
@@ -464,9 +467,9 @@ main();
 ## 5. 한계
 
 - **Node.js 버전.** 키 쌍, 디렉터리, 테넌트 키 감싸기, HPKE, JWT, 백업을 암호화하고 여는 함수는 Node.js **24.15 이상**(OpenSSL 3.5 이상)이 필요합니다. 이 함수들이 쓰는 원시 키 형식이 [24.15.0에 들어왔습니다](https://nodejs.org/docs/latest-v24.x/api/crypto.html). 24.14.0에서는 `isNativePqcSupported()`가 `false`입니다. `signPqAsync`, `verifyPqAsync`, `signBackupArtifact`, `verifyBackupArtifact`는 24.8부터 됩니다. `encryptEnvelope`, `decryptEnvelope`, `ZeroizingDekCache`, 세션 토큰, 상태 확인, SQL 만들기는 22.16에서도 됩니다.
-- **크기.** 한 번에 2,147,483,646바이트(2 GiB보다 2바이트 적음)까지 받고, 그보다 크면 `PQC_INPUT_TOO_LARGE`를 냅니다. 스트리밍은 없고 원문의 몇 배나 되는 메모리를 씁니다. 128 MiB 조각을 암호화하고 서명하고 확인한 시험에서 프로세스가 최대 약 1 GiB를 썼습니다. 큰 파일은 이 정도 크기의 조각으로 나누고 조각마다 `backupId`를 다르게 주십시오. 조각이 빠지거나 순서가 바뀐 것은 키트가 알지 못하므로 조각 수와 순서를 `backupId`에 적어 확인하십시오.
+- **크기.** 단일 버퍼 함수(`wrapBackupArtifact`, `encryptEnvelope`, `signPqAsync` 등)는 한 번에 2,147,483,646바이트(2 GiB보다 2바이트 적음)까지 받고, 그보다 크면 `PQC_INPUT_TOO_LARGE`를 냅니다. 128 MiB 조각을 단일 버퍼로 처리하면 프로세스가 최대 약 1 GiB를 씁니다. 대용량 백업·WAL 스트림은 v0.33.0의 `sealBackupStream` / `openVerifiedBackupStream`과 `onFrame` / `onPlaintextChunk` 콜백을 써서 `O(chunkSize + log chunkCount)` 메모리로 처리하고 청크 누락·재정렬·잘림을 자동으로 차단하십시오. `onPlaintextChunk`는 각 청크를 검증한 직후(EOF·최종 머클 루트 확인 전) 호출되므로, 호출자는 임시 파일 등에 먼저 기록하고 `openVerifiedBackupStream`이 오류를 던지면 그 임시 출력을 폐기하십시오.
 - **메모리에 남는 비밀.** `fill(0)`은 그 `Buffer`만 지웁니다. JavaScript 엔진이 만든 사본, `KeyObject` 안의 개인키, 디스크로 내려간 메모리는 지우지 못합니다. 컴퓨터가 절전 상태인 동안에는 캐시도 키를 지우지 못하고, 운영체제에 따라서는 깨어난 뒤에도 절전한 시간만큼 늦게 지울 수 있습니다.
-- **막지 않는 것.** 개인키를 훔친 사람, 실행 중인 프로세스를 읽는 사람, 예전 백업이나 예전 행을 그대로 되돌려 놓는 사람은 이 키트가 막지 못합니다.
+- **막지 않는 것.** 개인키를 훔친 사람, 실행 중인 프로세스를 읽는 사람은 이 키트가 막지 못합니다. 예전 백업·키 상태의 롤백 탐지에는 `lib/pqc-transparency.cjs`의 `AntiRollbackLog`와 `verifyCheckpointExtension`을 외부 신뢰 증인(witness) 체크포인트와 함께 쓰십시오. 단일 저장소에 체크포인트와 로그를 함께 두면 저장소 전체 롤백은 탐지할 수 없습니다.
 
 ## 6. v0.31.0에서 옮기기
 

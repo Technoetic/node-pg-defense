@@ -50,6 +50,14 @@ async function issue(privateKey) {
 - 정책·페이로드는 각각 64 KiB, 봉투는 96 KiB, 증거 파일은 개당 8 MiB로 제한한다. 공개키는 1,974바이트의 DER SPKI, 서명은 3,309바이트다. 중복 JSON 키를 거부한다. 서명 모드에서는 정의되지 않은 필드와 기준 밖의 추가 주장도 거부한다.
 - 키와 검토 기준을 제출 경로와 분리한다. `contextSha256`에 실행별로 새로 정한 빌드 식별자와 검토자 난수를 포함해 묶고 이미 사용한 실행은 외부에서 기록한다. 같은 기준과 맥락을 재사용하면 같은 유효 서명도 다시 사용할 수 있다. 키 교체·폐기 시 신뢰 기준을 갱신한다. 이 명령은 시간 인증이나 폐기 목록을 조회하지 않는다.
 
+### 다중 서명자 `t-of-n` ML-DSA-65 정족수 API (v0.33.0)
+
+발행자와 독립 재현자처럼 직무를 분리해야 하는 검토 파이프라인에서는 `lib/evidence-receipt.cjs`의 `signQuorumEvidenceReceipt(bytes, privateKeys, request)`와 `authenticateQuorumReceipt(envelope, trustedSigners, threshold, request)`를 사용할 수 있다.
+
+- 최소 2명, 최대 16명의 서로 다른 `ML-DSA-65` DER SPKI 키를 고정하며, `threshold`는 `2 <= threshold <= trustedSigners.length` 정수여야 한다.
+- 단독 정족수 프로필(`application/vnd.node-pg-defense.evidence-receipt.quorum-v1+json`)과 일회용 번호·정책 지문에 묶인 승인 정족수 프로필(`application/vnd.node-pg-defense.evidence-receipt.quorum-v2+json`)을 구분한다.
+- 동일 키가 서명 목록에 중복 등장하면 서명·검증 양쪽 모두 `EVIDENCE_DUPLICATE_SIGNER`로 즉시 거절하며, 신뢰 목록 밖 키나 잘못된 서명이 하나라도 섞이면 전체 봉투를 거절한다. 기존 단일 서명자 `scripts/verify-evidence.cjs`·`scripts/accept-evidence.cjs` 동작은 그대로 유지된다.
+
 ## 결과 읽기
 
 | 상태 | 뜻 |
