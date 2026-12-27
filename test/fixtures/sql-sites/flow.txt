@@ -475,3 +475,84 @@ app.get('/skip', async (req, res) => {
   }
   res.json(await pool.query(`SELECT * FROM t WHERE id IN (${names.map((e) => `'${e}'`).join(',')})`)); //> first | e | a value between quotes
 });
+
+=== a loop hands something to its next round in a map or a set
+--- app.js
+%app
+const WORD = /^\w+$/;
+app.get('/map', async (req, res) => {
+  const last = new Map();
+  for (const key of Object.keys(req.query)) {
+    if (last.has('key')) await pool.query(`SELECT * FROM t ORDER BY ${last.get('key')}`); //> first | last.get("key") | ORDER BY
+    last.set('key', key);
+  }
+  res.end();
+});
+app.get('/map/checked', async (req, res) => {
+  const last = new Map();
+  for (const key of Object.keys(req.query)) {
+    if (!WORD.test(key)) return res.status(400).end();
+    if (last.has('key')) await pool.query(`SELECT * FROM t ORDER BY ${last.get('key')}`); //> low | last.get("key") | ORDER BY
+    last.set('key', key);
+  }
+  res.end();
+});
+app.get('/set', async (req, res) => {
+  const seen = new Set();
+  for (const key of Object.keys(req.query)) {
+    for (const before of seen) await pool.query(`SELECT * FROM t ORDER BY ${before}`); //> first | before | ORDER BY
+    seen.add(key);
+  }
+  res.end();
+});
+app.get('/set/checked', async (req, res) => {
+  const seen = new Set();
+  for (const key of Object.keys(req.query)) {
+    if (!WORD.test(key)) return res.status(400).end();
+    for (const before of seen) await pool.query(`SELECT * FROM t ORDER BY ${before}`); //> low | before | ORDER BY
+    seen.add(key);
+  }
+  res.end();
+});
+app.get('/names', async (req, res) => {
+  const last = new Map();
+  for (const name of ['a', 'b']) {
+    if (last.size) await pool.query(`SELECT * FROM t ORDER BY ${last.get('value')}`); //> first | last.get("value") | ORDER BY
+    last.set('value', req.query[name]);
+  }
+  res.end();
+});
+app.get('/names/checked', async (req, res) => {
+  const last = new Map();
+  for (const name of ['a', 'b']) {
+    if (!WORD.test(req.query[name])) return res.status(400).end();
+    if (last.size) await pool.query(`SELECT * FROM t ORDER BY ${last.get('value')}`); //> low | last.get("value") | ORDER BY
+    last.set('value', req.query[name]);
+  }
+  res.end();
+});
+app.get('/names/constant', async (req, res) => {
+  const last = new Map();
+  for (const name of ['a', 'b']) {
+    if (last.size) await pool.query(`SELECT * FROM t ORDER BY ${last.get('value')}`);
+    last.set('value', name);
+  }
+  res.end();
+});
+app.get('/each', (req, res) => {
+  const last = new Map();
+  Object.keys(req.query).forEach((key) => {
+    if (last.size) pool.query(`SELECT * FROM t ORDER BY ${last.get('key')}`); //> first | last.get("key") | ORDER BY
+    last.set('key', key);
+  });
+  res.end();
+});
+const remember = (seen, key) => seen.add(key);
+app.get('/helper', async (req, res) => {
+  const seen = new Set();
+  for (const key of Object.keys(req.query)) {
+    if (seen.size) await pool.query(`SELECT * FROM t ORDER BY ${[...seen].at(-1)}`); //> first | [...].at(-1) | ORDER BY
+    remember(seen, key);
+  }
+  res.end();
+});
