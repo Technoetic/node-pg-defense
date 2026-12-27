@@ -85,17 +85,77 @@ test('syntax that one set of parser options refuses is read with another', () =>
   assert.deepEqual(read('d.js', "\ufeff#!/usr/bin/env node\nconst { Pool } = require('pg');\nexports.f = (req) => new Pool().query(`SELECT ${req.query.a}`);\n"), [['first', 3]]);
 });
 
-test('an edit speaks only for the values that it binds', (t) => {
-  // Two statements on one line: the first can be edited, the second holds a name.
-  const line = "app.get('/', async (req, res) => {\n  const { q, sort } = req.query;\n  const rows = q ? await pool.query(`SELECT * FROM t WHERE a = '${q}' AND b = '${q}'`) : await pool.query(`SELECT * FROM t ORDER BY ${sort}`);\n  res.json(rows);\n});\n";
-  const dir = pack(t, { 'app.js': APP + line });
-  const report = runDefense('check', dir);
-  const sort = report.sqlSites.sites.find((s) => s.value === 'sort');
-  assert.deepEqual([sort.level, sort.control, sort.automaticEdit], ['first', '10', false]);
+// What stands in the list beside the edits, and where its text runs.
+const beside = (report) => report.sqlSites.sites.filter((s) => !s.automaticEdit).map((s) => `${s.level} ${s.file}:${s.line} ${s.value} -> ${s.place} (${s.runs?.file}:${s.runs?.line})`);
+const route = (...lines) => `${APP}app.get('/', async (req, res) => {\n${lines.map((l) => `  ${l}\n`).join('')}});\n`;
+const ONE = "pool.query(`SELECT id FROM t WHERE k = '${req.query.k}'`)";
+const ID = "pool.query(`SELECT id FROM t WHERE k = '${id}'`)";
+
+// check, apply, and check again. After apply the list has to be what the next check finds.
+function editAndCheck(t, files, edits, left) {
+  const dir = pack(t, files);
+  const before = runDefense('check', dir);
+  assert.equal(before.candidates.length, edits);
+  assert.deepEqual(beside(before), left);
+  const open = left.filter((line) => line.startsWith('first ')).length;
+  assert.deepEqual([before.overview.warnings.total, before.overview.warnings.withAutomaticEdit], [edits + open, edits]);
+  assert.match(format(before), new RegExp(`^SQL text built from other values: ${edits + open} to look at first`, 'm'));
+  assert.equal(toSarif(before).runs[0].results.length, edits + open);
+  assert.deepEqual(before.sqlSites.counts, Object.fromEntries(['first', 'check', 'low'].map((level) => [level, before.sqlSites.sites.filter((s) => s.level === level).length])));
+  const applied = runDefense('apply', dir);
+  for (const line of [`Edited ${edits} places?: `, `Warnings left: ${open}\\.`]) assert.match(format(applied), new RegExp('^' + line, 'm'));
+  const after = runDefense('check', dir);
+  assert.deepEqual([beside(after), after.candidates, after.overview.warnings.total], [left, [], open]);
+  assert.deepEqual([beside(applied), applied.overview.warnings.total], [left, open]);
+  return before;
+}
+
+test('an edit and the places that it binds are one warning, whatever else stands on the line', (t) => {
+  for (const [edits, ...lines] of [
+    // Other calls that say nothing about the statement.
+    [1, `const r = await ${ONE}; res.json(r.rows);`],
+    [1, `${ONE}.then((r) => res.json(r.rows));`],
+    [1, `if (req.get('x')) res.json(await ${ONE});`],
+    // Two edits: each one binds its own value, and both bind the same one.
+    [2, `res.json(await Promise.all([${ONE}, ${ONE.replace('query.k', 'query.m')}]));`],
+    [2, 'const { id } = req.query;', `res.json(await Promise.all([${ID}, ${ID}]));`],
+    // One edit for the two values of a text that was put together before.
+    [1, 'const id = `${req.query.a} ${req.query.b}`;', `res.json(await ${ID});`],
+  ]) {
+    editAndCheck(t, { 'app.js': route(...lines) }, edits, []);
+  }
+});
+
+test('an edit speaks only for the call that it changes', (t) => {
+  const both = (other) => `res.json(await Promise.all([${ID}, ${other}]));`;
+  // The same value enters another statement in the same line: as a name, and in a form that apply cannot edit.
+  editAndCheck(t, { 'app.js': route('const { id } = req.query;', both('pool.query(`SELECT id FROM u ORDER BY ${id}`)')) }, 1, ['first app.js:7 id -> ORDER BY (app.js:7)']);
+  editAndCheck(t, { 'app.js': route('const { id } = req.query;', both("pool.query(`SELECT id FROM u WHERE k = '${id}' ORDER BY k`)")) }, 1, ['first app.js:7 id -> a value between quotes (app.js:7)']);
+  // What is left can be less than what was bound.
+  editAndCheck(t, { 'app.js': route('const { id } = req.query;', both('/^[0-9]+$/.test(id) ? pool.query(`SELECT id FROM u LIMIT ${id}`) : null')) }, 1, ['low app.js:7 id -> LIMIT (app.js:7)']);
+  editAndCheck(t, { 'app.js': route('const id = `${req.query.a} x`;', `await ${ID};`, 'res.json(await pool.query(`SELECT id FROM t ORDER BY ${id}`));') }, 1, ['first app.js:6 req.query.a -> ORDER BY (app.js:8)']);
+  // Two statements with different values in one line.
+  const report = editAndCheck(t, { 'app.js': route('const { q, sort } = req.query;', "const rows = q ? await pool.query(`SELECT * FROM t WHERE a = '${q}' AND b = '${q}'`) : await pool.query(`SELECT * FROM t ORDER BY ${sort}`);", 'res.json(rows);') }, 1, ['first app.js:7 sort -> ORDER BY (app.js:7)']);
   assert.ok(report.findings.some((f) => f.control === '10' && f.line === 7));
   assert.match(format(report), /app\.js:7 {2}sort \(req\.query\.sort\) -> ORDER BY/);
-  assert.equal(report.candidates.some((c) => 'alone' in c), false);
-  if (report.candidates.length) assert.match(format(runDefense('apply', dir)), /sort \(req\.query\.sort\) -> ORDER BY/);
+  // The same code in a file that apply does not edit, and a text from another file.
+  editAndCheck(t, { 'a.js': route(`res.json(await ${ONE});`), 'a.ts': route(`res.json(await ${ONE});`) }, 1, ['first a.ts:6 req.query.k -> a value between quotes (a.ts:6)']);
+  editAndCheck(t, { 'name.js': 'exports.nameOf = (req) => `${req.query.a} x`;\n', 'app.js': `const { nameOf } = require('./name');\n${route('const id = nameOf(req);', `res.json(await ${ID});`)}` }, 1, []);
+});
+
+test('the place of an edit is found behind a byte order mark, wide characters and other line ends', (t) => {
+  const code = route("const mark = '\u{1f418}\u00e9';", `const r = await ${ONE}; res.json([mark, r.rows]);`);
+  for (const text of [code, '\ufeff' + code, code.replaceAll('\n', '\r\n'), '\ufeff' + code.replaceAll('\n', '\r\n')]) editAndCheck(t, { 'app.js': text }, 1, []);
+});
+
+test('the report names no position of a call', (t) => {
+  const report = runDefense('check', pack(t, { 'app.js': route('const { id } = req.query;', `res.json(await Promise.all([${ID}, pool.query(\`SELECT id FROM u ORDER BY \${id}\`)]));`) }));
+  const fields = ['automaticEdit', 'control', 'endLine', 'file', 'kind', 'level', 'line', 'note', 'origin', 'place', 'reason', 'runs', 'source', 'through', 'value', 'via'];
+  assert.deepEqual(report.sqlSites.sites.map((s) => [s.place, s.automaticEdit, Object.keys(s).sort(), Object.keys(s.runs).sort()]), [
+    ['a value between quotes', true, fields, ['file', 'line', 'method']],
+    ['ORDER BY', false, fields, ['file', 'line', 'method']],
+  ]);
+  assert.deepEqual(report.candidates, [{ file: 'app.js', control: '01', line: 7, values: 1, check: 'value_not_already_quote_doubled' }]);
 });
 
 test('a place that an edit can bind stands in the reports once', (t) => {
