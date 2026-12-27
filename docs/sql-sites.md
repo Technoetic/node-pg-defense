@@ -20,7 +20,7 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 checked, co
 | 단계 | 뜻 | 경고 |
 | --- | --- | --- |
 | 먼저 볼 곳 `first` | 요청에서 온 값이나 DB에 저장됐던 글이 SQL 글에 들어가는데, 문장을 바꾸지 못하게 막는 검사를 보지 못했습니다. | 예. `--fail-on-warning`과 `--sarif`에 들어갑니다. |
-| 확인할 곳 `check` | 값이 어디서 왔는지 끝까지 알지 못했습니다. 읽지 않은 코드에서 왔거나, 모르는 함수를 거쳤거나, 부르는 곳을 찾지 못한 함수의 인자입니다. `offset: number`처럼 TypeScript로 형만 선언한 인자도 여기에 듭니다. | 아니요. 보고서에 따로 적습니다. |
+| 확인할 곳 `check` | 값이 어디서 왔는지 끝까지 알지 못했습니다. 읽지 않은 코드에서 왔거나, 모르는 함수를 거쳤거나, 부르는 곳을 찾지 못했거나 다 찾았다고 할 수 없는 함수의 인자입니다. `offset: number`처럼 TypeScript로 형만 선언한 인자도 여기에 듭니다. | 아니요. 보고서에 따로 적습니다. |
 | 거른 곳 `low` | 숫자로 바꾸거나, 정해진 목록과 견주거나, 이름이나 값으로 따옴표를 씌운 것을 보았습니다. 줄마다 무엇을 보았는지 적습니다. | 아니요. `--all`과 `--json`에만 나옵니다. |
 
 대괄호 안의 숫자는 [73개 항목](controls.md)의 번호이고, 고치는 방법이 다르면 묶음도 다릅니다.
@@ -35,7 +35,7 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 checked, co
 
 ## 따라가는 것
 
-- **이 패키지의 코드.** JavaScript와 TypeScript의 함수, 클래스, 모듈을 파일을 넘어 따라갑니다. `import`, `require`, `tsconfig.json`과 `jsconfig.json`의 경로 별칭을 읽습니다. 갈래마다 따로 읽어서, 검사는 그 검사를 지난 코드에서만 효력이 있습니다.
+- **이 패키지의 코드.** JavaScript와 TypeScript의 함수, 클래스, 모듈을 파일을 넘어 따라갑니다. `import`, `require`, `tsconfig.json`과 `jsconfig.json`의 경로 별칭, `package.json`의 `imports`를 읽습니다. 갈래마다 따로 읽어서, 검사는 그 검사를 지난 코드에서만 효력이 있습니다.
 - **요청에서 온 값.** Express, Fastify, Koa, Hono, NestJS, Next.js 같은 프레임워크의 처리기, GraphQL 리졸버, tRPC 절차의 인자에서 시작합니다. 모르는 프레임워크도 `req`, `request`, `ctx`, `event` 같은 이름의 인자에서 `query`, `params`, `body`, `headers` 등을 읽으면 요청으로 봅니다.
 - **DB에서 다시 읽은 글.** 조회 결과의 글 열을 SQL 글에 이어 붙이면 먼저 볼 곳입니다. 이름이 번호나 시각처럼 보이는 열, 시스템 카탈로그에서 읽은 이름은 한 단계 낮춥니다.
 - **데이터베이스 호출.** `pg`(커서와 스트림 포함), `postgres`, `pg-promise`, `slonik`, Neon, Vercel Postgres, Knex, Sequelize, TypeORM, Prisma, Drizzle, Kysely, MikroORM의 원시 SQL 호출과, 이름이 `query`나 `execute`처럼 생긴 앱의 도우미 함수입니다. 매개변수로 넘긴 값은 자리로 치지 않습니다.
@@ -58,7 +58,7 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 checked, co
 
 ## 따라가지 않는 것
 
-- 설치된 패키지와 저장소의 다른 패키지, 파일을 찾지 못한 `import`. 거기서 돌아온 값은 확인할 곳으로 둡니다.
+- 설치된 패키지와 저장소의 다른 패키지, 파일을 찾지 못한 `import`. 거기서 돌아온 값은 확인할 곳으로 둡니다. 그런 `import`가 이 패키지의 파일을 가리킬 수 있으면, 보지 못한 코드가 그 파일이 내보내는 함수를 부를 수 있으므로 그 함수의 인자도 확인할 곳으로 둡니다. `@db/items`는 이름이 `items`인 파일을, `@db`나 `#db`는 어느 파일이든 가리킬 수 있다고 봅니다.
 - 실행해야만 알 수 있는 연결: 이름을 계산해서 고른 메서드, 파일이나 환경에서 읽어 온 처리기, `eval`.
 - `EXECUTE` 말고 다른 언어(PL/Python 등)로 쓴 저장 함수.
 - 이름이 시험 파일인 파일. 다른 코드가 불러 쓰면 읽고, 빠뜨린 파일은 보고서에 적습니다.

@@ -32,6 +32,39 @@ test('a module of Node.js is never taken for an import that got lost', () => {
   assert.deepEqual(['express', '@db/items', 'fsx'].filter((name) => project.isLost(name)), ['express', '@db/items', 'fsx']);
 });
 
+test('which files an import can mean that was not found', () => {
+  // The answer is the file with the import, or null.
+  const meant = (line, manifest = {}) => {
+    const project = new Project([
+      { path: 'package.json', text: JSON.stringify(manifest) },
+      ...['src/db/items.js', 'src/db/parts/index.js', 'src/home.js'].map((path) => ({ path, text: '' })),
+      { path: 'src/a.js', text: `// first line\n${line}\n` },
+    ]);
+    return ['src/db/items.js', 'src/db/parts/index.js', 'src/home.js', 'src/a.js'].filter((file) => project.mayBeLost(file) === 'src/a.js');
+  };
+  const every = ['src/db/items.js', 'src/db/parts/index.js', 'src/home.js'];
+  for (const line of ["import x from '@data';", "import '#data';", "const x = require('@');", "await import('~');", "import { type A, b } from '@data/index.js';", "import type from '#data';", "import { type as b } from '#data';"]) assert.deepEqual(meant(line), every, line);
+  assert.deepEqual(meant("import { items } from '@data/items';"), ['src/db/items.js']);
+  assert.deepEqual(meant("export * from '@data/parts/index.js';"), ['src/db/parts/index.js']);
+  assert.deepEqual(meant("import { items } from '#x/list';", { imports: { '#x/*': './dist/*/items.js' } }), ['src/db/items.js']);
+  for (const line of [
+    "import x from 'express';", "import x from '@scope/package';", "import x from './items.js';", "import x from 'node:fs';", "import 'punycode/';",
+    "import type { A } from '#data';", "import type * as A from '@data';", "import { type A, type B as C } from '#data';", "import {} from '@data';", "export type { A } from '@data';",
+    "// import x from '@data';", "  /* import x from '@data'; */", "/**\n * import x from '@data';\n */", "const code = `import x from '${name}';`;",
+  ]) assert.deepEqual(meant(line), [], line);
+  assert.deepEqual(meant("import x from '#data';", { dependencies: { pg: '8' }, imports: { '#data': { default: 'pg' } } }), []);
+});
+
+test('targets of "imports" in package.json that name no file, or not one', () => {
+  const read = (imports, text = JSON.stringify({ imports })) => new Project([{ path: 'package.json', text }, { path: 'src/db.js', text: '' }, { path: 'src/other.js', text: '' }]).resolve('src/a.js', '#data');
+  for (const imports of [null, 'text', 5, [], ['./src/db.js'], { '#data': null }, { '#data': 5 }, { '#data': {} }, { '#data': '../src/db.js' }, { data: './src/db.js' }]) assert.equal(read(imports), null);
+  assert.equal(read(null, `{"imports":{"#data":${'{"default":'.repeat(50_000)}"./src/db.js"${'}'.repeat(50_000)}}}`), null);
+  // What holds for every program on Node.js comes before what somebody has to ask for.
+  assert.equal(read({ '#data': { browser: './src/other.js', types: './src/db.d.ts', default: './src/db.js' } }), 'src/db.js');
+  assert.equal(read({ '#data': { browser: './src/other.js' } }), 'src/other.js');
+  assert.equal(read({ '#*': './src/$&/*.js', '#data': './src/db.js' }), 'src/db.js');
+});
+
 const brief = (report) => report.sqlSites.sites.map((s) => `${s.level} ${s.file}:${s.line} ${s.value} -> ${s.place}`);
 const APP = "const express = require('express');\nconst { Pool } = require('pg');\nconst app = express();\nconst pool = new Pool();\n";
 
@@ -57,6 +90,26 @@ test('a caller behind an alias that nobody declares keeps the place open', (t) =
   // When every import is found, the callers in the package are all there are.
   const closed = runDefense('check', pack(t, { 'src/database/pool.ts': POOL, 'src/database/items.ts': ITEMS, 'src/database/newest.ts': FIXED }));
   assert.deepEqual(brief(closed), ['low src/database/items.ts:2 sort -> ORDER BY']);
+});
+
+test('a route that passes fixed text does not hide a route behind an import', (t) => {
+  // The route runs the function, so that nothing ran it with an unknown argument afterwards.
+  const files = {
+    'src/database/items.js': "import { Pool } from 'pg';\nconst pool = new Pool();\nexport const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`);\n",
+    'src/home.js': "import express from 'express';\nimport { items } from './database/items.js';\nexport const home = express.Router();\nhome.get('/', async (req, res) => { res.json(await items('name')); });\n",
+    'src/search.js': "import express from 'express';\nimport { items } from '#db/items.js';\nexport const search = express.Router();\nsearch.get('/', async (req, res) => { res.json(await items(req.query.sort)); });\n",
+  };
+  const manifest = (more) => JSON.stringify({ name: 'app', private: true, type: 'module', dependencies: { express: '5.1.0', pg: '8.23.1' }, ...more });
+  const declared = runDefense('check', pack(t, { ...files, 'package.json': manifest({ imports: { '#db/*': './src/database/*' } }) }));
+  assert.deepEqual(brief(declared), ['first src/database/items.js:3 sort -> ORDER BY']);
+  assert.match(format(declared), /src\/database\/items\.js:3 {2}sort \(req\.query\.sort\) -> ORDER BY/);
+  // Without the setting nobody knows where the request value goes. The report says which import it is about.
+  const lost = runDefense('check', pack(t, { ...files, 'package.json': manifest() }));
+  assert.deepEqual(brief(lost), ['check src/database/items.js:3 sort -> ORDER BY']);
+  assert.match(format(lost), /items\.js:3 {2}sort -> ORDER BY; is a parameter, and not every caller was found; an import in src\/search\.js that was not followed can lead here/);
+  // With every import found there is nothing to say.
+  const { 'src/search.js': _, ...closed } = files;
+  assert.deepEqual(brief(runDefense('check', pack(t, { ...closed, 'package.json': manifest() }))), []);
 });
 
 test('files that hand a name on in a circle do not stop the check', (t) => {
