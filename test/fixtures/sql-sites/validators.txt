@@ -1017,3 +1017,172 @@ app.get('/b', (req, res) => {
   if (g.includes("'")) g = g.slice(1);
   pool.query(`SELECT * FROM t WHERE a = '${g}'`); //> first | g | a value between quotes
 });
+
+=== a pattern with the g flag that is made in the call and tested for several values in a loop
+--- a.js
+%app
+app.post('/x', async (req, res) => {
+  const bad = /[^\w]/g;
+  for (const name of [req.body.a, req.body.b]) {
+    if (bad.test(name)) continue;
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+  }
+});
+
+=== a pattern with the g flag that is made in the call goes on where its last match ended
+--- src/app.js
+%app
+const has = (re, v) => re.test(v);
+app.get('/two', (req, res) => {
+  const bad = /[^a-z_]/g;
+  if (bad.test(req.query.a)) console.log('a');
+  if (bad.test(req.query.b)) return res.end(); // may begin behind the match in a
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.b}`); //> first | req.query.b | ORDER BY
+  const made = new RegExp('[^a-z_]', 'g');
+  if (made.exec(req.query.c)) console.log('c');
+  if (made.exec(req.query.d)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.d}`); //> first | req.query.d | ORDER BY
+});
+app.get('/loop', (req, res) => {
+  const bad = /[^a-z_]/g;
+  const names = [];
+  for (const name of String(req.query.s).split(',')) {
+    if (bad.test(name)) continue;
+    names.push(name);
+  }
+  pool.query(`SELECT * FROM t ORDER BY ${names.join(', ')}`); //> first | names | ORDER BY
+});
+app.get('/filter', (req, res) => {
+  const bad = /[^a-z_]/g;
+  bad.lastIndex = 0;
+  const names = String(req.query.s).split(',').filter((name) => !bad.test(name));
+  pool.query(`SELECT * FROM t ORDER BY ${names.join(', ')}`); //> first | names | ORDER BY
+});
+app.get('/other', (req, res) => {
+  const bad = /[^a-z_]/g;
+  const see = () => bad.test(req.query.c);
+  if (bad.test(req.query.a)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.a}`); //> low | req.query.a | ORDER BY
+  see();
+  if (bad.test(req.query.b)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.b}`); //> first | req.query.b | ORDER BY
+  const own = /[^a-z_]/g;
+  if (has(own, req.query.d)) console.log('d');
+  if (has(own, req.query.e)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.e}`); //> first | req.query.e | ORDER BY
+});
+
+=== a pattern with the g flag that is made in the call begins at the start when nothing was found
+--- src/app.js
+%app
+const BAD = /[^a-z_]/g;
+const has = (re, v) => re.test(v);
+app.get('/two', (req, res) => {
+  const bad = /[^a-z_]/g;
+  if (bad.test(req.query.a) || bad.test(req.query.b)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.a}, ${req.query.b}`); //> low | req.query.a | ORDER BY ;; low | req.query.b | ORDER BY
+  if (bad.test(req.query.c)) console.log('c');
+  bad.lastIndex = 0;
+  if (bad.test(req.query.d)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.d}`); //> low | req.query.d | ORDER BY
+  const good = /^[a-z_]+$/g; // finds nothing behind the start
+  if (good.test(req.query.e)) console.log('e');
+  if (!good.test(req.query.f)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.f}`); //> low | req.query.f | ORDER BY
+});
+app.get('/loop', (req, res) => {
+  const bad = /[^a-z_]/g;
+  const names = [];
+  for (const name of String(req.query.s).split(',')) {
+    if (bad.test(name)) return res.end();
+    names.push(name);
+  }
+  pool.query(`SELECT * FROM t ORDER BY ${names.join(', ')}`); //> low | names | ORDER BY
+});
+app.get('/argument', (req, res) => {
+  if (has(/[^a-z_]/g, req.query.a)) console.log('a');
+  if (has(/[^a-z_]/g, req.query.b)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.b}`); //> low | req.query.b | ORDER BY
+  const names = String(req.query.s).split(',').filter((name) => !has(/[^a-z_]/g, name));
+  pool.query(`SELECT * FROM t ORDER BY ${names.join(', ')}`); //> low | names | ORDER BY
+});
+app.get('/shared', (req, res) => {
+  BAD.lastIndex = 0;
+  if (BAD.test(req.query.a) || BAD.test(req.query.b)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.a}, ${req.query.b}`); //> low | req.query.a | ORDER BY ;; low | req.query.b | ORDER BY
+  BAD.lastIndex = 0;
+  if (BAD.test(req.query.c)) console.log('c');
+  if (BAD.test(req.query.d)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.d}`); //> first | req.query.d | ORDER BY
+});
+
+=== a pattern with the g flag in calls that look alike
+--- app.js
+%app
+const words = (v) => v.split(' ').map((w) => w.trim()).filter((w) => w.length > 1).join(' ');
+const finds = (re, v) => {
+  console.log(words(v), words(v), words(v));
+  return re.test(v);
+};
+// The pattern of the third call has matched before.
+app.get('/a', (req, res) => {
+  const bad = /'/g;
+  const s = String(req.query.s), t = String(req.query.t);
+  if (bad.test(t)) console.log(1);
+  if (finds(/'/g, s)) console.log(2);
+  if (finds(/'/g, s)) console.log(3);
+  if (finds(bad, s)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> first | s | a value between quotes
+});
+app.get('/b', (req, res) => {
+  const s = String(req.query.s);
+  if (finds(/'/g, s)) console.log(1);
+  if (finds(/'/g, s)) console.log(2);
+  if (finds(/'/g, s)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> low | s | a value between quotes
+});
+// The third call finds something with the other pattern.
+app.get('/c', (req, res) => {
+  const one = /'/g, two = /'/g;
+  const s = String(req.query.s), t = String(req.query.t);
+  if (finds(one, t)) console.log(1);
+  if (finds(one, t)) console.log(2);
+  if (finds(two, t)) console.log(3);
+  if (two.test(s)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> first | s | a value between quotes
+});
+app.get('/d', (req, res) => {
+  const one = /'/g, two = /'/g;
+  const s = String(req.query.s), t = String(req.query.t);
+  if (finds(one, t)) console.log(1);
+  if (finds(one, t)) console.log(2);
+  if (two.test(s)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> low | s | a value between quotes
+});
+
+=== a pattern of the module that is set back between calls that look alike
+--- app.js
+%app
+const BAD = /'/g;
+const words = (v) => v.split(' ').map((w) => w.trim()).filter((w) => w.length > 1).join(' ');
+const finds = (v) => {
+  console.log(words(v), words(v), words(v));
+  return BAD.test(v);
+};
+app.get('/a', (req, res) => {
+  const s = String(req.query.s), t = String(req.query.t);
+  if (finds(t)) console.log(1);
+  if (finds(t)) console.log(2);
+  BAD.lastIndex = 0;
+  if (finds(t)) console.log(3);
+  if (BAD.test(s)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> first | s | a value between quotes
+});
+app.get('/b', (req, res) => {
+  const s = String(req.query.s), t = String(req.query.t);
+  if (finds(t)) console.log(1);
+  if (finds(t)) console.log(2);
+  BAD.lastIndex = 0;
+  if (BAD.test(s)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> low | s | a value between quotes
+});

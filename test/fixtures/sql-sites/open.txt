@@ -1,13 +1,2 @@
 Packages for which the list is wrong today, with the right places. The number in front groups the
 packages that share one cause. A package moves to one of the other files when the list is right.
-
-=== 01 a pattern with the g flag that is made in the call and tested for several values in a loop
---- a.js
-%app
-app.post('/x', async (req, res) => {
-  const bad = /[^\w]/g;
-  for (const name of [req.body.a, req.body.b]) {
-    if (bad.test(name)) continue;
-    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
-  }
-});
