@@ -277,6 +277,24 @@ test('a comment sign in a part of a statement that a library completes, and in a
   assert.deepEqual(list(open, call(joined('0123456789'))).map(([level]) => level), ['low', 'low']);
 });
 
+test('the note of a call says why an argument that the database function cleans or checks is in the list', () => {
+  const notes = (body, value = 'req.query.a') => run({ path: 'f.sql', text: `CREATE FUNCTION f(p text) RETURNS SETOF t LANGUAGE plpgsql AS $$\nBEGIN\n${body.join('\n')}\nEND $$;` },
+    js('a.js', APP, `app.get('/', async (req, res) => res.json(await pool.query('SELECT * FROM f($1)', [${value}])));`)).sites.map((s) => [s.level, s.file, s.note]);
+  const query = (value) => ` RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || ${value} || ' AND b = 1';`;
+  const clean = "regexp_replace(p, '[^0-9.-]', '', 'g')";
+  const puts = 'the database function f puts this argument into SQL text';
+  const holds = 'the value can hold a comment sign (--)';
+  assert.deepEqual(notes([query(clean)]), [['first', 'a.js', `${puts} (f.sql:3); there it has the dangerous characters removed, but ${holds}`]]);
+  assert.deepEqual(notes([" IF p !~ '^[0-9-]+$' THEN RETURN; END IF;", query('p')]), [['first', 'a.js', `${puts} (f.sql:4); there it is checked with a pattern, but ${holds}`]]);
+  // One reason for two places is said once. Where one of them takes the value as it comes, no check is named.
+  assert.deepEqual(notes([query(clean), query(clean)]), [['first', 'a.js', `${puts} (f.sql:3, 4); there it has the dangerous characters removed, but ${holds}`]]);
+  for (const two of [[query(clean), query('p')], [query('p'), query(clean)], [query('p'), query('p')]]) assert.deepEqual(notes(two), [['first', 'a.js', `${puts} (f.sql:3, 4)`]]);
+  assert.deepEqual(notes([query("regexp_replace(p, '[^0-9]', '', 'g')")]), [['low', 'f.sql', null]]);
+  // What JavaScript did to the value stands in front of it.
+  assert.deepEqual(notes([query('p')], "req.query.a.replace(/[^\\d.-]/g, '')"), [['first', 'a.js', `after replace() ${holds}; ${puts} (f.sql:3)`]]);
+  assert.deepEqual(notes([query(clean)], 'Number(req.query.a)'), [['low', 'a.js', `${puts} (f.sql:3)`], ['low', 'f.sql', null]]);
+});
+
 test('a tag that is used often keeps the place of every template', () => {
   // Enough work in the tag for its result to be kept, and templates that differ in nothing but their place.
   const tag = js('sql.js', 'const tidy = (s) => s.split("\\n").map((l) => l.trim()).filter(Boolean).join(" ");',
