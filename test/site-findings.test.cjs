@@ -111,14 +111,15 @@ test('the groups of the text report: what to do first, then the places to check,
   assert.equal(groups.usualCall, null);
 });
 
-test('a helper that runs most statements is named once', () => {
+test('a helper that runs most statements is named once, and a place that runs its own text says so', () => {
   const { sqlSites } = build(
-    js('db.js', "const pool = new (require('pg').Pool)();", 'exports.run = (text) => pool.query(text);'),
-    js('a.js', "const app = require('express')();", "const { run } = require('./db');", ...['a', 'b', 'c'].map((k) => `app.get('/${k}', (req) => run('SELECT * FROM t WHERE a = ' + req.query.${k}));`)),
+    js('db.js', "const pool = new (require('pg').Pool)();", 'exports.run = (text) => pool.query(text);', 'exports.pool = pool;'),
+    js('a.js', "const app = require('express')();", "const { run, pool } = require('./db');", ...['a', 'b', 'c'].map((k) => `app.get('/${k}', (req) => run('SELECT * FROM t WHERE a = ' + req.query.${k}));`), "app.get('/d', (req) => pool.query('SELECT * FROM t WHERE a = ' + req.query.d));"),
   );
   const groups = siteGroups(sqlSites, plain);
   assert.equal(groups.usualCall, 'db.js:2');
-  assert.deepEqual(groups.first[0].lines, ['a', 'b', 'c'].map((k, i) => `a.js:${i + 3}  req.query.${k} -> a condition`));
+  assert.deepEqual(groups.first[0].lines, [...['a', 'b', 'c'].map((k, i) => `a.js:${i + 3}  req.query.${k} -> a condition`), 'a.js:6  req.query.d -> a condition; runs here']);
+  assert.equal(siteLine(sqlSites.sites[3], plain), 'a.js:6  req.query.d -> a condition');
   assert.equal(siteLine(sqlSites.sites[0], plain), 'a.js:3  req.query.a -> a condition; runs in db.js:2');
   assert.equal(placeNote(sqlSites.sites[0]), ' (runs in db.js:2)');
 });

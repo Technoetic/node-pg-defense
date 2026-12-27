@@ -209,6 +209,34 @@ test('nothing is said about an editable call that the list did not read', (t) =>
   assert.deepEqual(says(format(report, { all: true })), [[true], [false], [false]]);
 });
 
+test('the call that most places share is named once, above the first places that need it', (t) => {
+  const db = `const { Pool } = require('pg');\nconst pool = new Pool();\nexports.many = (text, values) => pool.query(text, values);\nexports.pool = pool;\n`;
+  const lines = (values) => values.map((v, i) => `exports.f${i} = (x) => many(\`SELECT id FROM t WHERE ${v} = '\${x}'\`);\n`).join('');
+  const shown = (files) => format(runDefense('check', pack(t, { 'db.js': db, ...files }))).split('\n').filter((l) => /db\.js|repo\.js|app\.js|To check|\[\d\d\]/.test(l) && !/^SQL text/.test(l)).map((l) => l.replace(/(bind it\.|warnings:) .*$/, '$1'));
+  const head = "const { many } = require('./db');\n";
+  const checks = [2, 3, 4].map((n) => `    repo.js:${n}  x -> a value between quotes; is a parameter whose callers are not in this package`);
+  const usual = 'The text runs in db.js:3 unless a line names another call.';
+  // Only places to check: the sentence stands above them.
+  assert.deepEqual(shown({ 'repo.js': head + lines(['a', 'b', 'c']) }), [`  ${usual}`, '  To check, not counted as warnings:', ...checks]);
+  // An editable place in front of them runs its text itself and does not need the sentence.
+  const own = `${APP}app.get('/', async (req, res) => res.json(await pool.query(\`SELECT id FROM t WHERE a = '\${req.query.a}'\`)));\n`;
+  assert.deepEqual(shown({ 'repo.js': head + lines(['a', 'b', 'c']), 'app.js': own }), ['  [01] The value is written into the SQL text. The apply command can bind it.', '    app.js:5  req.query.a', `  ${usual}`, '  To check, not counted as warnings:', ...checks]);
+  // Places to look at first: the sentence stands there, and once is enough.
+  const app = "const app = require('express')();\nconst { pool } = require('./db');\napp.get('/', (req) => pool.query(`SELECT id FROM t WHERE a = '${req.query.a}'`));\n";
+  assert.deepEqual(shown({ 'repo.js': head + lines(['a', 'b', 'c']), 'app.js': app }), [
+    `  A value from a request, or one read back from the database, enters the SQL text here, and no check was seen that keeps it from changing the statement. ${usual}`,
+    '  [01] Bind these values: write $1 in the text and pass the value beside it', '    app.js:3  req.query.a -> a value between quotes; runs here', '  To check, not counted as warnings:', ...checks,
+  ]);
+  // Without a call that most of them share, every line names its own.
+  assert.deepEqual(shown({ 'repo.js': head + lines(['a', 'b']) }), ['  To check, not counted as warnings:', ...checks.slice(0, 2).map((l) => l + '; runs in db.js:3')]);
+});
+
+test('editable places in tests come last', (t) => {
+  const code = `${APP}exports.f = (req) => pool.query(\`SELECT id FROM t WHERE a = '\${req.query.a}'\`);\n`;
+  const text = format(runDefense('check', pack(t, Object.fromEntries(['__tests__/a.js', '__tests__/b.js', 'src/a.js', 'src/a.test.js', 'src/b.js'].map((file) => [file, code])))));
+  assert.deepEqual(text.match(/^ {4}\S+\.js:5/gm).map((l) => l.trim()), ['src/a.js:5', 'src/b.js:5', '__tests__/a.js:5', '__tests__/b.js:5', 'src/a.test.js:5']);
+});
+
 test('a package that cannot be edited has one warning for one place', (t) => {
   const handler = "app.get('/', async (req, res) => res.json(await pool.query(`SELECT * FROM t WHERE a = '${req.query.a}'`)));\n";
   for (const dependencies of [{ express: '5', pg: 'catalog:' }, { express: '5' }]) {
