@@ -209,6 +209,12 @@ app.get('/', async (req, res) => {
   await pool.query(`SELECT * FROM t WHERE a = '${view.timetable}' OR a = '${view.vegetable}'`); //> first | view.timetable | a value between quotes ;; first | view.vegetable | a value between quotes
   await pool.query(`SELECT * FROM t WHERE kind = '${view.table_name}'`); //> first | view.table_name | a value between quotes
   await pool.query(`SELECT * FROM ${view.timetable}`); //> first | view.timetable | a table or schema name
+  await pool.query(`SELECT ${view.table_name} FROM t`); //> first | view.table_name | a select list
+  await pool.query(`SELECT * FROM a, b WHERE b.${view.table_name} = 1`); //> first | view.table_name | a column name in a condition
+  await pool.query(`SELECT * FROM a JOIN b ON ${view.table_name} = 1`); //> first | view.table_name | a column name in a condition
+  await pool.query(`SELECT * FROM t WHERE a IS DISTINCT FROM ${view.table_name}`); //> first | view.table_name | a condition
+  await pool.query(`CREATE INDEX i ON t (${view.table_name})`); //> first | view.table_name | a column name
+  await pool.query(`INSERT INTO t (a) VALUES (${view.table_name})`); //> first | view.table_name | a VALUES list
   res.end();
 });
 
@@ -224,6 +230,16 @@ app.get('/', async (req, res) => {
   await pool.query(`SELECT * FROM t WHERE ${tenant.schema_name}.f(a)`); //> check | tenant.schema_name | a column name in a condition
   await pool.query(`CREATE SCHEMA IF NOT EXISTS ${tenant.schema_name}`); //> check | tenant.schema_name | a table or schema name
   await pool.query(`CREATE TABLE IF NOT EXISTS ${tenant.schema_name}.t (id int)`); //> check | tenant.schema_name | a table or schema name
+  await pool.query(`SELECT a FROM $1:name.${tenant.tenant_table}`); //> check | tenant.tenant_table | a select list
+  await pool.query(`SELECT 1 FROM a WHERE EXISTS (SELECT 1 FROM $1:name.${tenant.tenant_table} b)`); //> check | tenant.tenant_table | a column name in a condition
+  await pool.query(`UPDATE $1:name.${tenant.tenant_table} SET a = 1`); //> check | tenant.tenant_table | the statement text
+  await pool.query(`INSERT INTO $1:name.${tenant.tenant_table} (a) VALUES (1)`); //> check | tenant.tenant_table | the statement text
+  await pool.query(`SELECT * FROM a, ${tenant.tenant_table} b`); //> check | tenant.tenant_table | a select list
+  await pool.query(`CREATE INDEX IF NOT EXISTS i ON "${tenant.tenant_table}" USING gin (a)`); //> check | tenant.tenant_table | a quoted name
+  await pool.query(`CREATE UNIQUE INDEX i ON ${tenant.tenant_table} (a)`); //> check | tenant.tenant_table | a whole condition
+  await pool.query(`GRANT SELECT ON ${tenant.tenant_table} TO reader`); //> check | tenant.tenant_table | a whole condition
+  await pool.query(`ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES ${tenant.tenant_table} (id)`); //> check | tenant.tenant_table | the statement text
+  await pool.query(`VACUUM ANALYZE ${tenant.tenant_table}`); //> check | tenant.tenant_table | the statement text
   res.end();
 });
 
