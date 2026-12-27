@@ -265,3 +265,98 @@ const schema = process.env.DB_SCHEMA;
 app.get('/', async (req, res) => {
   res.json(await pool.query(`SELECT * FROM ${schema}.t WHERE a = $1`, [req.query.a])); //> low | schema | a table or schema name
 });
+
+=== a loop over a few known elements: each of them has a round of its own
+--- app.js
+%app
+const WORD = /^\w+$/;
+app.get('/a', async (req, res) => {
+  for (const name of ['sort', 'table']) if (!WORD.test(req.query[name])) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM ${req.query.table} ORDER BY ${req.query.sort}, ${req.query.by}`)); //> low | req.query.table | a table or schema name ;; low | req.query.sort | ORDER BY ;; first | req.query.by | ORDER BY
+});
+app.get('/b', async (req, res) => {
+  for (const name of ['sort', 'table']) if (!WORD.test(req.query[name])) console.log(name);
+  res.json(await pool.query(`SELECT * FROM ${req.query.table} ORDER BY ${req.query.sort}`)); //> first | req.query.table | a table or schema name ;; first | req.query.sort | ORDER BY
+});
+const FIELDS = [{ name: 'a', pattern: /^\w+$/ }, { name: 'b', pattern: /\d/ }];
+app.get('/c', async (req, res) => {
+  for (const { name, pattern } of FIELDS) if (!pattern.test(req.query[name])) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.a}, ${req.query.b}`)); //> low | req.query.a | ORDER BY ;; first | req.query.b | ORDER BY
+});
+app.get('/d', async (req, res) => {
+  const errors = [];
+  for (const name of ['a', 'b']) if (!WORD.test(req.query[name])) errors.push(name);
+  if (errors.length) return res.status(400).json(errors);
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.a}, ${req.query.b}, ${req.query.c}`)); //> low | req.query.a | ORDER BY ;; low | req.query.b | ORDER BY ;; first | req.query.c | ORDER BY
+});
+app.get('/e', async (req, res) => {
+  let ok = true;
+  for (const name of ['a', 'b']) ok = WORD.test(req.query[name]);
+  if (!ok) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.a}, ${req.query.b}`)); //> first | req.query.a | ORDER BY ;; low | req.query.b | ORDER BY
+});
+app.get('/f', async (req, res) => {
+  outer: for (const a of ['x', 'y']) for (const b of ['s', 't']) {
+    if (!WORD.test(req.query[a + b])) throw new Error('wrong value');
+    if (req.query.last === b) continue outer;
+  }
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.xs}, ${req.query.xt}`)); //> low | req.query.xs | ORDER BY ;; first | req.query.xt | ORDER BY
+});
+=== a loop over many known elements goes on as one round for all of them
+--- app.js
+%app
+const NAMES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o'];
+app.get('/a', async (req, res) => {
+  const parts = [];
+  for (const name of NAMES) if (req.query[name]) parts.push(`${name} = '${req.query[name]}'`); //> first | req.query[name] | a value between quotes
+  res.json(await pool.query(`SELECT * FROM t WHERE ${parts.join(' AND ')}`));
+});
+=== a list that changes while a loop goes over it
+--- app.js
+%app
+const NAMES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o'];
+const add = (list, value) => list.push(value);
+app.get('/a', async (req, res) => {
+  const names = ['a', 'b'];
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+    if (names.length < 5) add(names, req.query.x);
+  }
+});
+app.get('/b', async (req, res) => {
+  const names = [...NAMES];
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+    if (names.length < 20) names.push(req.query.x);
+  }
+});
+app.get('/c', async (req, res) => {
+  const names = new Set(['a', 'b']);
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+    if (names.size < 5) names.add(req.query.x);
+  }
+});
+app.get('/d', async (req, res) => {
+  const queue = ['a'];
+  while (queue.length) {
+    const name = queue.shift();
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+    if (queue.length < 5) queue.push(req.query.x);
+  }
+});
+app.get('/e', async (req, res) => {
+  const names = ['a', 'b'];
+  for (const name of names) {
+    names.pop();
+    if (!/^\w+$/.test(req.query[name])) return res.status(400).end();
+  }
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.b}`)); //> first | req.query.b | ORDER BY
+});
+app.get('/f', async (req, res) => {
+  const names = ['a', 'b'];
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`);
+    if (names.length < 5) names.push('id');
+  }
+});

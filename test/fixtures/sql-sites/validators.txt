@@ -674,3 +674,81 @@ app.get('/y', async (req, res) => {
   const { s } = await Y.validate(req.query);
   await pool.query(`SELECT * FROM t ORDER BY ${s}`); //> low | s | ORDER BY
 });
+
+=== express-validator: a loop that runs the checks one after the other and stops at the first error
+--- app.js
+const { query, validationResult } = require('express-validator');
+%app
+const validate = (validations) => async (req, res, next) => {
+  for (const validation of validations) {
+    const result = await validation.run(req);
+    if (!result.isEmpty()) return res.status(400).json({ errors: result.array() });
+  }
+  next();
+};
+app.get('/a', validate([query('id').isInt(), query('sort').isIn(['name', 'price'])]), async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort}`)); //> low | req.query.id | a condition ;; low | req.query.sort | ORDER BY
+});
+app.get('/b', validate([query('id').isInt()]), async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort}`)); //> low | req.query.id | a condition ;; first | req.query.sort | ORDER BY
+});
+app.get('/c', async (req, res) => {
+  for (const validation of [query('id').isInt(), query('sort').isIn(['name', 'price'])]) {
+    const result = await validation.run(req);
+    if (!result.isEmpty()) throw new Error('wrong value');
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort}`)); //> low | req.query.id | a condition ;; low | req.query.sort | ORDER BY
+});
+=== express-validator: a loop that runs the checks and goes on after an error
+--- app.js
+const { query, validationResult } = require('express-validator');
+%app
+const sort = query('sort').isIn(['name', 'price']);
+const warns = (validations) => async (req, res, next) => {
+  for (const validation of validations) {
+    const result = await validation.run(req);
+    if (!result.isEmpty()) console.warn(result.array());
+  }
+  next();
+};
+app.get('/a', warns([sort]), async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+const leaves = (validations) => async (req, res, next) => {
+  for (const validation of validations) {
+    const result = await validation.run(req);
+    if (!result.isEmpty()) break;
+  }
+  next();
+};
+app.get('/b', leaves([sort]), async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+const skips = (validations) => async (req, res, next) => {
+  for (const validation of validations) {
+    const result = await validation.run(req);
+    if (!result.isEmpty()) continue;
+    req.isGood = true;
+  }
+  next();
+};
+app.get('/c', skips([sort]), async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+=== a loop over constant names writes the checked value back
+--- a.js
+%app
+const { z } = require('zod');
+const schema = { body: z.object({ s: z.enum(['a', 'b']) }), query: z.object({ d: z.enum(['asc', 'desc']) }) };
+app.post('/x', async (req, res) => {
+  for (const where of ['body', 'query']) req[where] = schema[where].parse(req[where]);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.body.s}`); //> low | req.body.s | ORDER BY
+});
+app.post('/y', async (req, res) => {
+  for (const where of ['query']) req[where] = schema[where].parse(req[where]);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.body.s}`); //> first | req.body.s | ORDER BY
+});
+app.post('/z', async (req, res) => {
+  for (const where of ['body', 'query']) schema[where].safeParse(req[where]);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.body.s}`); //> first | req.body.s | ORDER BY
+});
