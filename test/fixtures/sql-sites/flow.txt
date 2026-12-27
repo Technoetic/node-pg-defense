@@ -443,3 +443,104 @@ app.get('/report', async (req, res) => {
   for (const key of Object.keys(wanted)) parts.push(`'${wanted[key]}'`); //> first | wanted[key] | a value between quotes
   res.json(await pool.query(`SELECT * FROM t WHERE v IN (${parts.join(', ')})`));
 });
+
+=== a loop adds something to the checked list that it goes over
+--- app.js
+%app
+const OK = ['id', 'name'];
+class Names {
+  constructor(list) { this.list = list; }
+  add(name) { this.list.push(name); }
+  *[Symbol.iterator]() { yield* this.list; }
+}
+app.post('/request', async (req, res) => {
+  const { names } = req.body;
+  if (!names.every((name) => OK.includes(name))) return res.status(400).end();
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+    if (name === 'id') names.push(req.query.more);
+  }
+  res.end();
+});
+app.post('/rows', async (req, res) => {
+  const { rows } = await pool.query('SELECT name FROM saved');
+  if (!rows.every((row) => OK.includes(row.name))) return res.status(400).end();
+  for (const row of rows) {
+    await pool.query(`SELECT * FROM t ORDER BY ${row.name}`); //> first | row.name | ORDER BY
+    if (row.name === 'id') rows.push({ name: req.query.more });
+  }
+  res.end();
+});
+app.post('/own', async (req, res) => {
+  const names = new Names(['id', 'name']);
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+    if (name === 'id') names.add(req.query.more);
+  }
+  res.end();
+});
+app.post('/each', async (req, res) => {
+  const { names } = req.body;
+  for (const name of names) {
+    if (!OK.includes(name)) return res.status(400).end();
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> low | name | ORDER BY
+    if (name === 'id') names.push(req.query.more);
+  }
+  res.end();
+});
+app.post('/both', async (req, res) => {
+  const { names } = req.body;
+  if (!names.every((name) => OK.includes(name)) || !OK.includes(req.query.more)) return res.status(400).end();
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> low | name | ORDER BY
+    if (name === 'id') names.push(req.query.more);
+  }
+  res.end();
+});
+app.post('/another', async (req, res) => {
+  const { names, others } = req.body;
+  if (!names.every((name) => OK.includes(name))) return res.status(400).end();
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> low | name | ORDER BY
+    if (name === 'id') others.push(req.query.more);
+  }
+  res.json(others);
+});
+app.post('/keys', async (req, res) => {
+  const { fields } = req.body;
+  if (!Object.keys(fields).every((name) => OK.includes(name))) return res.status(400).end();
+  for (const name in fields) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> low | name | ORDER BY
+    if (name === 'id') fields[req.query.more] = 1;
+  }
+  res.end();
+});
+
+=== a loop over few elements skips what is null or empty
+--- a.js
+%app
+const isWord = (value) => /^\w+$/.test(value);
+app.get('/null', async (req, res) => {
+  const names = [req.query.a, `x_${req.query.b}`];
+  for (const name of names) {
+    if (name === null) continue;
+    if (!isWord(name)) return res.end();
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE id IN (${names.map((e) => `'${e}'`).join(',')})`)); //> low | e | a value between quotes
+});
+app.get('/empty', async (req, res) => {
+  const names = [req.query.a, `x_${req.query.b}`];
+  for (const name of names) {
+    if (!name) continue;
+    if (!isWord(name)) return res.end();
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE id IN (${names.map((e) => `'${e}'`).join(',')})`)); //> low | e | a value between quotes
+});
+app.get('/skip', async (req, res) => {
+  const names = [req.query.a, `x_${req.query.b}`]; //> first | req.query.b | a value between quotes
+  for (const name of names) {
+    if (name.length > 20) continue;
+    if (!isWord(name)) return res.end();
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE id IN (${names.map((e) => `'${e}'`).join(',')})`)); //> first | e | a value between quotes
+});

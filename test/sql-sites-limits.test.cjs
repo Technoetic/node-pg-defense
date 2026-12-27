@@ -192,6 +192,17 @@ test('a loop that only waits for each of its names does not cost more with more 
   assert.ok(many < few * 1.3, `${few} and ${many} steps`);
 });
 
+test('loops in each other that only fill another list are read once each', () => {
+  const [one, eight] = [1, 8].map((n) => {
+    const loops = rep(n, (i) => `for (const v${i} of req.body.list${i}) `);
+    const out = run(route(`const all = req.body.all;\n${loops}all.push(v0);\nres.json(await pool.query('SELECT ' + req.query.by + ' FROM t WHERE a = ANY($1)', [all]));`));
+    assert.deepEqual(levels(out), ['first']);
+    assert.deepEqual(out.problems, []);
+    return out.stats.steps;
+  });
+  assert.ok(eight < one * 3, `${one} and ${eight} steps`);
+});
+
 test('small budgets end in problems, never in an exception', () => {
   const file = GROWING['handlers in one file'](300);
   for (const limits of [{ steps: 0 }, { steps: 1 }, { steps: 50 }, { rootSteps: 0 }, { rootSteps: 1 }, { rootSteps: 5 }, { steps: 200, rootSteps: 10 }]) {
