@@ -1095,6 +1095,17 @@ app.get('/optional', async (req, res) => {
   if (refused(req)) return res.status(400).end();
   res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
 });
+const checkList = async (req, chains) => {
+  if (!chains.length) return;
+  await Promise.all(chains.map((chain) => chain.run(req)));
+};
+app.get('/list-may-be-empty', async (req, res) => {
+  const chains = [];
+  if (req.query.view) chains.push(query('sort').isIn(NAMES));
+  await checkList(req, chains);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
 === express-validator: run() under a condition when the other ways know the value too, or go no further
 --- app.js
 const { query, body, param, header, cookie, checkSchema, validationResult } = require('express-validator');
@@ -1301,6 +1312,29 @@ app.get('/optional', async (req, res) => {
   await check?.(req);
   if (refused(req)) return res.status(400).end();
   res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+const checkList = async (req, chains) => {
+  if (!chains.length) return;
+  await Promise.all(chains.map((chain) => chain.run(req)));
+};
+const checkOne = async (req, chain) => {
+  if (!chain) return;
+  await chain.run(req);
+};
+app.get('/chains-are-there', async (req, res) => {
+  await checkList(req, [query('sort').isIn(NAMES), query('id').isInt()]);
+  await checkOne(req, query('dir').isIn(['asc', 'desc']));
+  for (const chain of [query('n').isInt()]) { if (!chain) continue; await chain.run(req); }
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort} ${req.query.dir} LIMIT ${req.query.n}`)); //> low | req.query.id | a condition ;; low | req.query.sort | ORDER BY ;; low | req.query.dir | ORDER BY ;; low | req.query.n | LIMIT
+});
+app.get('/chains-may-be-there', async (req, res) => {
+  const chains = [];
+  if (req.query.sort) chains.push(query('sort').isIn(NAMES));
+  await checkList(req, chains);
+  await checkOne(req, req.query.dir ? query('dir').isIn(['asc', 'desc']) : null);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort} ${req.query.dir}`)); //> low | req.query.sort | ORDER BY ;; low | req.query.dir | ORDER BY
 });
 === express-validator: a conversion by run() under a condition
 --- app.js
