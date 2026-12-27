@@ -589,3 +589,829 @@ const resolvers = {
   },
 };
 module.exports = new ApolloServer({ typeDefs, resolvers });
+
+=== express-validator does not look at what the promise of a custom check holds
+--- src/app.js
+%app
+const { query, validationResult, checkSchema } = require('express-validator');
+const knex = require('knex')({ client: 'pg' });
+const OK = ['name', 'price'];
+const validate = (req, res, next) => { if (!validationResult(req).isEmpty()) return res.status(422).end(); next(); };
+app.get('/a', query('s').custom(async (v) => OK.includes(v)), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/b', query('s').custom(async (v) => { if (!OK.includes(v)) return false; return true; }), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/c', query('s').custom((v) => Promise.resolve(/^\w+$/.test(v))), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/d', query('s').custom((v) => { if (!OK.includes(v)) return Promise.resolve(false); return true; }), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/e', query('s').custom((v) => new Promise((resolve) => { resolve(OK.includes(v)); })), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/f', checkSchema({ s: { in: ['query'], custom: { options: async (v) => OK.includes(v) } } }), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/g', query('s').custom(async (v) => {
+  const { rows } = await pool.query('SELECT name FROM cols');
+  return rows.map((x) => x.name).includes(v);
+}), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/h', query('s').custom((v) => pool.query('SELECT name FROM cols').then(({ rows }) => rows.some((x) => x.name === v) && OK.includes(v))), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/i', query('s').custom((v) => knex('cols').select('name').then(() => OK.includes(v))), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+
+=== express-validator: a custom check that throws or whose promise is rejected
+--- src/app.js
+%app
+const { query, validationResult, checkSchema } = require('express-validator');
+const knex = require('knex')({ client: 'pg' });
+const OK = ['name', 'price'];
+const validate = (req, res, next) => { if (!validationResult(req).isEmpty()) return res.status(422).end(); next(); };
+app.get('/a', query('s').custom(async (v) => { if (!OK.includes(v)) throw new Error('x'); }), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/b', query('s').custom((v) => { if (!OK.includes(v)) return Promise.reject(new Error('x')); return true; }), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/c', query('s').custom((v) => (OK.includes(v) ? Promise.resolve() : Promise.reject('x'))), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/d', query('s').custom((v) => pool.query('SELECT 1').then(() => { if (!OK.includes(v)) return Promise.reject('x'); })), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/e', checkSchema({ s: { in: ['query'], custom: { options: async (v) => { if (!OK.includes(v)) throw new Error('x'); return true; } } } }), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/f', query('s').custom((v) => OK.includes(v)), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/g', query('s').custom((v) => knex('cols').select('name').then(() => { if (!OK.includes(v)) throw new Error('x'); })), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+
+=== zod and yup look at what the promise of a check holds
+--- src/app.js
+%app
+const { z } = require('zod');
+const yup = require('yup');
+const OK = ['name', 'price'];
+const Z = z.object({ s: z.string().refine(async (v) => OK.includes(v)), t: z.string().refine((v) => Promise.resolve(OK.includes(v))) });
+const Y = yup.object({ s: yup.string().test('a', 'b', async (v) => OK.includes(v)) });
+app.get('/z', async (req, res) => {
+  const { s, t } = await Z.parseAsync(req.query);
+  await pool.query(`SELECT * FROM t ORDER BY ${s}`); //> low | s | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${t}`); //> low | t | ORDER BY
+});
+app.get('/y', async (req, res) => {
+  const { s } = await Y.validate(req.query);
+  await pool.query(`SELECT * FROM t ORDER BY ${s}`); //> low | s | ORDER BY
+});
+
+=== express-validator: a loop that runs the checks one after the other and stops at the first error
+--- app.js
+const { query, validationResult } = require('express-validator');
+%app
+const validate = (validations) => async (req, res, next) => {
+  for (const validation of validations) {
+    const result = await validation.run(req);
+    if (!result.isEmpty()) return res.status(400).json({ errors: result.array() });
+  }
+  next();
+};
+app.get('/a', validate([query('id').isInt(), query('sort').isIn(['name', 'price'])]), async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort}`)); //> low | req.query.id | a condition ;; low | req.query.sort | ORDER BY
+});
+app.get('/b', validate([query('id').isInt()]), async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort}`)); //> low | req.query.id | a condition ;; first | req.query.sort | ORDER BY
+});
+app.get('/c', async (req, res) => {
+  for (const validation of [query('id').isInt(), query('sort').isIn(['name', 'price'])]) {
+    const result = await validation.run(req);
+    if (!result.isEmpty()) throw new Error('wrong value');
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort}`)); //> low | req.query.id | a condition ;; low | req.query.sort | ORDER BY
+});
+=== express-validator: a loop that runs the checks and goes on after an error
+--- app.js
+const { query, validationResult } = require('express-validator');
+%app
+const sort = query('sort').isIn(['name', 'price']);
+const warns = (validations) => async (req, res, next) => {
+  for (const validation of validations) {
+    const result = await validation.run(req);
+    if (!result.isEmpty()) console.warn(result.array());
+  }
+  next();
+};
+app.get('/a', warns([sort]), async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+const leaves = (validations) => async (req, res, next) => {
+  for (const validation of validations) {
+    const result = await validation.run(req);
+    if (!result.isEmpty()) break;
+  }
+  next();
+};
+app.get('/b', leaves([sort]), async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+const skips = (validations) => async (req, res, next) => {
+  for (const validation of validations) {
+    const result = await validation.run(req);
+    if (!result.isEmpty()) continue;
+    req.isGood = true;
+  }
+  next();
+};
+app.get('/c', skips([sort]), async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+=== a loop over constant names writes the checked value back
+--- a.js
+%app
+const { z } = require('zod');
+const schema = { body: z.object({ s: z.enum(['a', 'b']) }), query: z.object({ d: z.enum(['asc', 'desc']) }) };
+app.post('/x', async (req, res) => {
+  for (const where of ['body', 'query']) req[where] = schema[where].parse(req[where]);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.body.s}`); //> low | req.body.s | ORDER BY
+});
+app.post('/y', async (req, res) => {
+  for (const where of ['query']) req[where] = schema[where].parse(req[where]);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.body.s}`); //> first | req.body.s | ORDER BY
+});
+app.post('/z', async (req, res) => {
+  for (const where of ['body', 'query']) schema[where].safeParse(req[where]);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.body.s}`); //> first | req.body.s | ORDER BY
+});
+
+=== express-validator: run() has checked nothing until somebody has waited for its promise
+--- app.js
+const { query, checkSchema, validationResult } = require('express-validator');
+%app
+const sort = query('sort').isIn(['name', 'price']);
+const refused = (req) => !validationResult(req).isEmpty();
+app.get('/a', async (req, res) => {
+  sort.run(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+const starts = (chains) => (req, res, next) => {
+  chains.map((chain) => chain.run(req));
+  if (!refused(req)) next();
+};
+app.get('/b', starts([sort]), async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+app.get('/c', async (req, res) => {
+  Promise.all([sort].map((chain) => chain.run(req)));
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+app.get('/d', async (req, res) => {
+  [sort].forEach(async (chain) => { await chain.run(req); });
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+app.get('/e', async (req, res) => {
+  await Promise.all([sort].map((chain) => { chain.run(req); }));
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+app.get('/f', async (req, res) => {
+  await [sort].map((chain) => chain.run(req));
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+app.get('/g', async (req, res) => {
+  const running = sort.run(req);
+  const stops = refused(req);
+  await running;
+  if (stops) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+app.get('/h', async (req, res) => {
+  await Promise.race([sort.run(req), new Promise((resolve) => setTimeout(resolve, 5))]);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+app.get('/i', (req, res, next) => {
+  sort.run(req).then(() => console.log('checked'));
+  if (!refused(req)) next();
+}, async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+app.get('/j', async (req, res) => {
+  checkSchema({ sort: { in: ['query'], isIn: { options: [['name', 'price']] } } }).run(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+=== express-validator: ways to wait for run()
+--- app.js
+const { query, checkSchema, oneOf, validationResult } = require('express-validator');
+%app
+const sort = query('sort').isIn(['name', 'price']);
+const refused = (req) => !validationResult(req).isEmpty();
+app.get('/a', async (req, res) => {
+  const running = sort.run(req);
+  await running;
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+app.get('/b', async (req, res, next) => {
+  await Promise.all([sort].map((chain) => chain.run(req)));
+  if (!refused(req)) next();
+}, async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+app.get('/c', async (req, res) => {
+  await Promise.allSettled([sort].map((chain) => chain.run(req)));
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+app.get('/d', async (req, res) => {
+  await Promise.all([sort].map(async (chain) => { await chain.run(req); }));
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+app.get('/e', (req, res, next) => {
+  Promise.all([sort].map((chain) => chain.run(req))).then(() => { if (!refused(req)) next(); }).catch(next);
+}, async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+app.get('/f', async (req, res) => {
+  for (const chain of [query('id').isInt(), sort]) {
+    const result = await chain.run(req);
+    if (result.errors.length) break;
+  }
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort}`)); //> low | req.query.id | a condition ;; low | req.query.sort | ORDER BY
+});
+const many = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o'].map((name) => query(name).isAlphanumeric());
+app.get('/g', async (req, res) => {
+  for (const chain of many) await chain.run(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.c}, ${req.query.p}`)); //> low | req.query.c | ORDER BY ;; first | req.query.p | ORDER BY
+});
+app.get('/h', async (req, res) => {
+  const running = [];
+  for (const chain of many) running.push(chain.run(req));
+  await Promise.all(running);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.c}`)); //> low | req.query.c | ORDER BY
+});
+app.get('/i', async (req, res) => {
+  if (req.query.old) await query('sort').isIn(['a', 'b']).run(req);
+  else await checkSchema({ sort: { in: ['query'], isIn: { options: [['name', 'price']] } } }).run(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+app.get('/j', async (req, res) => {
+  await oneOf([query('sort').isIn(['a', 'b']), query('sort').isInt()]).run(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+app.get('/k', async (req, res) => {
+  for await (const result of [sort].map((chain) => chain.run(req))) if (!result.isEmpty()) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+=== express-validator: run() has converted a value when somebody has waited for its promise
+--- app.js
+const { param } = require('express-validator');
+%app
+app.get('/a/:id', async (req, res) => {
+  param('id').toInt().run(req);
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.params.id}`)); //> first | req.params.id | a condition
+});
+app.get('/b/:id', async (req, res) => {
+  await param('id').toInt().run(req);
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.params.id}`)); //> low | req.params.id | a condition
+});
+app.get('/c/:id', async (req, res) => {
+  const running = param('id').toInt().run(req);
+  const early = `SELECT * FROM t WHERE id = ${req.params.id}`; //> first | req.params.id | a condition
+  await running;
+  await pool.query(early);
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.params.id}`)); //> low | req.params.id | a condition
+});
+
+=== includes() of one character on what is always a text
+--- src/app.js
+%app
+const path = require('path');
+app.get('/a/:file', (req, res) => {
+  const a = req.path;
+  if (a.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> low | a | a value between quotes
+  if (req.originalUrl.includes("'") || req.hostname.includes("'") || req.ip.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${req.originalUrl}'`); //> low | req.originalUrl | a value between quotes
+  pool.query(`SELECT * FROM t WHERE a = '${req.hostname}'`); //> low | req.hostname | a value between quotes
+  pool.query(`SELECT * FROM t WHERE a = '${req.ip}'`); //> low | req.ip | a value between quotes
+  const b = JSON.stringify(req.body);
+  if (b.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> low | b | a value between quotes
+  const c = path.basename(req.query.file);
+  if (c.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${c}'`); //> low | c | a value between quotes
+});
+app.post('/b', (req, res) => {
+  if (req.body.path.includes("'") || req.query.url.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${req.body.path}'`); //> first | req.body.path | a value between quotes
+  pool.query(`SELECT * FROM t WHERE a = '${req.query.url}'`); //> first | req.query.url | a value between quotes
+  const { body } = JSON.parse(JSON.stringify(req.body));
+  if (body.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${body}'`); //> first | body | a value between quotes
+  if (req.path.includes('"')) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${req.path}'`); //> first | req.path | a value between quotes
+});
+
+=== a value whose trim() has worked is a text, before includes() of one character or after it
+--- src/app.js
+%app
+app.get('/before', (req, res) => {
+  const { a, b = '', c } = req.query;
+  if (a.trim() === '' || a.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> low | a | a value between quotes
+  if (b.startsWith('-')) return res.end();
+  if (b.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> low | b | a value between quotes
+  if (c.toLowerCase().includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${c}'`); //> low | c | a value between quotes
+});
+app.get('/after', (req, res) => {
+  const { a, b, c } = req.query;
+  if (a.includes("'") || b.includes("'") || c.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${a.trim()}'`); //> low | a.trim() | a value between quotes
+  if (Array.isArray(b)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> low | b | a value between quotes
+  if (typeof c !== 'string') return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${c}'`); //> low | c | a value between quotes
+});
+app.get('/not', (req, res) => {
+  const { a, b, c, d, e, f, g } = req.query;
+  if (a.slice(0, 1) === '-' || a.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> first | a | a value between quotes
+  b?.trim?.();
+  if (b.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> first | b | a value between quotes
+  if (req.query.strict) c.trim();
+  if (c.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${c}'`); //> first | c | a value between quotes
+  try { d.trim(); } catch { console.log('no text'); }
+  if (d.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${d}'`); //> first | d | a value between quotes
+  e[0].trim();
+  if (e.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${e}'`); //> first | e | a value between quotes
+  if (f.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${String(f)}'`); //> first | String(f) | a value between quotes
+  if (g.includes("'")) console.log('a quote');
+  pool.query(`SELECT * FROM t WHERE a = '${g.trim()}'`); //> first | g.trim() | a value between quotes
+});
+
+=== includes() of one character on a text with a default
+--- src/app.js
+%app
+app.get('/a/:d', (req, res) => {
+  const a = String(req.query.a ?? '');
+  if (a.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> low | a | a value between quotes
+  const b = (req.query.b || '').trim();
+  if (b.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> low | b | a value between quotes
+  const c = (req.query.c ?? 'x').toString();
+  if (c.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${c}'`); //> low | c | a value between quotes
+  const d = req.params.d || req.path;
+  if (d.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${d}'`); //> low | d | a value between quotes
+  let e = String(req.query.e || 'all');
+  if (e.includes("'")) e = 'none';
+  pool.query(`SELECT * FROM t WHERE a = '${e}'`); //> low | e | a value between quotes
+});
+app.get('/b', (req, res) => {
+  const a = String(req.query.a ?? '');
+  if (a.includes('"')) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> first | a | a value between quotes
+  const b = String(req.query.b ?? '');
+  if (b.includes("'")) console.log('a quote');
+  pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> first | b | a value between quotes
+  const c = String(req.query.c ?? '');
+  if (!c.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${c}'`); //> first | c | a value between quotes
+  const d = String(req.query.d ?? '');
+  if (d.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = ${d}`); //> first | d | a condition
+  const e = req.query.e ? String(req.query.e) : String(req.query.f);
+  if (e.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${req.query.f}'`); //> first | req.query.f | a value between quotes
+  let g = String(req.query.g ?? '');
+  if (g.includes("'")) g = g.slice(1);
+  pool.query(`SELECT * FROM t WHERE a = '${g}'`); //> first | g | a value between quotes
+});
+
+=== a pattern with the g flag that is made in the call and tested for several values in a loop
+--- a.js
+%app
+app.post('/x', async (req, res) => {
+  const bad = /[^\w]/g;
+  for (const name of [req.body.a, req.body.b]) {
+    if (bad.test(name)) continue;
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+  }
+});
+
+=== a pattern with the g flag that is made in the call goes on where its last match ended
+--- src/app.js
+%app
+const has = (re, v) => re.test(v);
+app.get('/two', (req, res) => {
+  const bad = /[^a-z_]/g;
+  if (bad.test(req.query.a)) console.log('a');
+  if (bad.test(req.query.b)) return res.end(); // may begin behind the match in a
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.b}`); //> first | req.query.b | ORDER BY
+  const made = new RegExp('[^a-z_]', 'g');
+  if (made.exec(req.query.c)) console.log('c');
+  if (made.exec(req.query.d)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.d}`); //> first | req.query.d | ORDER BY
+});
+app.get('/loop', (req, res) => {
+  const bad = /[^a-z_]/g;
+  const names = [];
+  for (const name of String(req.query.s).split(',')) {
+    if (bad.test(name)) continue;
+    names.push(name);
+  }
+  pool.query(`SELECT * FROM t ORDER BY ${names.join(', ')}`); //> first | names | ORDER BY
+});
+app.get('/filter', (req, res) => {
+  const bad = /[^a-z_]/g;
+  bad.lastIndex = 0;
+  const names = String(req.query.s).split(',').filter((name) => !bad.test(name));
+  pool.query(`SELECT * FROM t ORDER BY ${names.join(', ')}`); //> first | names | ORDER BY
+});
+app.get('/other', (req, res) => {
+  const bad = /[^a-z_]/g;
+  const see = () => bad.test(req.query.c);
+  if (bad.test(req.query.a)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.a}`); //> low | req.query.a | ORDER BY
+  see();
+  if (bad.test(req.query.b)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.b}`); //> first | req.query.b | ORDER BY
+  const own = /[^a-z_]/g;
+  if (has(own, req.query.d)) console.log('d');
+  if (has(own, req.query.e)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.e}`); //> first | req.query.e | ORDER BY
+});
+
+=== a pattern with the g flag that is made in the call begins at the start when nothing was found
+--- src/app.js
+%app
+const BAD = /[^a-z_]/g;
+const has = (re, v) => re.test(v);
+app.get('/two', (req, res) => {
+  const bad = /[^a-z_]/g;
+  if (bad.test(req.query.a) || bad.test(req.query.b)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.a}, ${req.query.b}`); //> low | req.query.a | ORDER BY ;; low | req.query.b | ORDER BY
+  if (bad.test(req.query.c)) console.log('c');
+  bad.lastIndex = 0;
+  if (bad.test(req.query.d)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.d}`); //> low | req.query.d | ORDER BY
+  const good = /^[a-z_]+$/g; // finds nothing behind the start
+  if (good.test(req.query.e)) console.log('e');
+  if (!good.test(req.query.f)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.f}`); //> low | req.query.f | ORDER BY
+});
+app.get('/loop', (req, res) => {
+  const bad = /[^a-z_]/g;
+  const names = [];
+  for (const name of String(req.query.s).split(',')) {
+    if (bad.test(name)) return res.end();
+    names.push(name);
+  }
+  pool.query(`SELECT * FROM t ORDER BY ${names.join(', ')}`); //> low | names | ORDER BY
+});
+app.get('/argument', (req, res) => {
+  if (has(/[^a-z_]/g, req.query.a)) console.log('a');
+  if (has(/[^a-z_]/g, req.query.b)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.b}`); //> low | req.query.b | ORDER BY
+  const names = String(req.query.s).split(',').filter((name) => !has(/[^a-z_]/g, name));
+  pool.query(`SELECT * FROM t ORDER BY ${names.join(', ')}`); //> low | names | ORDER BY
+});
+app.get('/shared', (req, res) => {
+  BAD.lastIndex = 0;
+  if (BAD.test(req.query.a) || BAD.test(req.query.b)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.a}, ${req.query.b}`); //> low | req.query.a | ORDER BY ;; low | req.query.b | ORDER BY
+  BAD.lastIndex = 0;
+  if (BAD.test(req.query.c)) console.log('c');
+  if (BAD.test(req.query.d)) return res.end();
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.d}`); //> first | req.query.d | ORDER BY
+});
+
+=== a pattern with the g flag in calls that look alike
+--- app.js
+%app
+const words = (v) => v.split(' ').map((w) => w.trim()).filter((w) => w.length > 1).join(' ');
+const finds = (re, v) => {
+  console.log(words(v), words(v), words(v));
+  return re.test(v);
+};
+// The pattern of the third call has matched before.
+app.get('/a', (req, res) => {
+  const bad = /'/g;
+  const s = String(req.query.s), t = String(req.query.t);
+  if (bad.test(t)) console.log(1);
+  if (finds(/'/g, s)) console.log(2);
+  if (finds(/'/g, s)) console.log(3);
+  if (finds(bad, s)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> first | s | a value between quotes
+});
+app.get('/b', (req, res) => {
+  const s = String(req.query.s);
+  if (finds(/'/g, s)) console.log(1);
+  if (finds(/'/g, s)) console.log(2);
+  if (finds(/'/g, s)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> low | s | a value between quotes
+});
+// The third call finds something with the other pattern.
+app.get('/c', (req, res) => {
+  const one = /'/g, two = /'/g;
+  const s = String(req.query.s), t = String(req.query.t);
+  if (finds(one, t)) console.log(1);
+  if (finds(one, t)) console.log(2);
+  if (finds(two, t)) console.log(3);
+  if (two.test(s)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> first | s | a value between quotes
+});
+app.get('/d', (req, res) => {
+  const one = /'/g, two = /'/g;
+  const s = String(req.query.s), t = String(req.query.t);
+  if (finds(one, t)) console.log(1);
+  if (finds(one, t)) console.log(2);
+  if (two.test(s)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> low | s | a value between quotes
+});
+
+=== a pattern of the module that is set back between calls that look alike
+--- app.js
+%app
+const BAD = /'/g;
+const words = (v) => v.split(' ').map((w) => w.trim()).filter((w) => w.length > 1).join(' ');
+const finds = (v) => {
+  console.log(words(v), words(v), words(v));
+  return BAD.test(v);
+};
+app.get('/a', (req, res) => {
+  const s = String(req.query.s), t = String(req.query.t);
+  if (finds(t)) console.log(1);
+  if (finds(t)) console.log(2);
+  BAD.lastIndex = 0;
+  if (finds(t)) console.log(3);
+  if (BAD.test(s)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> first | s | a value between quotes
+});
+app.get('/b', (req, res) => {
+  const s = String(req.query.s), t = String(req.query.t);
+  if (finds(t)) console.log(1);
+  if (finds(t)) console.log(2);
+  BAD.lastIndex = 0;
+  if (BAD.test(s)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> low | s | a value between quotes
+});
+
+=== the result of run() is asked for before and after somebody has waited for it, in calls that look alike
+--- app.js
+%app
+const { query, validationResult } = require('express-validator');
+const words = (v) => v.split(' ').map((w) => w.trim()).filter((w) => w.length > 1).join(' ');
+const passed = (req) => {
+  console.log(words(req.path), words(req.path), words(req.path));
+  return validationResult(req).isEmpty();
+};
+app.get('/a', async (req, res) => {
+  const work = query('s').isAlpha().run(req);
+  if (!passed(req)) console.log(1);
+  if (!passed(req)) console.log(2);
+  if (!passed(req)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${req.query.s}'`); //> first | req.query.s | a value between quotes
+  await work;
+});
+app.get('/b', async (req, res) => {
+  const work = query('s').isAlpha().run(req);
+  if (!passed(req)) console.log(1);
+  if (!passed(req)) console.log(2);
+  await work;
+  if (!passed(req)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${req.query.s}'`); //> low | req.query.s | a value between quotes
+});
+
+=== includes() of one character in calls that look alike
+--- app.js
+%app
+const words = (v) => v.split(' ').map((w) => w.trim()).filter((w) => w.length > 1).join(' ');
+const quoted = (v, path) => {
+  console.log(words(path), words(path), words(path));
+  return v.includes("'");
+};
+app.get('/a', (req, res) => {
+  const { s } = req.query;
+  console.log(s.trim());
+  if (quoted(s, req.path)) console.log(1);
+  if (quoted(s, req.path)) console.log(2);
+  if (quoted(s, req.path)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> low | s | a value between quotes
+});
+app.get('/b', (req, res) => {
+  const { s } = req.query;
+  if (quoted(s, req.path)) console.log(1);
+  if (quoted(s, req.path)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> first | s | a value between quotes
+});
+app.get('/c', (req, res) => {
+  const { s } = req.query;
+  if (quoted(s, req.path)) console.log(1);
+  if (quoted(s, req.path)) console.log(2);
+  console.log(s.trim());
+  if (quoted(s, req.path)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> low | s | a value between quotes
+});
+
+=== a helper that runs the chains and is called by several routes
+--- app.js
+%app
+const { query, validationResult } = require('express-validator');
+const OK = ['name', 'price'];
+const rules = [query('id').isInt(), query('sort').isIn(OK), query('dir').isIn(['asc', 'desc'])];
+const runAll = async (req) => {
+  await Promise.all(rules.map((rule) => rule.run(req)));
+  return validationResult(req);
+};
+app.get('/1', async (req, res) => {
+  if (!(await runAll(req)).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/2', async (req, res) => {
+  if (!(await runAll(req)).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/3', async (req, res) => {
+  if (!(await runAll(req)).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/4', async (req, res) => {
+  if (!(await runAll(req)).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/5', async (req, res) => {
+  if (!validationResult(req).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/6', async (req, res) => {
+  if ((await runAll(req)).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+
+=== a helper only runs the chains, and each of several routes asks for the result
+--- app.js
+%app
+const { query, validationResult } = require('express-validator');
+const OK = ['name', 'price'];
+const rules = [query('id').isInt(), query('sort').isIn(OK), query('dir').isIn(['asc', 'desc'])];
+const runAll = async (req) => {
+  await Promise.all(rules.map((rule) => rule.run(req)));
+};
+app.get('/1', async (req, res) => {
+  await runAll(req);
+  if (!validationResult(req).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/2', async (req, res) => {
+  await runAll(req);
+  if (!validationResult(req).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/3', async (req, res) => {
+  await runAll(req);
+  if (!validationResult(req).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/4', async (req, res) => {
+  await runAll(req);
+  if (!validationResult(req).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/5', async (req, res) => {
+  runAll(req);
+  if (!validationResult(req).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/6', async (req, res) => {
+  await runAll(req);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+
+=== the results of Promise.all() are read with some(), every(), find(), findIndex() and filter()
+--- app.js
+%app
+const { query } = require('express-validator');
+const chains = () => [query('id').isInt(), query('sort').isIn(['name', 'price'])];
+const run = (req) => Promise.all(chains().map((c) => c.run(req)));
+app.get('/some', async (req, res) => {
+  const results = await run(req);
+  if (results.some((r) => !r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/every', async (req, res) => {
+  const results = await run(req);
+  if (!results.every((r) => r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/find', async (req, res) => {
+  const bad = (await run(req)).find((r) => !r.isEmpty());
+  if (bad) return res.status(400).json(bad.array());
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/index', async (req, res) => {
+  const results = await run(req);
+  if (results.findIndex((r) => !r.isEmpty()) !== -1) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/filter', async (req, res) => {
+  const bad = (await run(req)).filter((r) => !r.isEmpty());
+  if (bad.length) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+
+=== the results of Promise.all() are not all looked at, or nothing follows
+--- app.js
+%app
+const { query } = require('express-validator');
+const chains = () => [query('id').isInt(), query('sort').isIn(['name', 'price'])];
+const run = (req) => Promise.all(chains().map((c) => c.run(req)));
+app.get('/some-turned', async (req, res) => {
+  if ((await run(req)).some((r) => r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/some-is-enough', async (req, res) => {
+  if (!(await run(req)).some((r) => r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/some-log', async (req, res) => {
+  if ((await run(req)).some((r) => !r.isEmpty())) console.log('bad');
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/some-of-the-first', async (req, res) => {
+  if ((await run(req)).slice(0, 1).some((r) => !r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/every-bad', async (req, res) => {
+  if ((await run(req)).every((r) => !r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/every-promise', async (req, res) => {
+  if (!(await run(req)).every(async (r) => r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/find-good', async (req, res) => {
+  if (!(await run(req)).find((r) => r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/index-over-0', async (req, res) => {
+  if ((await run(req)).findIndex((r) => !r.isEmpty()) > 0) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/filter-good', async (req, res) => {
+  if (!(await run(req)).filter((r) => r.isEmpty()).length) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/filter-over-1', async (req, res) => {
+  if ((await run(req)).filter((r) => !r.isEmpty()).length > 1) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+
+=== includes() of one character asks a name with a composed default
+--- app.js
+%app
+app.get('/dash', async (req, res) => {
+  const name = req.query.name || `x_${req.query.suffix}`; //> first | req.query.suffix | a value between quotes
+  if (name.includes('-')) return res.end();
+  await pool.query(`SELECT * FROM t WHERE a = '${name}'`); //> first | name | a value between quotes
+});
+app.get('/quote', async (req, res) => {
+  const name = String(req.query.name || `x_${req.query.suffix}`);
+  if (name.includes("'")) return res.end();
+  await pool.query(`SELECT * FROM t WHERE a = '${name}'`); //> low | name | a value between quotes
+});
+app.get('/list', async (req, res) => {
+  const name = req.query.name || `x_${req.query.suffix}`; //> first | req.query.suffix | a value between quotes
+  if (name.includes("'")) return res.end();
+  await pool.query(`SELECT * FROM t WHERE a = '${name}'`); //> first | name | a value between quotes
+});

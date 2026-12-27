@@ -1,23 +1,2 @@
 Packages for which the list is wrong today, with the right places. The number in front groups the
 packages that share one cause. A package moves to one of the other files when the list is right.
-
-=== 01 a pattern with the g flag that is made in the call and tested for several values in a loop
---- a.js
-%app
-app.post('/x', async (req, res) => {
-  const bad = /[^\w]/g;
-  for (const name of [req.body.a, req.body.b]) {
-    if (bad.test(name)) continue;
-    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
-  }
-});
-
-=== 02 a loop over constant names writes the checked value back
---- a.js
-%app
-const { z } = require('zod');
-const schema = { body: z.object({ s: z.enum(['a', 'b']) }), query: z.object({ d: z.enum(['asc', 'desc']) }) };
-app.post('/x', async (req, res) => {
-  for (const where of ['body', 'query']) req[where] = schema[where].parse(req[where]);
-  await pool.query(`SELECT * FROM t ORDER BY ${req.body.s}`); //> low | req.body.s | ORDER BY
-});

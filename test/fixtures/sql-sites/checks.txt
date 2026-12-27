@@ -451,6 +451,21 @@ app.get('/f', async (req, res) => {
   if (n.includes('--')) return res.end();
   res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> first | n | a condition
 });
+app.get('/g', async (req, res) => {
+  const n = String(req.query.n ?? '0');
+  if (/[^\d-]/.test(n) || n.includes('--')) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> low | n | a condition
+});
+app.get('/g/2', async (req, res) => {
+  const n = String(req.query.n ?? '0');
+  if (/[^\d-]/.test(n) || n.includes(';')) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> first | n | a condition
+});
+app.get('/g/3', async (req, res) => {
+  const n = String(req.query.n ?? '0');
+  if (/[^\d-]/.test(n) || n.includes('--')) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n}${Number(req.query.m)} AND owner = 7`)); //> low | n | a condition ;; check | Number(req.query.m) | a whole condition
+});
 
 === digits that are joined again, and numbers side by side
 --- a.js
@@ -1098,4 +1113,25 @@ app.get('/b', async (req, res) => {
   const query = schema.parse(req.query);
   for (const key of Object.keys(req.query)) if (/^\w+$/.test(key)) query[key] = req.query[key];
   res.json(await pool.query(`SELECT * FROM t WHERE kind = '${query.kind}'`)); //> first | query.kind | a value between quotes
+});
+
+=== what a function says that hands back Promise.resolve() or Promise.reject() is known behind an await
+--- src/app.js
+%app
+const OK = ['name', 'price'];
+const sortOf = (v) => (OK.includes(v) ? Promise.resolve(v) : Promise.reject(new Error('x')));
+const isOk = (v) => Promise.resolve(OK.includes(v));
+app.get('/a', async (req, res) => {
+  const s = await sortOf(req.query.s);
+  await pool.query(`SELECT * FROM t ORDER BY ${s}`); //> low | s | ORDER BY
+  if (!(await isOk(req.query.t))) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.t}`); //> low | req.query.t | ORDER BY
+});
+app.get('/b', async (req, res) => {
+  sortOf(req.query.s);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+  if (!isOk(req.query.t)) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.t}`); //> first | req.query.t | ORDER BY
+  const u = await sortOf(req.query.u).catch(() => req.query.u);
+  await pool.query(`SELECT * FROM t ORDER BY ${u}`); //> first | u | ORDER BY
 });

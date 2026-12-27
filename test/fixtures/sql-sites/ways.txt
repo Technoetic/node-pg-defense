@@ -638,3 +638,97 @@ app.post('/', async (req, res) => {
   await pool.query(`SELECT * FROM t LIMIT 5 OFFSET ${(n - size)}`); //> low | n - size | OFFSET
   await pool.query(`SELECT * FROM t ORDER BY ${(req.query.s || 'id').trim()}`); //> first | (req.query.s || "id").trim() | ORDER BY
 });
+
+=== find(), findIndex() and forEach() look at every element of a list with a default
+--- a.js
+%app
+const OK = ['name', 'price'];
+const list = (v) => (v || 'name').split(',');
+const must = (k) => { if (!OK.includes(k)) throw new Error('unknown column'); };
+app.get('/find', async (req, res) => {
+  const f = list(req.query.f);
+  const bad = f.find((k) => !OK.includes(k));
+  if (bad !== undefined) return res.end();
+  await pool.query(`SELECT ${f.join(', ')} FROM t`); //> low | f | a select list
+  const g = list(req.query.g);
+  if (g.findLast((k) => !OK.includes(k)) !== undefined) return res.end();
+  await pool.query(`SELECT ${g.join(', ')} FROM t`); //> low | g | a select list
+});
+app.get('/index', async (req, res) => {
+  const f = list(req.query.f);
+  if (f.findIndex((k) => !OK.includes(k)) !== -1) return res.end();
+  await pool.query(`SELECT ${f.join(', ')} FROM t`); //> low | f | a select list
+  const g = list(req.query.g);
+  if (g.findLastIndex((k) => !OK.includes(k)) >= 0) return res.end();
+  await pool.query(`SELECT ${g.join(', ')} FROM t`); //> low | g | a select list
+});
+app.get('/each', async (req, res) => {
+  const f = list(req.query.f);
+  f.forEach((k) => { if (!OK.includes(k)) throw new Error('unknown column'); });
+  await pool.query(`SELECT ${f.join(', ')} FROM t`); //> low | f | a select list
+  const g = list(req.query.g);
+  g.forEach(must);
+  await pool.query(`SELECT ${g.join(', ')} FROM t`); //> low | g | a select list
+});
+app.post('/body', async (req, res) => {
+  const { f = [], g = [], set } = req.body;
+  if (f.find((k) => !OK.includes(k)) !== undefined) return res.end();
+  await pool.query(`SELECT ${f.join(', ')} FROM t`); //> low | f | a select list
+  g.forEach(must);
+  await pool.query(`SELECT ${g.join(', ')} FROM t`); //> low | g | a select list
+  const keys = Object.keys(set ?? {});
+  if (keys.find((k) => !OK.includes(k)) !== undefined) return res.end();
+  await pool.query(`UPDATE t SET ${keys.map((k, i) => `${k} = $${i + 1}`).join(', ')}`, Object.values(set ?? {})); //> low | k | a column name in a SET list
+});
+
+=== find(), findIndex() and forEach() of a list with a default that check nothing, or not every element
+--- a.js
+%app
+const OK = ['name', 'price'];
+const list = (v) => (v || 'name').split(',');
+const must = (k) => { if (!OK.includes(k)) throw new Error('unknown column'); };
+app.get('/find', async (req, res) => {
+  const f = list(req.query.f);
+  if (f.find((k) => OK.includes(k)) === undefined) return res.end();
+  await pool.query(`SELECT ${f.join(', ')} FROM t`); //> first | f | a select list
+  const g = list(req.query.g);
+  if (g.find((k) => !OK.includes(k))) return res.end(); // ?g=,evil: the first one that is not in the list is ''
+  await pool.query(`SELECT ${g.join(', ')} FROM t`); //> first | g | a select list
+  const h = list(req.query.h);
+  const bad = h.find((k) => !OK.includes(k));
+  if (bad !== undefined) console.log(bad);
+  await pool.query(`SELECT ${h.join(', ')} FROM t`); //> first | h | a select list
+});
+app.get('/index', async (req, res) => {
+  const f = list(req.query.f);
+  if (f.findIndex((k) => OK.includes(k)) === -1) return res.end();
+  await pool.query(`SELECT ${f.join(', ')} FROM t`); //> first | f | a select list
+  const g = list(req.query.g);
+  if (g.findIndex((k) => !OK.includes(k)) > 0) return res.end();
+  await pool.query(`SELECT ${g.join(', ')} FROM t`); //> first | g | a select list
+});
+app.get('/each', async (req, res) => {
+  const f = list(req.query.f);
+  f.forEach((k) => { if (!OK.includes(k)) console.log(k); });
+  await pool.query(`SELECT ${f.join(', ')} FROM t`); //> first | f | a select list
+  const g = list(req.query.g);
+  g.forEach(async (k) => { if (!OK.includes(k)) throw new Error('nobody waits for it'); });
+  await pool.query(`SELECT ${g.join(', ')} FROM t`); //> first | g | a select list
+  const h = list(req.query.h);
+  h.slice(1).forEach(must);
+  await pool.query(`SELECT ${h.join(', ')} FROM t`); //> first | h | a select list
+  const i = list(req.query.i);
+  if (req.query.strict) i.forEach(must);
+  await pool.query(`SELECT ${i.join(', ')} FROM t`); //> first | i | a select list
+  const j = list(req.query.j);
+  j.forEach(must);
+  j.push(req.query.more);
+  await pool.query(`SELECT ${j.join(', ')} FROM t`); //> first | j | a select list
+});
+app.get('/two', async (req, res) => {
+  const a = String(req.query.a).split(','), b = String(req.query.b).split(',');
+  const f = req.query.x ? a : b;
+  f.forEach(must);
+  await pool.query(`SELECT ${f.join(', ')} FROM t`); //> low | f | a select list
+  await pool.query(`SELECT ${a.join(', ')} FROM t`); //> first | a | a select list
+});
