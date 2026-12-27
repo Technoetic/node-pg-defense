@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="413" viewBox="0 0 640 413" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif">
+<!-- md-viz bar light -->
+<title>CodeQL이 오탐 최소, node-pg-defense는 36건 탐지</title>
+<desc>CodeQL이 오탐 최소, node-pg-defense는 36건 탐지. PostgreSQL 18.7 검증 120건 · 취약은 높을수록, 안전은 낮을수록 좋음. node-pg-defense v0.31.0: 취약 60건 중 찾음 36, 안전 60건 중 경고 22; CodeQL 2.27.7: 취약 60건 중 찾음 39, 안전 60건 중 경고 1; eslint-plugin-sonarjs 4.2.3: 취약 60건 중 찾음 14, 안전 60건 중 경고 7; semgrep 1.176.1: 취약 60건 중 찾음 6, 안전 60건 중 경고 1</desc>
+<rect x="0.75" y="0.75" width="638.5" height="411.5" rx="12" fill="#ffffff"/>
+<text x="20" y="39.52" font-size="24" fill="#1f2328" font-weight="600">CodeQL이 오탐 최소, node-pg-defense는 36건 탐지</text>
+<text x="20" y="64.64" font-size="18" fill="#59636e">PostgreSQL 18.7 검증 120건 · 취약은 높을수록, 안전은 낮을수록 좋음</text>
+<rect x="20" y="88" width="14" height="14" fill="#0969da" rx="3"/>
+<text x="41" y="102" font-size="18" fill="#59636e">취약 60건 중 찾음</text>
+<rect x="213.01" y="88" width="14" height="14" fill="#f47230" rx="3"/>
+<text x="234.01" y="102" font-size="18" fill="#59636e">안전 60건 중 경고</text>
+<text x="267.1" y="151" font-size="20" fill="#1f2328" text-anchor="end">node-pg-defense v0.31.0</text>
+<rect x="281.1" y="121" width="304.77" height="20" fill="#e6eaef" rx="4"/>
+<path data-from="281.1" data-to="463.96" d="M281.1 121H459.96Q463.96 121 463.96 125V137Q463.96 141 459.96 141H281.1Z" fill="#0969da"/>
+<text x="593.87" y="138" font-size="20" fill="#1f2328" font-weight="600">36</text>
+<rect x="281.1" y="147" width="304.77" height="20" fill="#e6eaef" rx="4"/>
+<path data-from="281.1" data-to="392.85" d="M281.1 147H388.85Q392.85 147 392.85 151V163Q392.85 167 388.85 167H281.1Z" fill="#f47230"/>
+<text x="593.87" y="164" font-size="20" fill="#1f2328" font-weight="600">22</text>
+<text x="267.1" y="214" font-size="20" fill="#1f2328" text-anchor="end">CodeQL 2.27.7</text>
+<rect x="281.1" y="184" width="304.77" height="20" fill="#e6eaef" rx="4"/>
+<path data-from="281.1" data-to="479.2" d="M281.1 184H475.2Q479.2 184 479.2 188V200Q479.2 204 475.2 204H281.1Z" fill="#0969da"/>
+<text x="593.87" y="201" font-size="20" fill="#1f2328" font-weight="600">39</text>
+<rect x="281.1" y="210" width="304.77" height="20" fill="#e6eaef" rx="4"/>
+<path data-from="281.1" data-to="286.18" d="M281.1 210H283.64Q286.18 210 286.18 212.54V227.46Q286.18 230 283.64 230H281.1Z" fill="#f47230"/>
+<text x="593.87" y="227" font-size="20" fill="#1f2328" font-weight="600">1</text>
+<text x="267.1" y="277" font-size="20" fill="#1f2328" text-anchor="end">eslint-plugin-sonarjs 4.2.3</text>
+<rect x="281.1" y="247" width="304.77" height="20" fill="#e6eaef" rx="4"/>
+<path data-from="281.1" data-to="352.22" d="M281.1 247H348.22Q352.22 247 352.22 251V263Q352.22 267 348.22 267H281.1Z" fill="#0969da"/>
+<text x="593.87" y="264" font-size="20" fill="#1f2328" font-weight="600">14</text>
+<rect x="281.1" y="273" width="304.77" height="20" fill="#e6eaef" rx="4"/>
+<path data-from="281.1" data-to="316.66" d="M281.1 273H312.66Q316.66 273 316.66 277V289Q316.66 293 312.66 293H281.1Z" fill="#f47230"/>
+<text x="593.87" y="290" font-size="20" fill="#1f2328" font-weight="600">7</text>
+<text x="267.1" y="340" font-size="20" fill="#1f2328" text-anchor="end">semgrep 1.176.1</text>
+<rect x="281.1" y="310" width="304.77" height="20" fill="#e6eaef" rx="4"/>
+<path data-from="281.1" data-to="311.58" d="M281.1 310H307.58Q311.58 310 311.58 314V326Q311.58 330 307.58 330H281.1Z" fill="#0969da"/>
+<text x="593.87" y="327" font-size="20" fill="#1f2328" font-weight="600">6</text>
+<rect x="281.1" y="336" width="304.77" height="20" fill="#e6eaef" rx="4"/>
+<path data-from="281.1" data-to="286.18" d="M281.1 336H283.64Q286.18 336 286.18 338.54V353.46Q286.18 356 283.64 356H281.1Z" fill="#f47230"/>
+<text x="593.87" y="353" font-size="20" fill="#1f2328" font-weight="600">1</text>
+<line x1="281.1" y1="117" x2="281.1" y2="364" stroke="#8c959f" stroke-width="1.5"/>
+<text x="20" y="392.64" font-size="18" fill="#59636e">2026-12-26 v0.31.0 측정 · semgrep은 공개 규칙 네 묶음 기준</text>
+</svg>
