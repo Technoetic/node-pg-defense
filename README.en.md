@@ -49,7 +49,7 @@ SQL text built from other values: 1 to look at first, 1 to check
   [01] The value is written into the SQL text. The apply command can bind it. Check first that the value was not already quote-doubled before this line; if it was, a search for O'Brien would find nothing after the edit.
     src/people.js:4  email
   To check, not counted as warnings: the value comes from code or data that the analysis could not judge.
-    src/orders.js:2  sort -> ORDER BY; is a parameter whose callers are not in this package; runs in src/db.js:3
+    src/orders.js:2  sort -> ORDER BY; is a parameter, and no caller was found; runs in src/db.js:3
 
 Credentials and connection (1)
   [36] TLS in transit and certificate checks

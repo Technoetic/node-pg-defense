@@ -139,6 +139,26 @@ test('the text on both sides of a place says whether a value, a name, an operato
   }
 });
 
+test('two minus signs side by side: what is said about a pattern is what its matches show', () => {
+  const texts = [''];
+  for (let i = 0; texts[i].length < 6; i++) for (const c of '5-a') texts.push(texts[i] + c);
+  const patterns = [
+    '^[\\d-]+$', '^[a-z\\d-]*$', '^-*\\d+$', '^(\\d|-)+$', '^\\d*-?-?\\d*$', '^(-\\d?)+$', '^\\d+-{2}\\d$', '^(5-|-5)+$', '^(?:(5-)|(-5)){2}$', '^-(5|-)$', '^5(-a?)*$',
+    '^-?\\d+$', '^[-+]?\\d*$', '^\\d-\\d-\\d$', '^\\d+(-\\d+)*$', '^(-?\\d+a?)+$', '^(\\d-?)+$', '^5(-[5a]+)*$', '^(-|5)$', '^[^-]+$', '^(5|a)-?$', '^(?:-5|a)-?5$', '^5(?:5|-(?=5))*$', '^5(?:5|-(?!-))*$',
+    '^(?:5|-(?!5))+$', '^(?:5|-(?=[5-]))*5$', '^(?:5|-(?!--))+$', '^(?:5|-(?!$|-))+$', '^(?:5|-(?!-)(?!$))+$', '^(?:5|-a?(?=5))+$', '^5-(?!-)5$',
+  ];
+  for (const source of patterns) {
+    const found = texts.filter((t) => new RegExp(source).test(t));
+    assert.equal(T.describePattern(source).match.dash, found.some((t) => t.includes('--')), source);
+    assert.equal(T.describePattern(source).match.lastDash, found.some((t) => t.endsWith('-')), source);
+    assert.equal(T.describePattern(source).match.single, !found.some((t) => /-.*-/.test(t)), source);
+  }
+  // Look-aheads in look-aheads are read once each.
+  const started = Date.now();
+  assert.equal(T.describePattern(`^${'-(?='.repeat(50)}5${')'.repeat(50)}$`).match.dash, false);
+  assert.ok(Date.now() - started < 1_000);
+});
+
 test('the name of a place is found fast in a crafted text', () => {
   const tail = 'SELECT 1 WHERE a = (b ON INDEX ('.repeat(40).slice(-400);
   const started = Date.now();
@@ -169,6 +189,65 @@ test('a place says where the value comes from and which call runs the text', () 
 test('a place to check names the function that was not read', () => {
   const { sites } = run(js('a.js', APP, "const { clean } = require('some-cleaner');", "app.get('/', (req) => pool.query('SELECT * FROM t WHERE a = ' + clean(req.query.a)));"));
   assert.deepEqual(sites.map((s) => [s.level, s.origin, s.through]), [['check', 'request', 'clean()']]);
+});
+
+test('the reason of a declared type names the type and says that nothing checks it', () => {
+  const { sites } = run(js('a.ts', "import { Pool } from 'pg';", 'const pool = new Pool();',
+    "export const f = (n: number, k: 'a' | 'b', b: boolean, d: Date, s = 10) => pool.query(`SELECT * FROM t WHERE a = ${n} AND b = ${k} AND c = ${b} AND d = ${d} AND e = ${s}`);"));
+  const declared = (what) => `is declared as ${what}, but a declaration is not checked at run time`;
+  assert.deepEqual(sites.map((s) => [s.value, s.level, s.reason]), [
+    ['n', 'check', declared('a number')],
+    ['k', 'check', declared('a fixed list of values')],
+    ['b', 'check', declared('a boolean')],
+    ['d', 'check', declared('a Date')],
+    ['s', 'check', 'is a parameter, and no caller was found'], // a default value is no declaration
+  ]);
+});
+
+test('the reason of a parameter does not say where its callers are', () => {
+  // The caller stands in this package, but an object that Apollo Server hands on hides it.
+  const books = js('books.js', 'exports.Books = class {', '  constructor(pool) { this.pool = pool; }',
+    '  byGenre(genre) { return this.pool.query(`SELECT * FROM books ORDER BY ${genre}`); }', '};');
+  const app = (resolver, context) => js('app.js', "const { ApolloServer } = require('@apollo/server');", "const { startStandaloneServer } = require('@apollo/server/standalone');",
+    "const { Books } = require('./books');", "const pool = new (require('pg').Pool)();", 'const books = new Books(pool);',
+    `const server = new ApolloServer({ typeDefs: 'type Query { books(genre: String): [String] }', resolvers: { Query: { books: ${resolver} } } });`, `startStandaloneServer(server, { context: async () => (${context}) });`);
+  const list = (...given) => run(books, app(...given)).sites.map((s) => [s.level, s.file, s.reason]);
+  assert.deepEqual(list('(_, { genre }, context) => context.books.byGenre(genre)', '{ books }'), [['check', 'books.js', 'is a parameter, and no caller was found']]);
+  assert.deepEqual(list('(_, { genre }) => books.byGenre(genre)', '{}'), [['first', 'books.js', 'comes from the request']]);
+});
+
+test('the note of a value that can hold a comment sign says whether it cuts something off', () => {
+  const notes = (check, behind) => run(js('a.js', APP, "app.get('/:id', async (req, res) => {", `  const { id } = req.params;`, `  ${check}`, '  await pool.query(`SELECT * FROM t WHERE a = ${id}' + behind + '`);', '});')).sites.map((s) => [s.level, s.note]);
+  const test = 'if (!/^[0-9-]+$/.test(id)) return res.end();';
+  assert.deepEqual(notes(test, ' AND b = 1'), [['first', 'must match /^[0-9-]+$/, but the value can hold a comment sign (--)']]);
+  assert.deepEqual(notes(test, ''), [['check', 'must match /^[0-9-]+$/, but the value can hold a comment sign (--), though nothing stands behind it on this line']]);
+});
+
+test('a comment sign in a part of a statement that a library completes, and in an argument of a database function', () => {
+  const clean = "req.query.a.replace(/[^\\d.-]/g, '')";
+  const list = (...files) => run(...files).sites.map((s) => [s.level, s.file, s.value]);
+  assert.deepEqual(list(js('a.js', "const app = require('express')();", "const knex = require('knex')({ client: 'pg' });", `app.get('/', async (req, res) => res.json(await knex('t').whereRaw('a = ' + ${clean}).where({ owner: 7 })));`)), [['first', 'a.js', 'req.query.a.replace(...)']]);
+  const body = (behind) => ({ path: 'f.sql', text: `CREATE FUNCTION f(p text) RETURNS SETOF t LANGUAGE plpgsql AS $$\nBEGIN\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || regexp_replace(p, '[^0-9.-]', '', 'g')${behind};\nEND $$;` });
+  const call = (value) => js('a.js', APP, `app.get('/', async (req, res) => res.json(await pool.query('SELECT * FROM f($1)', [${value}])));`);
+  assert.deepEqual(list(body(" || ' AND b = 1'"), call('req.query.a')), [['first', 'a.js', 'req.query.a']]);
+  assert.deepEqual(list(body(''), call('req.query.a')), [['check', 'f.sql', 'p']]);
+  const open = { path: 'f.sql', text: "CREATE FUNCTION f(p text) RETURNS SETOF t LANGUAGE plpgsql AS $$\nBEGIN\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || p || ' AND b = 1';\nEND $$;" };
+  assert.deepEqual(list(open, call(clean)), [['first', 'a.js', 'req.query.a.replace(...)']]);
+  assert.deepEqual(list(open, call('Number(req.query.a)')).map(([level]) => level), ['low', 'low']);
+  // Characters that are joined again.
+  const joined = (chars) => `[...req.query.a].filter((c) => '${chars}'.includes(c)).join('')`;
+  assert.deepEqual(list(open, call(joined('0123456789-'))), [['first', 'a.js', '[...].filter(function).join("")']]);
+  assert.deepEqual(list(open, call(joined('0123456789'))).map(([level]) => level), ['low', 'low']);
+});
+
+test('a tag that is used often keeps the place of every template', () => {
+  // Enough work in the tag for its result to be kept, and templates that differ in nothing but their place.
+  const tag = js('sql.js', 'const tidy = (s) => s.split("\\n").map((l) => l.trim()).filter(Boolean).join(" ");',
+    'exports.sql = (strings, ...values) => {', '  const kept = [];', '  for (const v of values) if (v !== undefined && v !== null) kept.push(v);',
+    '  for (const s of strings) if (tidy(s).includes(";")) throw new Error("one statement");', '  return String.raw(strings, ...values);', '};');
+  const routes = Array.from({ length: 6 }, (_, i) => `app.get('/${i}', (req) => pool.query(sql\`SELECT * FROM t ORDER BY \${req.query.sort}\`));`);
+  const { sites } = run(tag, js('a.js', APP, "const { sql } = require('./sql');", ...routes));
+  assert.deepEqual(sites.map((s) => [s.file, s.line, s.level, s.value]), routes.map((_, i) => ['a.js', i + 3, 'first', 'req.query.sort']));
 });
 
 test('a schema that is given to a package that was not read', () => {

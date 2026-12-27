@@ -196,6 +196,285 @@ import { items } from '@data/items';
 const app = express();
 app.get('/', async (req, res) => { res.json(await items(req.headers['x-tenant'] as string)); });
 
+=== "imports" of package.json: a star, conditions and a list
+--- package.json
+{ "name": "app", "type": "module", "dependencies": { "pg": "8.23.1", "express": "5.1.0" },
+  "imports": {
+    "#db/*": "./src/database/*.js",
+    "#parts": { "types": "./src/parts.d.ts", "node": { "import": "./src/store/parts.js" }, "default": "./dist/parts.js" },
+    "#store": [null, "./src/store/index.js"]
+  } }
+--- src/database/items.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> first | sort | ORDER BY
+--- src/store/parts.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const parts = (sort) => pool.query(`SELECT * FROM parts ORDER BY ${sort}`); //> first | sort | ORDER BY
+--- src/store/orders.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const orders = (sort) => pool.query(`SELECT * FROM orders ORDER BY ${sort}`); //> first | sort | ORDER BY
+--- src/store/index.js
+export * from './orders.js';
+--- src/search.js
+import express from 'express';
+import { items } from '#db/items';
+import { parts } from '#parts';
+import { orders } from '#store';
+export const search = express.Router();
+search.get('/items', async (req, res) => { res.json(await items(req.query.sort)); });
+search.get('/parts', async (req, res) => { res.json(await parts(req.query.sort)); });
+search.get('/orders', async (req, res) => { res.json(await orders(req.query.sort)); });
+--- src/home.js
+import express from 'express';
+import { items } from './database/items.js';
+import { parts } from './store/parts.js';
+import { orders } from './store/orders.js';
+export const home = express.Router();
+home.get('/', async (req, res) => { res.json([await items('name'), await parts('name'), await orders('name')]); });
+
+=== "imports" of a package.json hold for the files in its folder
+--- server/package.json
+{ "name": "server", "type": "module", "imports": { "#db/*": "./database/*.js" } }
+--- server/database/items.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> first | sort | ORDER BY
+--- server/search.js
+import express from 'express';
+import { items } from '#db/items';
+export const search = express.Router();
+search.get('/', async (req, res) => { res.json(await items(req.query.sort)); });
+--- tools/package.json
+{ "name": "tools", "type": "module", "imports": { "#db/*": "./store/*.js" } }
+--- tools/store/items.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`);
+--- tools/list.js
+import express from 'express';
+import { items } from '#db/items';
+express().get('/', async (req, res) => { res.json(await items('name')); });
+
+=== the file of another condition, and a built file that is not there
+--- package.json
+{ "name": "app", "type": "module", "dependencies": { "pg": "8.23.1", "express": "5.1.0" },
+  "imports": { "#db": { "cloud": "./src/cloud/items.js", "default": "./src/local/items.js" }, "#x/queries": "./dist/store/parts.js" } }
+--- src/local/items.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> first | sort | ORDER BY
+--- src/cloud/items.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> check | sort | ORDER BY
+--- src/store/parts.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const parts = (sort) => pool.query(`SELECT * FROM parts ORDER BY ${sort}`); //> check | sort | ORDER BY
+--- src/search.js
+import express from 'express';
+import { items } from '#db';
+import { parts } from '#x/queries';
+export const search = express.Router();
+search.get('/', async (req, res) => { res.json([await items(req.query.sort), await parts(req.query.sort)]); });
+--- src/home.js
+import express from 'express';
+import { items } from './cloud/items.js';
+import { parts } from './store/parts.js';
+export const home = express.Router();
+home.get('/', async (req, res) => { res.json([await items('name'), await parts('name')]); });
+
+=== a caller behind an import that was not found, and another one that passes fixed text
+--- src/database/items.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> check | sort | ORDER BY
+export const itemsOf = (req) => pool.query(`SELECT * FROM items ORDER BY ${req.query.sort}`); //> check | req.query.sort | ORDER BY
+--- src/database/other.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const other = (sort) => pool.query(`SELECT * FROM other ORDER BY ${sort}`);
+--- src/search.js
+import express from 'express';
+import { items, itemsOf } from '@db/items';
+export const search = express.Router();
+search.get('/', async (req, res) => { res.json([await items(req.query.sort), await itemsOf(req)]); });
+--- src/home.js
+import express from 'express';
+import { items, itemsOf } from './database/items.js';
+import { other } from './database/other.js';
+export const home = express.Router();
+home.get('/', async (req, res) => {
+  if (!['id', 'name'].includes(req.query.sort)) return res.sendStatus(400);
+  res.json([await items('name'), await itemsOf(req), await other('name')]);
+});
+
+=== an import that is only a mark and a name can mean any file
+--- src/database/items.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> check | sort | ORDER BY
+--- src/catalog.js
+import { items } from './database/items.js';
+export const catalog = (sort) => items(sort);
+--- src/search.js
+import express from 'express';
+import { catalog } from '@db';
+export const search = express.Router();
+search.get('/', async (req, res) => { res.json(await catalog(req.query.sort)); });
+--- src/home.js
+import express from 'express';
+import { catalog } from './catalog.js';
+export const home = express.Router();
+home.get('/', async (req, res) => { res.json(await catalog('name')); });
+
+=== a file that was not found hands on what other files hold
+--- src/pool.js
+import { Pool } from 'pg';
+export const pool = new Pool();
+--- src/data/items.js
+import { pool } from '../pool.js';
+export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> check | sort | ORDER BY
+--- src/data/parts.js
+import { pool } from '../pool.js';
+export class Parts {
+  constructor(table) { this.table = table; }
+  list(sort) { return pool.query(`SELECT * FROM ${this.table} ORDER BY ${sort}`); } //> check | sort | ORDER BY
+}
+--- src/data/orders.js
+import { pool } from '../pool.js';
+export const openOrders = async () => {
+  await pool.query('SELECT 1');
+  return { list: (sort) => pool.query(`SELECT * FROM orders ORDER BY ${sort}`) }; //> check | sort | ORDER BY
+};
+--- src/data/index.js
+import * as items from './items.js';
+import { Parts } from './parts.js';
+import { openOrders } from './orders.js';
+const parts = new Parts('parts');
+export { openOrders };
+export default { items, parts };
+--- src/search.js
+import express from 'express';
+import data, { openOrders } from '@app/data';
+export const search = express.Router();
+search.get('/', async (req, res) => {
+  const orders = await openOrders();
+  res.json([await data.items.items(req.query.sort), await data.parts.list(req.query.sort), await orders.list(req.query.sort)]);
+});
+--- src/home.js
+import express from 'express';
+import data, { openOrders } from './data/index.js';
+export const home = express.Router();
+home.get('/', async (req, res) => {
+  const orders = await openOrders();
+  res.json([await data.items.items('name'), await data.parts.list('name'), await orders.list('name')]);
+});
+
+=== CommonJS: a file that was not found hands on another one
+--- src/data/index.js
+module.exports = { ...require('./items'), parts: require('./parts') };
+--- src/data/items.js
+const pool = new (require('pg').Pool)();
+exports.items = (sort) => pool.query('SELECT * FROM items ORDER BY ' + sort); //> check | sort | ORDER BY
+--- src/data/parts.js
+const pool = new (require('pg').Pool)();
+module.exports = function parts(sort) { return pool.query('SELECT * FROM parts ORDER BY ' + sort); }; //> check | sort | ORDER BY
+--- src/search.js
+const router = require('express').Router();
+const { items, parts } = require('@app/data');
+router.get('/', async (req, res) => { res.json([await items(req.query.sort), await parts(req.query.sort)]); });
+module.exports = router;
+--- src/home.js
+const router = require('express').Router();
+const { items, parts } = require('./data');
+router.get('/', async (req, res) => { res.json([await items('name'), await parts('name')]); });
+module.exports = router;
+
+=== an import that was not found calls only what a file exports
+--- src/lost.js
+import { x } from '@db';
+x();
+--- src/pool.js
+import { Pool } from 'pg';
+export const pool = new Pool();
+--- src/database/items.js
+import { pool } from '../pool.js';
+const column = (name) => `SELECT i.${name} FROM items i`;
+function from(table) { return pool.query(`SELECT * FROM ${table}`); }
+export const names = () => pool.query(column('name'));
+export const all = () => Promise.all(['items', 'parts'].map((table) => pool.query(`SELECT * FROM ${table}`)));
+export const both = async () => {
+  const run = (table) => pool.query(`SELECT * FROM ${table}`);
+  await from('items');
+  await run('parts');
+};
+--- src/repo.ts
+import { pool } from './pool';
+class Repo {
+  constructor(private readonly table: string) {}
+  private order(by: string) { return pool.query(`SELECT * FROM ${this.table} ORDER BY ${by}`); }
+  protected limit(n: string) { return pool.query(`SELECT * FROM ${this.table} LIMIT ${n}`); }
+  #tail(text: string) { return pool.query(`SELECT * FROM ${this.table} ${text}`); }
+  all() { this.limit('10'); this.#tail('OFFSET 1'); return this.order('id'); }
+}
+export const repo = new Repo('items');
+--- src/home.js
+import express from 'express';
+import { names, all, both } from './database/items.js';
+import { repo } from './repo.ts';
+export const home = express.Router();
+home.get('/', async (req, res) => { await all(); await both(); await repo.all(); res.json(await names()); });
+
+=== an import that was not found and handlers behind their checks
+--- src/lost.js
+import { x } from '@db';
+x();
+--- src/handlers.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const check = async (req, res, next) => {
+  if (!/^\w+$/.test(req.query.sort)) return res.sendStatus(400);
+  await pool.query(`SELECT 1 FROM ${req.query.sort}`); //> low | req.query.sort | a table or schema name
+  next();
+};
+export const list = async (req, res) => { res.json(await pool.query(`SELECT * FROM items ORDER BY ${req.query.sort}`)); }; //> low | req.query.sort | ORDER BY
+--- src/home.js
+import express from 'express';
+import { check, list } from './handlers.js';
+express().get('/', check, list);
+
+=== imports that bring nothing, and one of a package
+--- package.json
+{ "name": "app", "type": "module", "dependencies": { "pg": "8.23.1", "express": "5.1.0" }, "imports": { "#pg": "pg" } }
+--- src/database/items.ts
+import { Pool } from '#pg';
+const pool = new Pool();
+export const items = (sort: string) => pool.query(`SELECT * FROM items ORDER BY ${sort}`);
+--- src/kinds.ts
+import type { Kind } from '#types';
+import type Shape from '@shape';
+import {
+  type A,
+  type B as C,
+} from '$kinds';
+export type { Other } from '#other';
+// import { items } from '#db';
+/* import { items } from '@db'; */
+/**
+ * import { items } from '@db';
+ */
+export const code = (name: string) => `import { items } from '${name}';`;
+--- src/home.ts
+import express from 'express';
+import _ from 'lodash';
+import { items } from './database/items';
+export const home = express.Router();
+home.get('/', async (req, res) => { res.json(await items(_.first(['name']) ? 'name' : 'id')); });
+
 === wrapper that takes text and values
 --- src/db.js
 const { Pool } = require('pg');

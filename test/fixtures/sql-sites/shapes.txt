@@ -298,7 +298,67 @@ app.get('/', async (req, res) => {
 --- a.ts
 import { Pool } from 'pg';
 const pool = new Pool();
-export const f = (n: number, s: string) => pool.query(`SELECT * FROM t LIMIT ${n} OFFSET ${s}`); //> low | n | LIMIT ;; check | s | OFFSET
+export const f = (n: number, s: string) => pool.query(`SELECT * FROM t LIMIT ${n} OFFSET ${s}`); //> check | n | LIMIT ;; check | s | OFFSET
+
+=== a request value that reaches a declared number through a container
+--- src/repo.ts
+import { Pool } from 'pg';
+const pool = new Pool();
+export class Repo { async list(offset: number) { return pool.query(`SELECT * FROM t OFFSET ${offset}`); } } //> check | offset | OFFSET
+--- src/app.ts
+import express from 'express';
+import { container } from 'tsyringe';
+import { Repo } from './repo';
+const app = express();
+app.get('/', async (req, res) => { const repo: any = container.resolve('Repo'); res.json(await repo.list(req.query.offset)); });
+
+=== declared types of parameters, variables and fields check nothing
+--- a.ts
+import { Pool } from 'pg';
+import { readJob } from 'some-cleaner';
+const pool = new Pool();
+type Kind = 'a' | 'b';
+export const byId = (id: number | null) => pool.query(`SELECT * FROM t WHERE id = ${id}`); //> check | id | a condition
+export const byKind = (kind: Kind) => pool.query(`SELECT * FROM t ORDER BY ${kind}`); //> check | kind | ORDER BY
+export const byFlag = (on: boolean) => pool.query(`SELECT * FROM t WHERE ok = ${on}`); //> check | on | a condition
+export const since = (at: Date) => pool.query(`SELECT * FROM t WHERE at > '${at}'`); //> check | at | a value between quotes
+// Whoever calls it can still pass something else.
+export const page = (size = 10) => pool.query(`SELECT * FROM t LIMIT ${size}`); //> check | size | LIMIT
+export const plus = (no: number) => pool.query(`SELECT * FROM t OFFSET ${no + 10}`); //> check | no | OFFSET
+export async function job() {
+  const n: number = await readJob();
+  return pool.query(`SELECT * FROM t LIMIT ${n}`); //> check | n | LIMIT
+}
+export class Pages {
+  constructor(private readonly size: number) {}
+  list() { return pool.query(`SELECT * FROM t LIMIT ${this.size}`); } //> check | this.size | LIMIT
+}
+
+=== what the code does with a declared number is a check
+--- a.ts
+import { Pool } from 'pg';
+const pool = new Pool();
+export const byId = (id: number) => pool.query(`SELECT * FROM t WHERE id = ${Number(id)}`); //> low | Number(id) | a condition
+export const next = (no: number) => pool.query(`SELECT * FROM t OFFSET ${no * 10}`); //> low | no * 10 | OFFSET
+export function whole(n: number) {
+  if (!Number.isInteger(n)) throw new Error('n');
+  return pool.query(`SELECT * FROM t LIMIT ${n}`); //> low | n | LIMIT
+}
+export function known(kind: 'a' | 'b') {
+  if (!['a', 'b'].includes(kind)) throw new Error('kind');
+  return pool.query(`SELECT * FROM t ORDER BY ${kind}`); //> low | kind | ORDER BY
+}
+
+=== fixed values of all callers say more than a declared type
+--- src/db.ts
+import { Pool } from 'pg';
+const pool = new Pool();
+export const latest = (limit: number, dir: 'asc' | 'desc' = 'desc') => pool.query(`SELECT * FROM t ORDER BY id ${dir} LIMIT ${limit}`);
+--- src/app.ts
+import express from 'express';
+import { latest } from './db';
+const app = express();
+app.get('/', async (req, res) => { res.json([await latest(20), await latest(5, 'asc')]); });
 
 === a fixed value behind the spread request
 --- a.js

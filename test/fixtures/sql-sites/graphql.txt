@@ -141,6 +141,23 @@ export class ItemsResolver {
 import { Pool } from 'pg';
 export const pool = new Pool();
 
+=== a function that names the type of an argument is no pipe
+--- src/items.resolver.ts
+import { Resolver, Query, Arg, ID, Int } from 'type-graphql';
+import { pool } from './db';
+@Resolver()
+export class ItemsResolver {
+  @Query(() => [String])
+  async items(@Arg('sort', () => String) sort: string, @Arg('id', (type) => ID) id: string, @Arg('ids', () => [Int]) ids: number[]) {
+    return (await pool.query(`SELECT * FROM t WHERE id = '${id}' //> first | id | a value between quotes
+      AND k IN (${ids.join(',')}) //> low | ids | an IN list
+      ORDER BY ${sort}`)).rows; //> first | sort | ORDER BY
+  }
+}
+--- src/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
 === a table of functions with the same names, without GraphQL
 --- src/a.js
 const pool = new (require('pg').Pool)();

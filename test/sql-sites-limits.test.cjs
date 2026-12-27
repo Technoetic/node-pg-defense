@@ -204,6 +204,19 @@ test('a file that is too large, cannot be parsed or nests too deep is named', ()
   assert.deepEqual(reasons(place + `const deep = ${'['.repeat(6000)}${']'.repeat(6000)};\n`), [{ file: 'src/a.js', reason: 'not_parsed' }]);
 });
 
+test('a file that no longer fits into the size of all files together is named with that reason', () => {
+  const place = "const pool = new (require('pg').Pool)();\nexports.f = (a) => pool.query('SELECT ' + a);\n";
+  const sized = (path, size) => js(`${place}//${'x'.repeat(size)}\n`, path);
+  // 25 of these fit into 24 MiB, and the small file behind them does too.
+  const large = Array.from({ length: 27 }, (_, i) => sized(`src/f${10 + i}.js`, 1_000_000));
+  const out = run([...large, sized('src/g.js', 1024 * 1024), sized('src/h.js', 10)]);
+  assert.deepEqual(out.problems.map((p) => [p.file, p.reason]), [['src/f35.js', 'beyond_total_size'], ['src/f36.js', 'beyond_total_size'], ['src/g.js', 'too_large']]);
+  assert.equal(out.stats.complete, false);
+  assert.deepEqual(out.sites.map((s) => s.file), [...large.slice(0, 25).map((f) => f.path), 'src/h.js']);
+  // Without the two files nothing is said about the total.
+  assert.deepEqual(run([...large.slice(0, 25), sized('src/h.js', 10)]).problems, []);
+});
+
 test('SQL behind the first 400,000 characters of a file is found', () => {
   const out = run(js(`const data = [\n${rep(40_000, (i) => `  'item ${i}',\n`)}];\n${APP}\napp.get('/x', (req) => pool.query('SELECT ' + req.query.a));\n`));
   assert.ok(kept(out));
