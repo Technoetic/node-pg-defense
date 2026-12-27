@@ -75,7 +75,7 @@ We wrote 60 new vulnerable and 60 new safe pieces of code and ran them against P
 
 - **Strong.** It found 24 of the 25 vulnerable TypeScript pieces. It found all 15 that use Prisma, TypeORM, Drizzle, Kysely or postgres.js; CodeQL found none of these.
 - **Weak.** These pieces are short. In a large application expect more mistakes. In one with 1,269 source files and 24 planted places it named 18 to look at first and 5 to check; for the last one it named the line of the helper function that the value goes through. It also warned about 2 of 12 safe places. For 9 of 10 published vulnerabilities the place was in the list, but 7 of these were only "to check", not warnings.
-- **It hardly helps a large model, and it does help a small one.** Of the 24 places in that application Opus 5.6 found 22 without the plugin and 22 or 23 with it. Haiku 5.5 found 14 to 15 without it and 18 to 20 when the request named the skill.
+- **It hardly helps a large model, and it does help a small one.** Measured with a candidate of v0.34.0 before its release: of the 24 places in that application Opus 5.6 found 22 without the plugin and 22 or 23 with it. Haiku 5.5 found 14 to 15 without it and 18 to 20 when the request named the skill.
 - **Automatic edit.** For 6,912 pairs of ordinary input the query gave the same result before and after the edit. In 4,080 of them, however, the value did not fit the column and both sides gave the same error. The edit is narrow: 15 reports on public applications offered none.
 
 CodeQL also finds other kinds of vulnerabilities than SQL injection. Use both. The method and the other numbers are in [Measurements](docs/measurements.md) (Korean).
@@ -103,7 +103,7 @@ After that, ask in the application folder.
 | Codex | `$node-pg-defense:node-pg-defense` |
 | Antigravity | `/node-pg-defense` |
 
-Example: "Find the places with SQL injection in this project. Do not change anything; show me the evidence." Haiku 5.5 did not call the skill by itself in any of the four sessions that we measured. Name it when you want a small model to use it.
+Example: "Find the places with SQL injection in this project. Do not change anything; show me the evidence." Haiku 5.5 did not call the skill by itself in any of the four sessions that we measured with v0.31.0. Name it when you want a small model to use it.
 
 <a name="commands"></a>
 
