@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 434" font-size="18" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Malgun Gothic', sans-serif">
+<!-- md-viz svg light -->
+  <title>예제 앱 4개 파일을 check로 검사하고 단순 pg 쿼리 1건을 apply로 자동 수정하는 예시</title>
+  <desc>src/people.js 4행은 먼저 볼 곳이고, apply가 WHERE email = $1과 값 배열로 고치면서 원본을 보관한다. src/orders.js 2행의 정렬 값 sort는 부르는 곳을 찾지 못해 확인할 곳으로 적힌다. src/db.js 2행의 rejectUnauthorized: false는 36번 TLS 경고다. 이미 $1로 분리된 src/orders.js 3행은 보고서에 나오지 않는다.</desc>
+  <rect width="640" height="434" rx="12" fill="#ffffff"/>
+  <g fill="#59636e" font-weight="600">
+    <text x="14" y="30">예제 앱 코드 (4개 파일)</text>
+    <text x="354" y="30">check (경고 2건) · apply</text>
+  </g>
+  <rect x="14" y="46" width="304" height="112" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+  <rect x="14" y="46" width="6" height="112" rx="3" fill="#0969da"/>
+  <rect x="14" y="170" width="304" height="84" rx="8" fill="#fff1e5" stroke="#f47230" stroke-width="1.5"/>
+  <rect x="14" y="170" width="6" height="84" rx="3" fill="#f47230"/>
+  <rect x="14" y="266" width="304" height="72" rx="8" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5"/>
+  <rect x="14" y="266" width="6" height="72" rx="3" fill="#cf222e"/>
+  <rect x="14" y="350" width="304" height="70" rx="8" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1.5"/>
+  <rect x="14" y="350" width="6" height="70" rx="3" fill="#8c959f"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+    <text x="28" y="74" font-weight="600" fill="#0969da">src/people.js:4</text>
+    <text x="28" y="105" fill="#1f2328">SELECT ... WHERE</text>
+    <text x="28" y="136" fill="#1f2328">email = '${email}'</text>
+    <text x="28" y="198" font-weight="600" fill="#9a6700">src/orders.js:2</text>
+    <text x="28" y="230" fill="#1f2328">ORDER BY ${sort}</text>
+    <text x="28" y="294" font-weight="600" fill="#cf222e">src/db.js:2</text>
+    <text x="28" y="324" fill="#1f2328">rejectUnauthorized: false</text>
+    <text x="28" y="378" fill="#59636e">src/orders.js:3</text>
+    <text x="28" y="406" fill="#59636e">WHERE id = $1, [id]</text>
+  </g>
+  <g fill="none" stroke-width="2.5">
+    <path d="M318 102 H348" stroke="#0969da"/>
+    <path d="M318 212 H348" stroke="#f47230"/>
+    <path d="M318 302 H348" stroke="#cf222e"/>
+    <path d="M318 385 H348" stroke="#8c959f" stroke-width="2" stroke-dasharray="5 4"/>
+  </g>
+  <polygon points="354,102 344,96 344,108" fill="#0969da"/>
+  <polygon points="354,212 344,206 344,218" fill="#f47230"/>
+  <polygon points="354,302 344,296 344,308" fill="#cf222e"/>
+  <rect x="354" y="46" width="272" height="112" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+  <rect x="354" y="170" width="272" height="84" rx="8" fill="#fff1e5" stroke="#f47230" stroke-width="1.5"/>
+  <rect x="354" y="266" width="272" height="72" rx="8" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5"/>
+  <rect x="354" y="350" width="272" height="70" rx="8" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1.5"/>
+  <text x="368" y="74" font-weight="600" fill="#0969da">[01] 자동 수정 (1건)</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+    <text x="368" y="105" fill="#1f2328">WHERE email = $1</text>
+    <text x="368" y="136" font-weight="600" fill="#1a7f37">[`${email}`]</text>
+  </g>
+  <text x="514" y="136" fill="#59636e">원본 백업</text>
+  <text x="368" y="198" font-weight="600" fill="#9a6700">확인할 곳 (1건)</text>
+  <text x="368" y="230" fill="#1f2328">부르는 곳을 찾지 못함</text>
+  <text x="368" y="294" font-weight="600" fill="#cf222e">[36] TLS 경고 (1건)</text>
+  <text x="368" y="324" fill="#1f2328">인증서 검증 꺼짐</text>
+  <text x="368" y="378" font-weight="600" fill="#59636e">보고서에 없음</text>
+  <text x="368" y="406" fill="#59636e">이미 $1로 분리됨</text>
+</svg>

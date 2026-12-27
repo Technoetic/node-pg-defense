@@ -1,28 +1,21 @@
 # Node PG Defense
 
-<div align="center">
+<p>
   <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.34.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
-</div>
+</p>
 
-![SQL 본문은 고정하고 입력값은 PostgreSQL의 $1에 따로 전달하는 예시](docs/art/hero.svg)
+Node.js와 PostgreSQL을 쓰는 앱의 코드를 읽어 SQL 인젝션과 데이터베이스 보안에서 살펴볼 곳을 알려 주는 오프라인 도구입니다. Claude Code, Codex, Antigravity의 플러그인이나 명령 한 줄로 쓰며, 외부 패키지 설치와 네트워크·DB 연결 없이 동작합니다.
 
-Node.js와 PostgreSQL을 쓰는 앱의 코드를 읽고, SQL 인젝션과 데이터베이스 보안에서 살펴볼 곳을 알려 주는 도구입니다. Claude Code, Codex, Antigravity의 플러그인으로 쓰거나 명령 한 줄로 씁니다. 따로 설치할 패키지가 없고, 검사할 때 네트워크나 데이터베이스에 연결하지 않습니다.
+<!-- md-viz:start:example -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/art/example-check-apply-dark.svg">
+  <img src="docs/art/example-check-apply.svg" width="640" alt="예제 앱 4개 파일을 check로 검사하고 단순 pg 쿼리 1건을 apply로 자동 수정하는 예시. src/people.js 4행은 먼저 볼 곳이고, apply가 WHERE email = $1과 값 배열로 고치면서 원본을 보관한다. src/orders.js 2행의 정렬 값 sort는 부르는 곳을 찾지 못해 확인할 곳으로 적힌다. src/db.js 2행의 rejectUnauthorized: false는 36번 TLS 경고다. 이미 $1로 분리된 src/orders.js 3행은 보고서에 나오지 않는다">
+</picture>
+<!-- md-viz:end:example -->
 
-[English](README.en.md) · [빠른 시작](#start) · [얼마나 찾나](#measured) · [플러그인 설치](#install) · [명령](#commands) · [문서](#docs) · [변경 기록](CHANGELOG.md)
-
-## 하는 일
-
-- **SQL 글에 값이 들어가는 자리를 찾아 줍니다.** 요청이나 DB에서 온 값을 함수, 파일, TypeScript까지 따라가 SQL 글에 닿는 자리를 먼저 볼 순서로 늘어놓습니다. 값이 어디서 왔고 어디에 들어가는지 함께 적습니다. [읽는 법](docs/sql-sites.md)
-- **설정에서 살펴볼 곳을 알려 줍니다.** 12개 분류의 73개 항목에 맞는 줄을 경고로 보여 줍니다. 코드에 적힌 비밀번호, 꺼진 TLS 검증, 위험한 역할 권한 같은 것입니다.
-- **알려진 취약 버전을 알려 줍니다.** 드라이버, ORM, PostgreSQL, PgBouncer, Node.js의 버전을 공지된 수정 판과 견줍니다.
-- **한 가지 꼴의 쿼리를 고칩니다.** `pg`의 단순한 조회를 매개변수 쿼리로 바꾸고, 원본을 보관해 되돌릴 수 있게 합니다.
-
-## 하지 않는 일
-
-- **안전하다고 판정하지 않습니다.** 경고는 살펴보라는 부탁입니다. 경고가 0건이어도 안전하다는 뜻이 아닙니다.
-- **모든 길을 따라가지는 못합니다.** 설치된 패키지 안, 저장소의 다른 패키지, 실행해야 정해지는 호출은 따라가지 않습니다. 그 부분은 사람이나 에이전트가 읽어야 하고, 플러그인의 스킬이 에이전트에게 그 일을 시킵니다. [보는 것과 보지 않는 것](docs/scope.md)
+[English](README.en.md) · [빠른 시작](#start) · [하는 일](#하는-일) · [얼마나 찾나](#measured) · [플러그인 설치](#install) · [명령](#commands) · [문서](#docs) · [변경 기록](CHANGELOG.md)
 
 <a name="start"></a>
 
@@ -30,13 +23,16 @@ Node.js와 PostgreSQL을 쓰는 앱의 코드를 읽고, SQL 인젝션과 데이
 
 Node.js 22.16.0 이상과 Git이 필요합니다. `../my-service`를 앱의 `package.json`이 있는 폴더로 바꾸세요. `check`는 아무 파일도 바꾸지 않습니다.
 
+1. 저장소의 v0.34.0 태그를 내려받고 폴더로 이동합니다.
+2. 대상 앱에 `check`를 실행해 경고와 자동 수정 후보를 확인합니다.
+
 ```sh
 git clone --branch v0.34.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 node scripts/pg-defense.cjs check --project "../my-service"
 ```
 
-작은 예제 앱을 검사하면 이렇게 나옵니다. 보고서의 문장은 영어입니다.
+위 그림의 작은 예제 앱을 검사하면 아래 보고서가 나옵니다(보고서 문장은 영어).
 
 ```text
 node-pg-defense 0.34.0 check | pg
@@ -49,7 +45,7 @@ SQL text built from other values: 1 to look at first, 1 to check
   [01] The value is written into the SQL text. The apply command can bind it. Check first that the value was not already quote-doubled before this line; if it was, a search for O'Brien would find nothing after the edit.
     src/people.js:4  email
   To check, not counted as warnings: the value comes from code or data that the analysis could not judge.
-    src/orders.js:2  sort -> ORDER BY; is a parameter, and no caller was found; runs in src/db.js:3
+    src/orders.js:2  sort -> ORDER BY; is a parameter whose callers are not in this package; runs in src/db.js:3
 
 Credentials and connection (1)
   [36] TLS in transit and certificate checks
@@ -59,19 +55,60 @@ Credentials and connection (1)
 
 `check`의 기본 보고서는 앱이 아무리 커도 10KB를 넘지 않습니다. 다 싣지 못하면 분류마다 남은 수와 모두 보는 명령을 적습니다. 대괄호 안의 숫자는 [73개 항목](docs/controls.md)의 번호입니다.
 
+### 원하는 작업 바로 찾기
+
+| 원하는 작업 | 사용할 명령·기능 |
+| --- | --- |
+| 변경 없이 보안 경고 확인 | [`check`](#commands) (`--all`, `--pqc`, `--json`, `--sarif`) |
+| 값이 들어가는 자리를 먼저 볼 순서로 읽기 | [SQL 자리 목록](docs/sql-sites.md) |
+| 단순 `pg` 조회 자동 수정·복구 | [`apply` · `restore`](#commands) · [자동 수정 조건](#자동으로-고치는-코드) |
+| PR에서 새 경고만 차단 (CI) | [`diff --fail-on-new-warning`](#ci에서-쓰기) |
+| 코딩 에이전트 플러그인 연결 | [`install.cjs`](#install) (Claude Code · Codex · Antigravity) |
+| 탐지율·오탐 한계와 측정 수치 | [얼마나 찾나](#measured) · [보는 것과 보지 않는 것](docs/scope.md) |
+
+## 하는 일
+
+<!-- md-viz:start:architecture -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/art/architecture-dark.svg">
+  <img src="docs/art/architecture.svg" width="640" alt="CLI·에이전트가 오프라인 엔진을 거쳐 로컬 파일만 읽고 수정. CLI · CI, 에이전트 플러그인 → node-pg-defense (오프라인): 73개 규칙 분석, SQL 자리 추적, 단순 pg 자동 수정 → 패키지·설정, 소스 코드">
+</picture>
+<!-- md-viz:end:architecture -->
+
+- **SQL 글에 값이 들어가는 자리를 찾아 줍니다.** 요청이나 DB에서 온 값을 함수, 파일, TypeScript까지 따라가 SQL 글에 닿는 자리를 먼저 볼 순서로 늘어놓습니다. 값이 어디서 왔고 어디에 들어가는지 함께 적습니다. [읽는 법](docs/sql-sites.md)
+- **설정에서 살펴볼 곳을 알려 줍니다.** 12개 분류의 73개 항목에 맞는 줄을 경고로 보여 줍니다. 코드에 적힌 비밀번호, 꺼진 TLS 검증, 위험한 역할 권한 같은 것입니다.
+- **알려진 취약 버전을 알려 줍니다.** 드라이버, ORM, PostgreSQL, PgBouncer, Node.js의 버전을 공지된 수정 판과 견줍니다.
+- **한 가지 꼴의 쿼리를 고칩니다.** `pg`의 단순한 조회를 매개변수 쿼리로 바꾸고, 원본을 보관해 되돌릴 수 있게 합니다.
+
+## 하지 않는 일
+
+- **안전하다고 판정하지 않습니다.** 경고는 살펴보라는 부탁입니다. 경고가 0건이어도 안전하다는 뜻이 아닙니다.
+- **모든 길을 따라가지는 못합니다.** 설치된 패키지 안, 저장소의 다른 패키지, 실행해야 정해지는 호출은 따라가지 않습니다. 그 부분은 사람이나 에이전트가 읽어야 하고, 플러그인의 스킬이 에이전트에게 그 일을 시킵니다. [보는 것과 보지 않는 것](docs/scope.md)
+
 <a name="measured"></a>
 
 ## 얼마나 찾나
 
 취약한 코드 60건과 안전한 코드 60건을 새로 만들고, 공격이 통하는지 PostgreSQL에서 실행해 확인했습니다. 이 도구의 분석기를 다 만들 때까지 열지 않고 두었다가 한 번만 쟀습니다. 그 뒤 공개 전 검토에서 나온 결함을 고치고 되풀이해도 사례마다 판정이 같았습니다.
 
+<!-- md-viz:start:benchmark -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/art/benchmark-tools-dark.svg">
+  <img src="docs/art/benchmark-tools.svg" width="640" alt="v0.34.0은 취약 58건을 찾고 안전 1건에 경고. PostgreSQL 18.7 검증 120건 · 취약은 높을수록, 안전은 낮을수록 좋음. node-pg-defense v0.34.0: 취약 60건 중 찾음 58, 안전 60건 중 경고 1; node-pg-defense v0.33.0: 취약 60건 중 찾음 34, 안전 60건 중 경고 51; CodeQL 2.27.7: 취약 60건 중 찾음 30, 안전 60건 중 경고 1; eslint-plugin-sonarjs 4.2.3: 취약 60건 중 찾음 14, 안전 60건 중 경고 9; semgrep 1.176.1: 취약 60건 중 찾음 2, 안전 60건 중 경고 2">
+</picture>
+
+<details><summary>도구별 측정 수치 보기</summary>
+
 | 도구 | 취약 60건 중 찾음 | 안전 60건 중 경고 |
-| --- | ---: | ---: |
+|:--|--:|--:|
 | node-pg-defense v0.34.0 | 58 | 1 |
-| node-pg-defense v0.33.0 (바로 앞 판) | 34 | 51 |
+| node-pg-defense v0.33.0 | 34 | 51 |
 | CodeQL 2.27.7 | 30 | 1 |
 | eslint-plugin-sonarjs 4.2.3 | 14 | 9 |
-| semgrep 1.176.1 (공개 규칙 네 묶음) | 2 | 2 |
+| semgrep 1.176.1 | 2 | 2 |
+
+</details>
+<!-- md-viz:end:benchmark -->
 
 - **강한 곳.** TypeScript의 취약 25건 중 24건을 찾았습니다. Prisma, TypeORM, Drizzle, Kysely, postgres.js의 취약 15건은 모두 찾았고, CodeQL은 여기서 하나도 찾지 못했습니다.
 - **약한 곳.** 위의 사례는 짧은 코드입니다. 큰 앱에서는 더 많이 틀립니다. 소스 파일이 1,269개인 앱에 심은 24곳 중 18곳을 먼저 볼 곳으로, 5곳을 확인할 곳으로 알렸고, 1곳은 그 줄이 아니라 값이 거쳐 가는 도우미 함수의 줄을 알렸습니다. 안전한 자리 12곳 중 2곳에도 경고했습니다. 공개된 취약점 10건 중 9건의 자리가 목록에 나왔지만, 그 가운데 7건은 경고가 아니라 "확인할 곳"이었습니다.
@@ -95,7 +132,7 @@ node scripts/install.cjs --host agy --project "../my-service"
 
 쓰는 프로그램에 맞는 한 줄만 실행하세요. 앱을 고치지 않고 등록만 하려면 `--project` 대신 `--no-apply`를 붙입니다. `--start-agent`를 붙이면 등록이 끝난 뒤 앱 폴더에서 에이전트가 바로 시작합니다. Claude Code와 Codex는 등록한 플러그인 폴더를 계속 읽으므로 그 폴더를 지우거나 옮기지 마세요. 새 판으로 올리기, 설치된 판 확인, 지우기는 [올리기와 지우기](docs/upgrade.md)에 있습니다.
 
-설치한 뒤에는 앱 폴더에서 이렇게 부탁합니다.
+설치한 뒤에는 앱 폴더에서 아래 이름으로 부탁합니다. 예: “이 프로젝트에서 SQL 인젝션이 있는 곳을 찾아 줘. 고치지는 말고 근거와 함께 알려 줘.” Haiku 5.5는 v0.31.0으로 재 본 네 번 모두 스킬을 스스로 부르지 않았으므로, 작은 모델에서 쓰려면 이름을 함께 적으세요.
 
 | 프로그램 | 스킬 이름 |
 | --- | --- |
@@ -103,11 +140,19 @@ node scripts/install.cjs --host agy --project "../my-service"
 | Codex | `$node-pg-defense:node-pg-defense` |
 | Antigravity | `/node-pg-defense` |
 
-예: “이 프로젝트에서 SQL 인젝션이 있는 곳을 찾아 줘. 고치지는 말고 근거와 함께 알려 줘.” Haiku 5.5는 v0.31.0으로 재 본 네 번 모두 스킬을 스스로 부르지 않았습니다. 작은 모델에서 쓰려면 이름을 함께 적으세요.
-
 <a name="commands"></a>
 
 ## 명령
+
+```mermaid
+flowchart TD
+    A["check (읽기 전용)"] --> B["보고서 (10KB 이하 · JSON · SARIF)"]
+    B --> C["CI 종료 코드 우선순위<br>3 불완전 → 4 경고 → 2 후보 → 0"]
+    B --> D["diff --before --after<br>새 경고만 종료 코드 4"]
+    A --> E["apply (커밋 후 실행)"]
+    E --> F["사전 검사 통과 시<br>.node-pg-defense/ 원본 백업 후 수정"]
+    F --> G["restore<br>사후 수정 없으면 마지막 apply 복구"]
+```
 
 | 명령 | 하는 일 |
 | --- | --- |
@@ -123,15 +168,18 @@ node scripts/pg-defense.cjs restore --project "../my-service"
 node scripts/pg-defense.cjs diff --before before.json --after after.json
 ```
 
-`apply`와 `restore`는 파일을 새로 써서 바꿔 넣습니다. Windows에서는 그 파일에만 따로 준 권한과 숨김·시스템 속성이, macOS와 Linux에서는 소유자·그룹·ACL이 남지 않습니다([자세히](docs/scope.md#고친-파일에서-남지-않는-것)).
+<details><summary>옵션과 파일 속성 주의사항 보기</summary>
 
-`check`에는 `--all`(경고 전부와 항목 목록), `--pqc`(양자내성암호 항목 포함), `--json`(전체 자료), `--sarif`(코드 검사 화면용 SARIF 2.1.0)를 붙일 수 있습니다.
+- `check`에는 `--all`(경고 전부와 항목 목록), `--pqc`(양자내성암호 항목 포함), `--json`(전체 자료), `--sarif`(코드 검사 화면용 SARIF 2.1.0)를 붙일 수 있습니다.
+- `apply`와 `restore`는 파일을 새로 써서 바꿔 넣습니다. Windows에서는 그 파일에만 따로 준 권한과 숨김·시스템 속성이, macOS와 Linux에서는 소유자·그룹·ACL이 남지 않습니다([자세히](docs/scope.md#고친-파일에서-남지-않는-것)).
+
+</details>
 
 ### CI에서 쓰기
 
 | 옵션 | 종료 코드 | 언제 |
 | --- | ---: | --- |
-| `--fail-on-incomplete` | 3 | 고른 파일 가운데 건너뛰거나 분석하지 못한 것이 있을 때. TypeScript 파일이나 `pnpm-lock.yaml`, `yarn.lock`이 있으면 늘 여기에 걸립니다. |
+| `--fail-on-incomplete` | 3 | 고른 파일 가운데 건너뛰거나 분석하지 못한 것이 있을 때. TypeScript 파일이 있으면 늘 여기에 걸립니다. |
 | `--fail-on-warning` | 4 | 경고가 있을 때. 자동으로 고칠 수 있는 곳도 경고입니다. |
 | `--fail-on-candidate` | 2 | 자동 수정 후보가 있을 때 |
 | `diff --fail-on-new-warning` | 4 | 앞 보고서에 없던 경고가 있을 때 |
@@ -181,5 +229,62 @@ JavaScript 파일에서 그 파일이 직접 만든 `pg`의 `Pool`이나 `Client
 ## 시험과 기여
 
 모든 변경은 Windows, macOS, Linux와 Node.js 두 판에서 시험합니다([검증 기록](https://github.com/Technoetic/node-pg-defense/actions/workflows/verify.yml)). 저장소에서 직접 돌리려면 `npm test`를 실행하세요. 놓친 취약점이나 틀린 경고를 알리는 방법은 [기여 안내](CONTRIBUTING.md)에, 이 도구의 취약점을 알리는 방법은 [보안 정책](SECURITY.md)에 있습니다.
+
+<!-- md-viz:start:repo-tree -->
+<details><summary>저장소 구조 보기</summary>
+
+- [`.agents/`](.agents)
+  - [`plugins/`](.agents/plugins)
+- [`.claude-plugin/`](.claude-plugin): Claude Code 플러그인·마켓플레이스 매니페스트
+  - [`marketplace.json`](.claude-plugin/marketplace.json)
+  - [`plugin.json`](.claude-plugin/plugin.json)
+- [`.codex-plugin/`](.codex-plugin): Codex 플러그인 매니페스트
+  - [`plugin.json`](.codex-plugin/plugin.json)
+- [`.github/`](.github)
+  - [`workflows/`](.github/workflows)
+- [`docs/`](docs): 범위, 73개 항목, 측정 결과, CI·업그레이드·PQC 문서
+  - [`art/`](docs/art): README·문서용 라이트/다크 SVG와 배지
+  - [`releases/`](docs/releases)
+- [`lib/`](lib): 정적 분석기, 73개 규칙, 자동 수정기, PQC 키트
+  - [`sites/`](lib/sites): SQL 글에 들어가는 값을 함수와 파일을 넘어 따라가는 부분
+- [`scripts/`](scripts): CLI 진입점(pg-defense·install)과 검증·릴리스 스크립트
+  - [`fixtures/`](scripts/fixtures)
+  - [`ts-coverage/`](scripts/ts-coverage)
+  - [`accept-evidence.cjs`](scripts/accept-evidence.cjs)
+  - [`check-doc-parity.cjs`](scripts/check-doc-parity.cjs): 문서·코드·플래그·항목 수 일치 검증
+  - [`crosscheck-circl.cjs`](scripts/crosscheck-circl.cjs)
+  - [`crosscheck-mldsa.cjs`](scripts/crosscheck-mldsa.cjs)
+  - [`crosscheck-mlkem.cjs`](scripts/crosscheck-mlkem.cjs)
+  - [`dependency-evidence.cjs`](scripts/dependency-evidence.cjs)
+  - [`fitInventory.cjs`](scripts/fitInventory.cjs)
+  - [`fitInventory.sh`](scripts/fitInventory.sh)
+  - [`install-host.cjs`](scripts/install-host.cjs)
+  - [`install.cjs`](scripts/install.cjs): Claude Code·Codex·Antigravity 플러그인 등록기
+  - [`pg-defense.cjs`](scripts/pg-defense.cjs): check·apply·restore·diff 메인 CLI
+  - [`release-workflow.sh`](scripts/release-workflow.sh)
+  - [`release.cjs`](scripts/release.cjs)
+  - [`verify-evidence.cjs`](scripts/verify-evidence.cjs)
+  - [`verify-hosts.cjs`](scripts/verify-hosts.cjs): 세 호스트 CLI 설치·재검사·복구 검증
+  - [`verify-postgres-pqc.cjs`](scripts/verify-postgres-pqc.cjs): PostgreSQL 18 하이브리드 PQC TLS 연결 시험
+  - [`verify-postgres.cjs`](scripts/verify-postgres.cjs): 일회용 PostgreSQL 자동 수정 전후 결과 대조
+  - [`verify-pqc.cjs`](scripts/verify-pqc.cjs): PQC 런타임·KAT·루프백 TLS 검증
+  - [`verify-rls.cjs`](scripts/verify-rls.cjs): 풀 연결 재사용 행 수준 보안(RLS) 시험
+- [`skills/`](skills): 에이전트 호스트용 스킬 안내 문서
+  - [`node-pg-defense/`](skills/node-pg-defense)
+- [`test/`](test): 단위·안전장치·문서 일치·회귀 시험 (npm test)
+- [`vendor/`](vendor): 내장 Acorn·Babel 파서와 PQC 시험 벡터(외부 의존성 0개)
+- [`.gitattributes`](.gitattributes)
+- [`.gitignore`](.gitignore)
+- [`CHANGELOG.md`](CHANGELOG.md)
+- [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- [`LICENSE`](LICENSE)
+- [`package.json`](package.json)
+- [`plugin.json`](plugin.json): Antigravity 플러그인 매니페스트
+- [`README.en.md`](README.en.md)
+- [`README.md`](README.md)
+- [`SECURITY.md`](SECURITY.md)
+
+</details>
+<!-- md-viz:end:repo-tree -->
 
 [MIT 라이선스](LICENSE) · [함께 든 Acorn과 Babel 파서의 출처와 라이선스](vendor/README.md)
