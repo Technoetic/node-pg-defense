@@ -143,6 +143,28 @@ const repo = new UserRepo(new Pool());
 app.get('/mail', async (req, res) => res.json(await repo.byMail(req.query.mail)));
 app.get('/id', async (req, res) => res.json(await repo.byId(req.query.id)));
 
+=== a class without a constructor gets the pool from the one of its parent
+--- src/items.ts
+import { Injectable } from '@nestjs/common';
+import { Pool } from 'pg';
+class Table {
+  constructor(protected readonly pool: Pool) {}
+}
+@Injectable()
+export class Items extends Table {
+  list(sort: string) { return this.pool.query(`SELECT * FROM items ORDER BY ${sort}`); } //> first | sort | ORDER BY
+  one(id: string) { return this.pool.query('SELECT * FROM items WHERE id = $1', [id]); }
+}
+--- src/controller.ts
+import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Items } from './items';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly items: Items) {}
+  @Get() all(@Query('sort') sort: string) { return this.items.list(sort); }
+  @Get(':id') one(@Param('id') id: string) { return this.items.one(id); }
+}
+
 === inherited method and a private field
 --- src/base.ts
 import { Pool } from 'pg';
@@ -401,6 +423,27 @@ app.get('/d', async (req, res) => {
   res.json(await pool.query(`SELECT * FROM d ORDER BY ${sort}`)); //> low | sort | ORDER BY
 });
 
+=== a class that a key chooses: the program can run with each of them
+--- src/views.js
+import { Pool } from 'pg';
+const pool = new Pool();
+class Views {
+  async drop() { for (const { name } of await this.list()) await pool.query(`DROP VIEW "${name}"`); } //> check | name | a quoted name
+}
+class Postgres extends Views { list() { return pool.query('SELECT viewname AS name FROM pg_views').then((r) => r.rows); } }
+class Lite extends Views { list() { return pool.query("SELECT name FROM sqlite_master WHERE type = 'view'").then((r) => r.rows); } }
+class Fixed extends Views { list() { return [{ name: 'items' }]; } }
+const KINDS = { fixed: Fixed, postgres: Postgres, lite: Lite };
+export const dropAll = (kind) => new KINDS[kind]().drop();
+--- src/stored.js
+import { Pool } from 'pg';
+const pool = new Pool();
+class Fixed { async names() { return ['items']; } }
+class Stored { async names() { return (await pool.query('SELECT name FROM my_views')).rows.map((r) => r.name); } }
+export const drop = async (kind) => {
+  for (const name of await new { fixed: Fixed, stored: Stored }[kind]().names()) await pool.query(`DROP VIEW "${name}"`); //> first | name | a quoted name
+};
+
 === a caller behind an import that was not found, and another one that passes fixed text
 --- src/database/items.js
 import { Pool } from 'pg';
@@ -526,6 +569,14 @@ export const both = async () => {
   await from('items');
   await run('parts');
 };
+const sorted = { by: (name) => pool.query(`SELECT * FROM items ORDER BY ${name}`), last(name) { return pool.query(`SELECT * FROM items ORDER BY ${name} DESC`); } };
+export const last = () => Promise.all([sorted.by('name'), sorted.last('name')]);
+class Page {
+  rows(limit) { return pool.query(`SELECT * FROM items LIMIT ${limit}`); }
+  static count(table) { return pool.query(`SELECT count(*) FROM ${table}`); }
+}
+const page = new Page();
+export const pages = () => Promise.all([page.rows('10'), new Page().rows('20'), Page.count('items')]);
 --- src/repo.ts
 import { pool } from './pool';
 class Repo {
@@ -533,15 +584,16 @@ class Repo {
   private order(by: string) { return pool.query(`SELECT * FROM ${this.table} ORDER BY ${by}`); }
   protected limit(n: string) { return pool.query(`SELECT * FROM ${this.table} LIMIT ${n}`); }
   #tail(text: string) { return pool.query(`SELECT * FROM ${this.table} ${text}`); }
-  all() { this.limit('10'); this.#tail('OFFSET 1'); return this.order('id'); }
+  private readonly group = (by: string) => pool.query(`SELECT * FROM ${this.table} GROUP BY ${by}`);
+  all() { this.limit('10'); this.#tail('OFFSET 1'); this.group('id'); return this.order('id'); }
 }
 export const repo = new Repo('items');
 --- src/home.js
 import express from 'express';
-import { names, all, both } from './database/items.js';
+import { names, all, both, last, pages } from './database/items.js';
 import { repo } from './repo.ts';
 export const home = express.Router();
-home.get('/', async (req, res) => { await all(); await both(); await repo.all(); res.json(await names()); });
+home.get('/', async (req, res) => { await all(); await both(); await last(); await pages(); await repo.all(); res.json(await names()); });
 
 === an import that was not found and handlers behind their checks
 --- src/lost.js

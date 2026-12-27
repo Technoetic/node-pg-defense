@@ -160,6 +160,56 @@ test('a route that passes fixed text does not hide a route behind an import', (t
   assert.deepEqual(brief(runDefense('check', pack(t, { ...closed, 'package.json': manifest() }))), []);
 });
 
+// Ways in which src/items gives a function to whoever imports it as db: the text of the file, with $ for the call of the
+// database, and what a caller writes, with v for the value.
+const OWN = 'class Items { list(sort) { return $; } }\n';
+const HANDED = {
+  'an object of a class': [`${OWN}export const make = () => new Items();`, 'db.make().list(v)'],
+  'an object of a class behind a promise': [`${OWN}export const make = async () => new Items();`, '(await db.make()).list(v)'],
+  'an object in an object': [`${OWN}export const make = () => ({ items: new Items() });`, 'db.make().items.list(v)'],
+  'a field': ['export class Items { list = async (sort) => $; }', 'new db.Items().list(v)'],
+  'a field with an object of functions': ['export class Db { items = { list: (sort) => $ }; }', 'new db.Db().items.list(v)'],
+  'a field of a parent': ['class Base { list = (sort) => $; }\nexport class Items extends Base {}', 'new db.Items().list(v)'],
+  'a static method of a parent': ['class Base { static list(sort) { return $; } }\nexport class Items extends Base {}', 'db.Items.list(v)'],
+  'a constructor': ['export class Items { constructor(sort) { $; } }', 'new db.Items(v)'],
+  'what a constructor sets': ['export class Items { constructor() { this.list = (sort) => $; } }', 'new db.Items().list(v)'],
+  'what the constructor of a parent sets': ['class Base { constructor(pool) { this.list = (sort) => $; } }\nexport class Items extends Base {}', "new db.Items(new (require('pg').Pool)()).list(v)"],
+  'an object that a constructor makes': [`${OWN}export class Db { constructor() { this.items = new Items(); } }`, 'new db.Db().items.list(v)'],
+  'what a method sets': ['export class Items { open() { this.list = (sort) => $; } }', '(() => { const items = new db.Items(); items.open(); return items.list(v); })()'],
+  'a getter': [`${OWN}export class Db { get items() { return new Items(); } }`, 'new db.Db().items.list(v)'],
+  'a setter': ['export class Items { set order(sort) { $; } }', '(new db.Items().order = v)'],
+  'a static setter': ['export class Items { static set order(sort) { $; } }', '(db.Items.order = v)'],
+  'a method that looks into a private table': ["export class Db { #all = new Map([['list', (sort) => $]]); get(name) { return this.#all.get(name); } }", "new db.Db().get('list')(v)"],
+  'a protected method': ['export class Items { protected list(sort) { return $; } }', 'new (class extends db.Items { all() { return this.list(v); } })().all()'],
+  'a pool of its own': ['export class Items { constructor(private readonly pool: Pool) {}\n  list = (sort: string) => this.$; }', "new db.Items(new (require('pg').Pool)()).list(v)"],
+  'an object that a function fills': ['export const plug = (app) => { app.items = (sort) => $; };', '(() => { const app = {}; db.plug(app); return app.items(v); })()'],
+  'the argument of a callback': [`${OWN}export const open = (run) => run(null, new Items());`, 'db.open((error, items) => items.list(v))'],
+  'a generator': ['export function* all() { yield { list: (sort) => $ }; }', '[...db.all()][0].list(v)'],
+  'an event': ["import { EventEmitter } from 'node:events';\nexport const bus = new EventEmitter();\nbus.on('list', (sort) => $);", "db.bus.emit('list', v)"],
+  'a constructor function': ['function Items() { this.list = (sort) => $; }\nmodule.exports = { Items };', 'new db.Items().list(v)'],
+};
+
+test('whatever a file hands out can be called with a value of a request behind an import that was not found', () => {
+  const caller = (from, call, value) => `const db = require('${from}');\nconst home = require('express').Router();\nhome.get('/', async (req, res) => { res.json(await ${call.replace(/\bv\b/, value)}); });\n`;
+  for (const [name, [text, call]] of Object.entries(HANDED)) {
+    const places = (...more) => {
+      const { sites, problems } = listSqlSites([
+        { path: 'package.json', text: JSON.stringify({ dependencies: { express: '5.1.0', pg: '8.23.1' } }) },
+        { path: 'src/items.ts', text: `import { Pool } from 'pg';\nconst pool = new Pool();\n${text.replace('$', 'pool.query(`SELECT * FROM items ORDER BY ${sort}`)')}\n` },
+        ...more,
+      ]);
+      assert.deepEqual(problems, [], name);
+      return sites.filter((s) => s.file === 'src/items.ts').map((s) => `${s.level} ${s.value}`);
+    };
+    const unseen = { path: 'src/search.js', text: caller('@app/items', call, 'req.query.sort') };
+    for (const known of [{ path: 'src/home.js', text: caller('./items', call, "'name'") }, { path: 'src/job.js', text: `const db = require('./items');\nexports.job = async () => ${call.replace(/\bv\b/, "'name'")};\n` }]) {
+      assert.deepEqual(places(known, unseen), ['check sort'], `${name}, ${known.path}`);
+      assert.deepEqual(places(known).filter((place) => !place.startsWith('low')), [], `${name}, ${known.path} alone`);
+    }
+    assert.deepEqual(places({ path: 'src/home.js', text: caller('./items', call, 'req.query.sort') }), ['first sort'], name);
+  }
+});
+
 test('a file for tests behind a condition of "imports" stays a test', (t) => {
   const files = {
     'package.json': JSON.stringify({ name: 'app', type: 'module', dependencies: { pg: '8.23.1' }, imports: { '#pg': { test: './test/pg.js', default: 'pg' } } }),
