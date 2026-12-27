@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { CALL_SHAPE_MESSAGES, MSG_ESCAPING: ESCAPING } = require('../lib/js-scan.cjs');
 const { UNFIXED_TEXT, analyzeSource } = require('../lib/refactor.cjs');
-const { REPLACED, buildSqlSites, placeNote, siteGroups, siteLine, siteWarnings } = require('../lib/site-findings.cjs');
+const { REPLACED, buildSqlSites, editLine, placeNote, siteGroups, siteLine, siteWarnings } = require('../lib/site-findings.cjs');
 const { APP, MANIFEST } = require('./fixtures/sql-sites/read.cjs');
 const { testLinear } = require('./linear-time.test.cjs');
 
@@ -202,6 +202,39 @@ test('a value that enters two statements is judged for each of them', () => {
   const callers = ['one', 'two'].flatMap((name) => Array.from({ length: 450 }, (_, i) => `app.get('/${name}/${i}', (req) => ${name}(req.session.k${i}));`));
   const crowded = js('a.js', ...POOL, 'const word = (v) => `${v} x`;', "const one = (v) => { const k = word(v); return pool.query(`SELECT a FROM t WHERE a = '${k}'`); };", 'const two = (v) => { const k = word(v); return pool.query(`SELECT a FROM t ORDER BY ${k}`); };', ...callers);
   assert.deepEqual(marked([crowded]), [1, 'edit check a.js:4 v -> a value between quotes', 'open check a.js:4 v -> ORDER BY']);
+});
+
+test('a statement keeps its own findings behind hundreds of callers of another one', () => {
+  const [WORD, ONE, TWO] = ['const word = (v) => `${v} x`;', "const one = (v) => { const k = word(v); return pool.query(`SELECT a FROM t WHERE a = '${k}'`); };", 'const two = (v) => { const k = word(v); return pool.query(`SELECT a FROM t ORDER BY ${k}`); };'];
+  // The levels of the two entries, and what stands at the call that apply can edit.
+  const told = (one, ...callers) => {
+    const { path, text } = js('a.js', ...POOL, WORD, one, TWO, ...callers);
+    const { sqlSites, markAutomaticEdits } = build({ path, text });
+    const [{ line, call }] = analyzeSource(text, path).edits;
+    const candidate = { file: path, line };
+    markAutomaticEdits(new Map([[candidate, call]]));
+    const level = (edit) => sqlSites.sites.filter((s) => s.automaticEdit === edit).map((s) => s.level).join();
+    return [level(true), level(false), / low: /.test(` ${editLine(candidate, plain)}`)];
+  };
+  const crowd = (call, name) => Array.from({ length: 450 }, (_, i) => call(name, i));
+  // Handlers, and functions that nothing calls: their helpers run with unknown arguments before.
+  for (const [call, open, converted] of [
+    [(name, i, value) => `app.get('/${name}${i}', (req) => ${name}(${value ?? `req.session.k${i}`}));`, 'req.session.z', 'Number(req.query.n)'],
+    [(name, i, value) => `exports.${name}${i} = () => ${name}(${value ?? `process.argv[${i}]`});`, 'process.argv[999]', 'Number(process.argv[2])'],
+    [(name, i, value) => `exports.${name}${i} = (x) => ${name}(${value ?? 'x'});`, 'x', 'Number(x)'],
+  ]) {
+    assert.deepEqual(told(ONE, call('one', 'a', converted), ...crowd(call, 'two'), call('one', 'z', open)), ['check', 'check', false], open);
+    assert.deepEqual(told(ONE, call('two', 'a', converted), ...crowd(call, 'one'), call('two', 'z', open)), ['check', 'check', false], open);
+    // Every caller of the one converts its value: the many callers of the other one do not change that.
+    assert.deepEqual(told(ONE, call('one', 'a', converted), ...crowd(call, 'two'), call('one', 'z', converted)), ['low', 'check', true], converted);
+    assert.deepEqual(told(ONE, call('two', 'a', converted), ...crowd(call, 'one'), call('two', 'z', converted)), ['check', 'low', false], converted);
+    if (open !== 'req.session.z') continue;
+    // One call has the value at two kinds of place. A text without a quote is harmless at the first one only.
+    const both = "const one = (v) => { const k = word(v); const m = `x' ORDER BY ${k}`; return pool.query(`SELECT a FROM t WHERE a = '${k}' AND b = '${m}'`); };";
+    const checked = "/^[^']*$/.test(req.session.a) ? req.session.a : ''";
+    assert.deepEqual(told(both, call('one', 'a', checked), ...crowd(call, 'two')), ['low', 'check', false]);
+    assert.deepEqual(told(both, call('one', 'a', checked), ...crowd(call, 'two'), call('one', 'z', open)), ['check', 'check', false]);
+  }
 });
 
 test('the two entries of a divided place name their own calls and the way there', () => {
