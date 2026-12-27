@@ -414,3 +414,36 @@ END $$;`);
   assert.deepEqual(sites.map((s) => [s.level, s.line]), [['check', 3], ['low', 4]]);
   assert.match(sites[0].note, /second minus sign/);
 });
+
+test('two minus signs side by side in a stored function: what refuses or removes them, and what does not', () => {
+  const runs = "EXECUTE 'SELECT * FROM t WHERE a = ' || v || ' AND b = 1';";
+  const entry = (body) => scan(fn('p text, q boolean', `DECLARE v text;\nBEGIN\n ${body}\nEND`)).sites.map((s) => [s.level, s.note]);
+  const refuses = (condition) => `IF ${condition} THEN RAISE EXCEPTION 'x'; END IF; v := p; ${runs}`;
+  const takes = (value) => `v := ${value}; ${runs}`;
+  const class_ = "p !~ '^[0-9-]+$'";
+  const digits = "regexp_replace(p, '[^0-9-]', '', 'g')";
+  for (const body of [
+    refuses(`${class_} OR p LIKE '%--%'`), refuses(`p LIKE '%--%' OR ${class_}`), refuses("NOT (p ~ '^[0-9-]+$' AND p NOT LIKE '%--%')"), refuses(`${class_} OR p ~ '--'`), refuses("p !~ '^(?!.*--)[0-9-]+$'"),
+    refuses(`${class_} OR position('--' in p) > 0`), refuses(`${class_} OR position('--' IN p) <> 0`), refuses(`${class_} OR strpos(p, '--') > 0`), refuses(`${class_} OR strpos(p, '--') >= 1`), refuses(`${class_} OR NOT strpos(p, '--') = 0`),
+    `IF ${class_} THEN RETURN; END IF; ${refuses("p LIKE '%--%'")}`,
+    `IF ${class_} THEN RETURN; ELSIF p LIKE '%--%' THEN RETURN; ELSE v := p; ${runs} END IF;`,
+    `IF p ~ '^[0-9-]+$' AND p NOT LIKE '%--%' THEN v := p; ${runs} END IF;`,
+    `v := ${digits}; IF v LIKE '%--%' THEN RAISE EXCEPTION 'x'; END IF; ${runs}`,
+    takes(`replace(${digits}, '-', '')`), takes(`replace(${digits}, '--', '')`), takes(`regexp_replace(${digits}, '--', '', 'g')`), takes(`regexp_replace(${digits}, '-+', '-', 'g')`), takes(`regexp_replace(${digits}, '(?!^)-', '', 'g')`),
+    takes("regexp_replace(p, '[^0-9]+', '-', 'g')"), takes(`split_part(${digits}, '-', 1)`), takes(`split_part(${digits}, '--', 1)`),
+  ]) assert.deepEqual(entry(body).map(([level]) => level), ['low'], body);
+  for (const body of [
+    refuses(class_), refuses(`${class_} OR p LIKE '%---%'`), refuses(`${class_} OR p LIKE '--%'`), refuses(`${class_} OR p LIKE '%-_-%'`), refuses(`${class_} OR p NOT LIKE '%--%'`),
+    refuses(`${class_} OR position('--' in p) > 1`), refuses(`${class_} OR position('--' in p) = 1`), refuses(`${class_} OR position(p in '--') > 0`),
+    `IF ${class_} THEN RETURN; END IF; IF q THEN IF p LIKE '%--%' THEN RETURN; END IF; END IF; v := p; ${runs}`,
+    takes(digits), takes("regexp_replace(p, '[^0-9]', '-', 'g')"), takes(`replace(${digits}, '--', '-')`), takes(`replace(${digits}, '---', '')`), takes(`regexp_replace(${digits}, '-+', '-')`),
+    takes("replace(regexp_replace(p, '[^0-9.]', '', 'g'), '.', '-')"), takes("split_part(regexp_replace(p, '[^0-9,-]', '', 'g'), ',', 1)"),
+    takes("replace(regexp_replace(regexp_replace(p, '[^0-9.-]', '', 'g'), '-+', '-', 'g'), '.', '')"),
+  ]) {
+    const [[level, note], ...more] = entry(body);
+    assert.deepEqual([level, more], ['check', []], body);
+    assert.match(note, /can hold a comment sign/, body);
+  }
+  // The test for the signs alone says nothing about quotes and words.
+  assert.match(entry(refuses("p LIKE '%--%'"))[0][1], /is refused when it holds "--", but the value is not limited to a name or a number/);
+});
