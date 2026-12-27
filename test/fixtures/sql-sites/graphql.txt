@@ -158,6 +158,51 @@ export class ItemsResolver {
 import { Pool } from 'pg';
 export const pool = new Pool();
 
+=== the type of an argument is an enum or a scalar of another package
+--- src/items.resolver.ts
+import { Resolver, Query, Arg, registerEnumType } from 'type-graphql';
+import { GraphQLUUID, GraphQLJSON } from 'graphql-scalars';
+import { SortOrder } from '@prisma/client';
+import { Column } from './column';
+import { pool } from './db';
+registerEnumType(SortOrder, { name: 'SortOrder' });
+registerEnumType(Column, { name: 'Column' });
+@Resolver()
+export class ItemsResolver {
+  @Query(() => [String])
+  async items(@Arg('id', () => GraphQLUUID) id: string, @Arg('column', () => Column) column: Column, @Arg('order', () => SortOrder, { nullable: true }) order: SortOrder) {
+    return (await pool.query(`SELECT * FROM t WHERE id = '${id}' //> check | id | a value between quotes
+      ORDER BY ${column} //> low | column | ORDER BY
+      ${order}`)).rows; //> check | order | ORDER BY
+  }
+  @Query(() => [String])
+  async more(@Arg('filter', () => GraphQLJSON) filter: string, @Arg('text', () => String) text: string, @Arg('orders', () => [SortOrder]) orders: SortOrder[]) {
+    return (await pool.query(`SELECT * FROM t WHERE ${filter} //> first | filter | a whole condition
+      AND a = '${text}' //> first | text | a value between quotes
+      ORDER BY id ${orders[0]}`)).rows; //> check | orders[0] | ORDER BY
+  }
+}
+--- src/nest.resolver.ts
+import { Resolver, Query, Args, ArgsType, Field } from '@nestjs/graphql';
+import { SortOrder } from '@prisma/client';
+import { pool } from './db';
+@ArgsType()
+export class ListArgs { @Field(() => SortOrder) order: SortOrder; @Field() column: string; }
+@Resolver()
+export class NestResolver {
+  @Query(() => [String])
+  async items(@Args('order', { type: () => SortOrder }) order: SortOrder, @Args() list: ListArgs) {
+    return (await pool.query(`SELECT * FROM t ORDER BY a ${order}, //> check | order | ORDER BY
+      ${list.column} //> first | list.column | ORDER BY
+      ${list.order}`)).rows; //> check | list.order | ORDER BY
+  }
+}
+--- src/column.ts
+export enum Column { NAME = 'name', PRICE = 'price' }
+--- src/db.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
 === a table of functions with the same names, without GraphQL
 --- src/a.js
 const pool = new (require('pg').Pool)();
