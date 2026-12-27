@@ -927,3 +927,24 @@ app.get('/b', async (req, res) => {
   for (const key of Object.keys(req.query)) if (/^\w+$/.test(key)) query[key] = req.query[key];
   res.json(await pool.query(`SELECT * FROM t WHERE kind = '${query.kind}'`)); //> first | query.kind | a value between quotes
 });
+
+=== what a function says that hands back Promise.resolve() or Promise.reject() is known behind an await
+--- src/app.js
+%app
+const OK = ['name', 'price'];
+const sortOf = (v) => (OK.includes(v) ? Promise.resolve(v) : Promise.reject(new Error('x')));
+const isOk = (v) => Promise.resolve(OK.includes(v));
+app.get('/a', async (req, res) => {
+  const s = await sortOf(req.query.s);
+  await pool.query(`SELECT * FROM t ORDER BY ${s}`); //> low | s | ORDER BY
+  if (!(await isOk(req.query.t))) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.t}`); //> low | req.query.t | ORDER BY
+});
+app.get('/b', async (req, res) => {
+  sortOf(req.query.s);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+  if (!isOk(req.query.t)) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.t}`); //> first | req.query.t | ORDER BY
+  const u = await sortOf(req.query.u).catch(() => req.query.u);
+  await pool.query(`SELECT * FROM t ORDER BY ${u}`); //> first | u | ORDER BY
+});

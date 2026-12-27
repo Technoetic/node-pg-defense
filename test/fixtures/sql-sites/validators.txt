@@ -589,3 +589,88 @@ const resolvers = {
   },
 };
 module.exports = new ApolloServer({ typeDefs, resolvers });
+
+=== express-validator does not look at what the promise of a custom check holds
+--- src/app.js
+%app
+const { query, validationResult, checkSchema } = require('express-validator');
+const knex = require('knex')({ client: 'pg' });
+const OK = ['name', 'price'];
+const validate = (req, res, next) => { if (!validationResult(req).isEmpty()) return res.status(422).end(); next(); };
+app.get('/a', query('s').custom(async (v) => OK.includes(v)), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/b', query('s').custom(async (v) => { if (!OK.includes(v)) return false; return true; }), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/c', query('s').custom((v) => Promise.resolve(/^\w+$/.test(v))), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/d', query('s').custom((v) => { if (!OK.includes(v)) return Promise.resolve(false); return true; }), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/e', query('s').custom((v) => new Promise((resolve) => { resolve(OK.includes(v)); })), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/f', checkSchema({ s: { in: ['query'], custom: { options: async (v) => OK.includes(v) } } }), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/g', query('s').custom(async (v) => {
+  const { rows } = await pool.query('SELECT name FROM cols');
+  return rows.map((x) => x.name).includes(v);
+}), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/h', query('s').custom((v) => pool.query('SELECT name FROM cols').then(({ rows }) => rows.some((x) => x.name === v) && OK.includes(v))), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/i', query('s').custom((v) => knex('cols').select('name').then(() => OK.includes(v))), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+
+=== express-validator: a custom check that throws or whose promise is rejected
+--- src/app.js
+%app
+const { query, validationResult, checkSchema } = require('express-validator');
+const knex = require('knex')({ client: 'pg' });
+const OK = ['name', 'price'];
+const validate = (req, res, next) => { if (!validationResult(req).isEmpty()) return res.status(422).end(); next(); };
+app.get('/a', query('s').custom(async (v) => { if (!OK.includes(v)) throw new Error('x'); }), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/b', query('s').custom((v) => { if (!OK.includes(v)) return Promise.reject(new Error('x')); return true; }), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/c', query('s').custom((v) => (OK.includes(v) ? Promise.resolve() : Promise.reject('x'))), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/d', query('s').custom((v) => pool.query('SELECT 1').then(() => { if (!OK.includes(v)) return Promise.reject('x'); })), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/e', checkSchema({ s: { in: ['query'], custom: { options: async (v) => { if (!OK.includes(v)) throw new Error('x'); return true; } } } }), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/f', query('s').custom((v) => OK.includes(v)), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/g', query('s').custom((v) => knex('cols').select('name').then(() => { if (!OK.includes(v)) throw new Error('x'); })), validate, (req) => {
+  pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+
+=== zod and yup look at what the promise of a check holds
+--- src/app.js
+%app
+const { z } = require('zod');
+const yup = require('yup');
+const OK = ['name', 'price'];
+const Z = z.object({ s: z.string().refine(async (v) => OK.includes(v)), t: z.string().refine((v) => Promise.resolve(OK.includes(v))) });
+const Y = yup.object({ s: yup.string().test('a', 'b', async (v) => OK.includes(v)) });
+app.get('/z', async (req, res) => {
+  const { s, t } = await Z.parseAsync(req.query);
+  await pool.query(`SELECT * FROM t ORDER BY ${s}`); //> low | s | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${t}`); //> low | t | ORDER BY
+});
+app.get('/y', async (req, res) => {
+  const { s } = await Y.validate(req.query);
+  await pool.query(`SELECT * FROM t ORDER BY ${s}`); //> low | s | ORDER BY
+});
