@@ -60,6 +60,28 @@ test('which files an import can mean that was not found', () => {
   assert.deepEqual(meant("import x from '#data';", { dependencies: { pg: '8' }, imports: { '#data': { default: 'pg' } } }), []);
 });
 
+test('the parser says whether the words of an import in a file are one', () => {
+  const lost = (text, file = 'src/a.ts') => new Project([{ path: 'src/items.js', text: '' }, { path: file, text }]).mayBeLost('src/items.js') !== null;
+  for (const text of [
+    "import { a } from '@db';", "export { a } from '@db';", "export * from '@db';", "import '@db';", "if (b) import('@db').then(c);", "const { a } = require('@db');", "import a = require('@db');",
+    "export type Id = string\nimport { items } from '@db'\n", "import type { Row } from './row'\nimport { items } from '@db'\n",
+    "const a = \"select substring(b from '@db')\";\nconst { c } = require('@db');",
+    "import { a } from '@db';\nthis is no code ((;", // cannot be read
+  ]) assert.equal(lost(text), true, text);
+  for (const text of [
+    "const a = \"select substring(b from '@(.*)$') from c\";", "const a = `select substring(b from '#(\\\\w+)') from c`;", "throw new Error('cut the text from \"@\" to the end');",
+    "/*\nimport { a } from '@db';\n*/", "const a = 1; // was: import { a } from '@db';", "const a = 1; /* const { a } = require('@db'); */", "/** @type {import('@db').Handler} */\nconst a = 1;",
+    "type Row = import('@db').Row;", "let a: typeof import('@db');", "import type { Row } from '@db';", "export type * from '@db';", "import type a = require('@db');",
+  ]) assert.equal(lost(text), false, text);
+  assert.equal(lost('const a = <p>text from "@" to the end</p>;', 'src/a.jsx'), false);
+  // Without an end to what it may cost: a file that is not parsed counts as one with the import.
+  const text = "const a = 'the text from \"@\" to the end';\n";
+  assert.equal(lost(text + `// ${'x'.repeat(1024 * 1024)}`), true);
+  const slow = new Project([{ path: 'src/items.js', text: '' }, { path: 'src/a.js', text }]);
+  slow.within = () => { throw Object.assign(new Error('late'), { code: 'ERR_SCRIPT_EXECUTION_TIMEOUT' }); };
+  assert.equal(slow.mayBeLost('src/items.js'), 'src/a.js');
+});
+
 test('targets of "imports" in package.json that name no file, or not one', () => {
   const read = (imports, text = JSON.stringify({ imports })) => new Project([{ path: 'package.json', text }, { path: 'src/db.js', text: '' }, { path: 'src/other.js', text: '' }]).resolve('src/a.js', '#data');
   for (const imports of [null, 'text', 5, [], ['./src/db.js'], { '#data': null }, { '#data': 5 }, { '#data': {} }, { '#data': '../src/db.js' }, { data: './src/db.js' }]) assert.equal(read(imports), null);

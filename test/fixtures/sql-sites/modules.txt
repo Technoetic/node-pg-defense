@@ -561,6 +561,34 @@ import express from 'express';
 import { check, list } from './handlers.js';
 express().get('/', check, list);
 
+=== words that look like an import in a text, a comment or a type
+--- src/items.ts
+import { Pool } from 'pg';
+const pool = new Pool();
+/** @param {import('@types').Sort} sort */
+export const items = (sort: string) => pool.query(`SELECT * FROM items ORDER BY ${sort}`);
+--- src/stats.ts
+import { Pool } from 'pg';
+const pool = new Pool();
+export const domains = () => pool.query("select substring(email from '@(.*)$') as domain, count(*) from users group by 1");
+export const tags = () => pool.query(`
+  select substring(body from '#(\\w+)') as tag from posts where body is distinct from ''`);
+export const local = (email: string) => {
+  if (!email.includes('@')) throw new Error('cut the text from "@" to the end');
+  return email.split('@')[0];
+};
+--- src/home.ts
+import express from 'express';
+/*
+import { items } from '@db';
+*/
+import { items } from './items'; // was: import { items } from '#db';
+import { domains, tags, local } from './stats';
+type Row = import('@types').Row;
+type Module = typeof import('~');
+export const home = express.Router();
+home.get('/', async (req, res) => { res.json([(await items('name')).rows as Row[], await domains(), await tags(), local('a@b')]); });
+
 === a star in "imports" that stands for the modules of a package leads to no file
 --- package.json
 { "name": "app", "type": "module", "dependencies": { "pg": "8.23.1", "express": "5.1.0", "some-tools": "1.0.0" },
