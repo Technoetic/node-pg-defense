@@ -34,6 +34,8 @@ const CASES = [
   ['= ANY with RETURN', fn('p_a text', "BEGIN\n IF NOT (p_a = ANY (ARRAY['a','b'])) THEN RETURN; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || p_a;\nEND"), []],
   ['a pattern with both anchors', fn('p_a text', "BEGIN\n IF p_a !~ '^[a-z_]+$' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || p_a;\nEND"), []],
   ['a pattern without the end anchor', fn('p_a text', "BEGIN\n IF p_a !~ '^[a-z_]+' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || p_a;\nEND"), ['f 0']],
+  ['a quote that is taken out wherever it stands', execute('p_a text', "'SELECT * FROM t WHERE a = ''' || regexp_replace(p_a, '''', '', 'g') || ''''"), []],
+  ['a quote that is taken out behind other characters', execute('p_a text', "'SELECT * FROM t WHERE a = ''' || regexp_replace(p_a, '(?<!x)''', '', 'g') || ''''"), ['f 0']],
   ['alternatives inside the anchors', fn('p_a text', "BEGIN\n IF p_a !~ '^(asc|desc)$' THEN RAISE EXCEPTION 'x'; END IF;\n EXECUTE 'SELECT 1 ORDER BY ' || p_a;\nEND"), []],
   ['alternatives with one anchor each', fn('p_a text', "BEGIN\n IF p_a !~ '^asc|desc$' THEN RAISE EXCEPTION 'x'; END IF;\n EXECUTE 'SELECT 1 ORDER BY ' || p_a;\nEND"), ['f 0']],
   ['a column that must exist', fn('p_a text', "BEGIN\n IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 't' AND column_name = p_a) THEN RAISE EXCEPTION 'x'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t ORDER BY ' || p_a;\nEND"), []],

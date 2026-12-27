@@ -196,6 +196,28 @@ test('two minus signs side by side: what replace() leaves of them is what is sai
   assert.equal(T.signsLeft('(?<=.)-', 'gs', '', mask | T.charsOf('\n')).one, true);
 });
 
+test('a character is gone when a pattern finds it wherever it stands, not when it looks at what stands around it', () => {
+  const chars = "'\\x5A#";
+  const texts = [''];
+  for (let i = 0; texts[i].length < 4; i++) for (const c of chars) texts.push(texts[i] + c);
+  const inNone = (list) => [...chars].filter((c) => !list.some((t) => t.includes(c)));
+  const saidOf = (mask) => [...chars].filter((c) => !T.has(mask, c));
+  // What is said about a text without a match, and about a text from which all matches were taken.
+  for (const [source, flags] of [["'", ''], ["['\\\\]", ''], ["'|\\\\", ''], ["(')", ''], ["(?:'|\\\\)", ''], ["'+", ''], ['[^x5]', ''], ['\\W', ''],
+    ['\\p{P}', 'u'], ["[\\p{P}x]", 'u'], ['\\P{L}', 'u'], ['[^\\p{L}]', 'u'], ['[^\\p{L}\\p{N}]', 'u'], ['\\p{Lu}', 'u'], ['\\p{Emoji}', 'u'], ['[^\\p{Emoji}]', 'u'], ['\\p{Script=Hangul}', 'u'], ['\\p{P}', '']]) {
+    const said = T.describePattern(source, flags).none;
+    assert.deepEqual(said ? saidOf(said.mask) : [], inNone(texts.filter((t) => !new RegExp(source, flags).test(t))), `${source} ${flags}`);
+    assert.deepEqual(saidOf(T.ALL & ~(T.removedByReplace(source, `${flags}g`) ?? 0n)), inNone(texts.map((t) => t.replace(new RegExp(source, `${flags}g`), ''))), `${source} ${flags}g`);
+  }
+  // \' is not found here, and it ends a text between quotes.
+  for (const source of ["(?<!\\\\)'", "(?:(?<!\\\\)')", "(?<!\\\\)(?:')", "'(?=5)", "(?:')(?=5)", "'(?!5)", "(?=')'(?=x)", "\\b'", "'\\B", "'{2}", "'x", "^'", "'$"]) {
+    assert.ok(texts.some((t) => t.includes("'") && !new RegExp(source).test(t)), source);
+    assert.deepEqual([T.describePattern(source).none, T.removedByReplace(source, 'g')], [null, null], source);
+  }
+  // Names that Node.js does not know say nothing, inside [^...] as well.
+  assert.deepEqual([T.describePattern('\\p{Nothing}', 'u').none, T.removedByReplace('[^\\p{Nothing}]', 'gu'), T.describePattern('^[^\\p{Nothing}]+$', 'u').match.mask], [null, null, T.ALL]);
+});
+
 test('the name of a place is found fast in a crafted text', () => {
   const tail = 'SELECT 1 WHERE a = (b ON INDEX ('.repeat(40).slice(-400);
   const started = Date.now();
