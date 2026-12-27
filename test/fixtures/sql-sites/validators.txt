@@ -1243,3 +1243,77 @@ app.get('/c', (req, res) => {
   if (quoted(s, req.path)) return res.end();
   pool.query(`SELECT * FROM t WHERE a = '${s}'`); //> low | s | a value between quotes
 });
+
+=== a helper that runs the chains and is called by several routes
+--- app.js
+%app
+const { query, validationResult } = require('express-validator');
+const OK = ['name', 'price'];
+const rules = [query('id').isInt(), query('sort').isIn(OK), query('dir').isIn(['asc', 'desc'])];
+const runAll = async (req) => {
+  await Promise.all(rules.map((rule) => rule.run(req)));
+  return validationResult(req);
+};
+app.get('/1', async (req, res) => {
+  if (!(await runAll(req)).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/2', async (req, res) => {
+  if (!(await runAll(req)).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/3', async (req, res) => {
+  if (!(await runAll(req)).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/4', async (req, res) => {
+  if (!(await runAll(req)).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/5', async (req, res) => {
+  if (!validationResult(req).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/6', async (req, res) => {
+  if ((await runAll(req)).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+
+=== a helper only runs the chains, and each of several routes asks for the result
+--- app.js
+%app
+const { query, validationResult } = require('express-validator');
+const OK = ['name', 'price'];
+const rules = [query('id').isInt(), query('sort').isIn(OK), query('dir').isIn(['asc', 'desc'])];
+const runAll = async (req) => {
+  await Promise.all(rules.map((rule) => rule.run(req)));
+};
+app.get('/1', async (req, res) => {
+  await runAll(req);
+  if (!validationResult(req).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/2', async (req, res) => {
+  await runAll(req);
+  if (!validationResult(req).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/3', async (req, res) => {
+  await runAll(req);
+  if (!validationResult(req).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/4', async (req, res) => {
+  await runAll(req);
+  if (!validationResult(req).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/5', async (req, res) => {
+  runAll(req);
+  if (!validationResult(req).isEmpty()) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/6', async (req, res) => {
+  await runAll(req);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
