@@ -158,6 +158,54 @@ app.get('/b', async (req, res) => {
   res.json(await pool.query(`SELECT * FROM t ORDER BY ${s}`)); //> first | s | ORDER BY
 });
 
+=== zod and joi: the values of a record with a default are checked like those of the record
+--- src/app.js
+%app
+const { z } = require('zod');
+const Joi = require('joi');
+const By = z.record(z.enum(['name', 'price']), z.enum(['asc', 'desc']));
+const A = z.object({ by: By.optional() });
+const B = z.object({ by: By.default({}), n: z.record(z.string(), z.number()).default({}) });
+const C = Joi.object({ by: Joi.object().pattern(Joi.string().valid('name'), Joi.string().valid('asc', 'desc')).default({}) });
+app.post('/a', async (req, res) => {
+  const { by } = A.parse(req.body);
+  const list = Object.entries(by ?? {}).map(([col, dir]) => `${col} ${dir}`); //> low | col | ORDER BY ;; low | dir | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${list.join(', ') || 'name'}`);
+});
+app.post('/b', async (req, res) => {
+  const { by, n } = B.parse(req.body);
+  const list = Object.entries(by).map(([col, dir]) => `${col} ${dir}`); //> low | col | ORDER BY ;; low | dir | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${list.join(', ') || 'name'}`);
+  await pool.query(`SELECT * FROM t WHERE id IN (${Object.values(n).join(', ')})`); //> low | Object.values(n) | an IN list
+});
+app.post('/c', async (req, res) => {
+  const { value, error } = C.validate(req.body);
+  if (error) return res.end();
+  const list = Object.entries(value.by).map(([col, dir]) => `${col} ${dir}`); //> low | col | ORDER BY ;; low | dir | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${list.join(', ') || 'name'}`);
+});
+
+=== zod: the values of a record with a default that nothing limits
+--- src/app.js
+%app
+const { z } = require('zod');
+const A = z.object({ by: z.record(z.enum(['name', 'price']), z.string()).default({}) });
+const B = z.object({ by: z.record(z.string(), z.string()).optional() });
+app.post('/a', async (req, res) => {
+  const { by } = A.parse(req.body);
+  const list = Object.entries(by).map(([col, dir]) => `${col} ${dir}`); //> low | col | ORDER BY ;; first | dir | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${list.join(', ') || 'name'}`);
+});
+app.post('/b', async (req, res) => {
+  const { by } = B.parse(req.body);
+  const list = Object.entries(by ?? {}).map(([col, dir]) => `${col} ${dir}`); //> first | col | ORDER BY ;; first | dir | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${list.join(', ') || 'name'}`);
+});
+app.post('/c', async (req, res) => {
+  const { by } = req.body;
+  await pool.query(`SELECT * FROM t WHERE id IN (${Object.values(by ?? {}).join(', ')})`); //> first | Object.values(by ?? {...}) | an IN list
+});
+
 === class-validator: a check of the package that depends on another field of the object
 --- src/app.ts
 %app
