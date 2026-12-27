@@ -284,6 +284,22 @@ test('the note of a value that can hold a comment sign says whether it cuts some
   assert.deepEqual(notes(test, ''), [['check', 'must match /^[0-9-]+$/, but the value can hold a comment sign (--), though nothing stands behind it on this line']]);
 });
 
+test('the note of a value that a chain of express-validator has not checked says why', () => {
+  const notes = (...lines) => run(js('a.js', "const { query, body, validationResult } = require('express-validator');", APP, "const sort = query('sort').isIn(['name', 'price']);",
+    "app.post('/', async (req, res) => {", ...lines, '});')).sites.map((s) => [s.level, s.note]);
+  const behind = ['if (!validationResult(req).isEmpty()) return res.status(400).end();', 'await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`);'];
+  const waits = 'the promise of run() is not awaited, so its check has not looked at the value yet';
+  const partly = 'run() stands under a condition, so this value can get here without the check';
+  assert.deepEqual(notes('sort.run(req);', ...behind), [['first', waits]]);
+  assert.deepEqual(notes('if (req.query.view) sort.run(req);', ...behind), [['first', waits]]);
+  for (const line of ['if (req.query.view) await sort.run(req);', 'req.query.view && await sort.run(req);', "await (req.query.view ? sort : query('id').isInt()).run(req);",
+    'const list = []; if (req.query.view) list.push(sort); await Promise.all(list.map((c) => c.run(req)));']) assert.deepEqual(notes(line, ...behind), [['first', partly]], line);
+  assert.deepEqual(notes("if (req.query.view) await body('id').toInt().run(req);", 'await pool.query(`SELECT * FROM t WHERE id = ${req.body.id}`);'),
+    [['first', 'run() stands under a condition, so this value can get here without the conversion']]);
+  // Another check decides as before, and its reason is the one that is shown.
+  assert.deepEqual(notes('if (req.query.view) await sort.run(req);', "if (!/^[a-z]+$/.test(req.query.sort)) return res.end();", ...behind).map(([level]) => level), ['low']);
+});
+
 test('a comment sign in a part of a statement that a library completes, and in an argument of a database function', () => {
   const clean = "req.query.a.replace(/[^\\d.-]/g, '')";
   const list = (...files) => run(...files).sites.map((s) => [s.level, s.file, s.value]);

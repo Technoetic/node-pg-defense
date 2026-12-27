@@ -213,6 +213,58 @@ app.post('/', async (req, res) => {
   await pool.query(`SELECT * FROM t ORDER BY ${req.body.s}`); //> first | req.body.s | ORDER BY
 });
 
+=== a field is checked when the request has it
+--- a.js
+%app
+const _ = require('lodash');
+const OK = ['a', 'b'];
+app.get('/1', async (req, res) => {
+  if (Object.hasOwn(req.query, 's') && !OK.includes(req.query.s)) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.post('/2', async (req, res) => {
+  if (req.body.hasOwnProperty('s')) { if (!OK.includes(req.body.s)) return res.end(); }
+  await pool.query(`SELECT * FROM t ORDER BY ${req.body.s}, ${req.body.d}`); //> low | req.body.s | ORDER BY ;; first | req.body.d | ORDER BY
+});
+app.get('/3', async (req, res) => {
+  if (req.query.s && req.query.s.length) { if (!OK.includes(req.query.s)) return res.end(); }
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/4', async (req, res) => {
+  if (Object.hasOwn(req.query, 'd') && !OK.includes(req.query.s)) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/5', async (req, res) => {
+  const { name } = req.query;
+  if (Object.hasOwn(req.query, name) && !OK.includes(req.query[name])) return res.end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query[name]}, ${name}`); //> low | req.query[name] | ORDER BY ;; first | name | ORDER BY
+});
+app.post('/6', async (req, res) => {
+  if (Object.hasOwn(req.body, 's') && !OK.includes(req.body.s)) return res.end();
+  _.defaults(req.body, req.query);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.body.s}`); //> first | req.body.s | ORDER BY
+});
+
+=== a check that is called only when there is one
+--- a.js
+%app
+const OK = ['a', 'b'];
+const check = (s) => { if (!OK.includes(s)) throw new Error('unknown column'); };
+app.get('/1', async (req, res) => {
+  const look = req.query.strict ? check : undefined;
+  look?.(req.query.s);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/2', async (req, res) => {
+  const look = req.query.s ? check : undefined;
+  look?.(req.query.s);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/3', async (req, res) => {
+  check?.(req.query.s);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+
 === a write into an object of the program after its field was checked
 --- a.js
 %app
