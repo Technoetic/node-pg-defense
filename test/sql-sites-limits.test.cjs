@@ -181,6 +181,17 @@ test('a function whose first run is dearer than the share of one function runs a
   assert.deepEqual(out.sites.map((s) => [s.level, s.value, s.source]), [['first', 'args.name', 'req.body.name']]);
 });
 
+test('a loop that only waits for each of its names does not cost more with more names', () => {
+  const [few, many] = [3, 12].map((n) => {
+    const names = Array.from({ length: n }, (_, i) => `'n${i}'`).join(', ');
+    const out = run(js(`${APP}\nasync function count(by, q) {\n${LONG('by')}return pool.query('SELECT ' + by + ' FROM t WHERE a = ' + q.id);\n}\napp.get('/x', async (req, res) => {\nconst out = {};\nfor (const name of [${names}]) out[name] = await count(name, req.query);\nres.json(out);\n});\n`));
+    assert.ok(levels(out).includes('first'));
+    assert.deepEqual(out.problems, []);
+    return out.stats.steps;
+  });
+  assert.ok(many < few * 1.3, `${few} and ${many} steps`);
+});
+
 test('small budgets end in problems, never in an exception', () => {
   const file = GROWING['handlers in one file'](300);
   for (const limits of [{ steps: 0 }, { steps: 1 }, { steps: 50 }, { rootSteps: 0 }, { rootSteps: 1 }, { rootSteps: 5 }, { steps: 200, rootSteps: 10 }]) {
