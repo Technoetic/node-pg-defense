@@ -139,6 +139,20 @@ test('the text on both sides of a place says whether a value, a name, an operato
   }
 });
 
+test('two minus signs side by side: what is said about a pattern is what its matches show', () => {
+  const texts = [''];
+  for (let i = 0; texts[i].length < 6; i++) for (const c of '5-a') texts.push(texts[i] + c);
+  const patterns = [
+    '^[\\d-]+$', '^[a-z\\d-]*$', '^-*\\d+$', '^(\\d|-)+$', '^\\d*-?-?\\d*$', '^(-\\d?)+$', '^\\d+-{2}\\d$', '^(5-|-5)+$', '^(?:(5-)|(-5)){2}$', '^-(5|-)$', '^5(-a?)*$',
+    '^-?\\d+$', '^[-+]?\\d*$', '^\\d-\\d-\\d$', '^\\d+(-\\d+)*$', '^(-?\\d+a?)+$', '^(\\d-?)+$', '^5(-[5a]+)*$', '^(-|5)$', '^[^-]+$', '^(5|a)-?$', '^(?:-5|a)-?5$', '^5(?:5|-(?=5))*$', '^5(?:5|-(?!-))*$',
+  ];
+  for (const source of patterns) {
+    const found = texts.filter((t) => new RegExp(source).test(t));
+    assert.equal(T.describePattern(source).match.dash, found.some((t) => t.includes('--')), source);
+    assert.equal(T.describePattern(source).match.single, !found.some((t) => /-.*-/.test(t)), source);
+  }
+});
+
 test('the name of a place is found fast in a crafted text', () => {
   const tail = 'SELECT 1 WHERE a = (b ON INDEX ('.repeat(40).slice(-400);
   const started = Date.now();
@@ -194,6 +208,26 @@ test('the reason of a parameter does not say where its callers are', () => {
   const list = (...given) => run(books, app(...given)).sites.map((s) => [s.level, s.file, s.reason]);
   assert.deepEqual(list('(_, { genre }, context) => context.books.byGenre(genre)', '{ books }'), [['check', 'books.js', 'is a parameter, and no caller was found']]);
   assert.deepEqual(list('(_, { genre }) => books.byGenre(genre)', '{}'), [['first', 'books.js', 'comes from the request']]);
+});
+
+test('the note of a value that can hold a comment sign says whether it cuts something off', () => {
+  const notes = (check, behind) => run(js('a.js', APP, "app.get('/:id', async (req, res) => {", `  const { id } = req.params;`, `  ${check}`, '  await pool.query(`SELECT * FROM t WHERE a = ${id}' + behind + '`);', '});')).sites.map((s) => [s.level, s.note]);
+  const test = 'if (!/^[0-9-]+$/.test(id)) return res.end();';
+  assert.deepEqual(notes(test, ' AND b = 1'), [['first', 'must match /^[0-9-]+$/, but the value can hold a comment sign (--)']]);
+  assert.deepEqual(notes(test, ''), [['check', 'must match /^[0-9-]+$/, but the value can hold a comment sign (--), though nothing stands behind it on this line']]);
+});
+
+test('a comment sign in a part of a statement that a library completes, and in an argument of a database function', () => {
+  const clean = "req.query.a.replace(/[^\\d.-]/g, '')";
+  const list = (...files) => run(...files).sites.map((s) => [s.level, s.file, s.value]);
+  assert.deepEqual(list(js('a.js', "const app = require('express')();", "const knex = require('knex')({ client: 'pg' });", `app.get('/', async (req, res) => res.json(await knex('t').whereRaw('a = ' + ${clean}).where({ owner: 7 })));`)), [['first', 'a.js', 'req.query.a.replace(...)']]);
+  const body = (behind) => ({ path: 'f.sql', text: `CREATE FUNCTION f(p text) RETURNS SETOF t LANGUAGE plpgsql AS $$\nBEGIN\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || regexp_replace(p, '[^0-9.-]', '', 'g')${behind};\nEND $$;` });
+  const call = (value) => js('a.js', APP, `app.get('/', async (req, res) => res.json(await pool.query('SELECT * FROM f($1)', [${value}])));`);
+  assert.deepEqual(list(body(" || ' AND b = 1'"), call('req.query.a')), [['first', 'a.js', 'req.query.a']]);
+  assert.deepEqual(list(body(''), call('req.query.a')), [['check', 'f.sql', 'p']]);
+  const open = { path: 'f.sql', text: "CREATE FUNCTION f(p text) RETURNS SETOF t LANGUAGE plpgsql AS $$\nBEGIN\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || p || ' AND b = 1';\nEND $$;" };
+  assert.deepEqual(list(open, call(clean)), [['first', 'a.js', 'req.query.a.replace(...)']]);
+  assert.deepEqual(list(open, call('Number(req.query.a)')).map(([level]) => level), ['low', 'low']);
 });
 
 test('a schema that is given to a package that was not read', () => {
