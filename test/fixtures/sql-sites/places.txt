@@ -130,6 +130,18 @@ app.get('/:tenant/:table', async (req, res) => {
   res.end();
 });
 
+=== a schema and a table that are made when they are not there yet
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const { a, b } = req.body;
+  await pool.query(`CREATE SCHEMA IF NOT EXISTS ${a}`); //> first | a | a table or schema name
+  if (!/^\w+$/.test(b)) return res.end();
+  await pool.query(`CREATE SCHEMA IF NOT EXISTS ${b}`); //> low | b | a table or schema name
+  await pool.query(`CREATE TABLE IF NOT EXISTS ${b}.t (id int)`); //> low | b | a table or schema name
+  res.end();
+});
+
 === JSON path
 --- a.js
 %app

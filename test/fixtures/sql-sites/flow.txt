@@ -198,6 +198,51 @@ app.get('/', async (req, res) => {
   res.json(await pool.query('SELECT * FROM t WHERE owner = $1', [user.name]));
 });
 
+=== a column that is only named like a column or a table is read back from a table of the app
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { rows: [view] } = await pool.query('SELECT sort_column, "sortColumn", table_name, timetable, vegetable FROM saved_view WHERE id = $1', [req.query.id]);
+  await pool.query(`SELECT * FROM t ORDER BY ${view.sort_column}`); //> first | view.sort_column | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY "${view.sortColumn}"`); //> first | view.sortColumn | a quoted name
+  await pool.query(`SELECT * FROM t ORDER BY ${view.table_name}.id`); //> first | view.table_name | ORDER BY
+  await pool.query(`SELECT * FROM t WHERE a = '${view.timetable}' OR a = '${view.vegetable}'`); //> first | view.timetable | a value between quotes ;; first | view.vegetable | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE kind = '${view.table_name}'`); //> first | view.table_name | a value between quotes
+  await pool.query(`SELECT * FROM ${view.timetable}`); //> first | view.timetable | a table or schema name
+  res.end();
+});
+
+=== the name of a table or a schema is read back from a table of the app and stands at its place
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { rows: [tenant] } = await pool.query('SELECT schema_name, "schemaName", tenant_table FROM tenant WHERE id = $1', [req.query.id]);
+  await pool.query(`SET search_path TO ${tenant.schema_name}, public`); //> check | tenant.schema_name | a setting
+  await pool.query(`SET search_path TO "${tenant.schema_name}"`); //> check | tenant.schema_name | a quoted name
+  await pool.query(`SELECT * FROM ${tenant.schemaName}.t`); //> check | tenant.schemaName | a table or schema name
+  await pool.query(`SELECT * FROM "${tenant.schema_name}"."${tenant.tenant_table}"`); //> check | tenant.schema_name | a quoted name ;; check | tenant.tenant_table | a quoted name
+  await pool.query(`SELECT * FROM t WHERE ${tenant.schema_name}.f(a)`); //> check | tenant.schema_name | a column name in a condition
+  await pool.query(`CREATE SCHEMA IF NOT EXISTS ${tenant.schema_name}`); //> check | tenant.schema_name | a table or schema name
+  await pool.query(`CREATE TABLE IF NOT EXISTS ${tenant.schema_name}.t (id int)`); //> check | tenant.schema_name | a table or schema name
+  res.end();
+});
+
+=== names that are read from the system catalog, and from a statement that was not read
+--- a.js
+%app
+const { text } = require('some-cleaner');
+app.get('/', async (req, res) => {
+  const { rows: [c] } = await pool.query('SELECT column_name FROM information_schema.columns WHERE table_name = $1', [req.query.t]);
+  await pool.query(`SELECT * FROM t ORDER BY ${c.column_name}`); //> check | c.column_name | ORDER BY
+  const { rows: [i] } = await pool.query("SELECT pg_get_serial_sequence('t', 'id') AS sequence_name");
+  await pool.query(`SELECT setval('${i.sequence_name}', 1)`); //> check | i.sequence_name | a value between quotes
+  const { rows: [x] } = await pool.query(text); //> check | text | the whole statement
+  await pool.query(`SELECT * FROM t ORDER BY ${x.sort_column}`); //> check | x.sort_column | ORDER BY
+  await pool.query(`SELECT * FROM t WHERE a = '${x.sort_column}'`); //> first | x.sort_column | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE a = ${x.vegetable}`); //> first | x.vegetable | a condition
+  res.end();
+});
+
 === TypeScript syntax around a value
 --- a.ts
 import express from 'express';
