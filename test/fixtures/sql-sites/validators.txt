@@ -902,3 +902,118 @@ app.get('/c/:id', async (req, res) => {
   await pool.query(early);
   res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.params.id}`)); //> low | req.params.id | a condition
 });
+
+=== includes() of one character on what is always a text
+--- src/app.js
+%app
+const path = require('path');
+app.get('/a/:file', (req, res) => {
+  const a = req.path;
+  if (a.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> low | a | a value between quotes
+  if (req.originalUrl.includes("'") || req.hostname.includes("'") || req.ip.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${req.originalUrl}'`); //> low | req.originalUrl | a value between quotes
+  pool.query(`SELECT * FROM t WHERE a = '${req.hostname}'`); //> low | req.hostname | a value between quotes
+  pool.query(`SELECT * FROM t WHERE a = '${req.ip}'`); //> low | req.ip | a value between quotes
+  const b = JSON.stringify(req.body);
+  if (b.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> low | b | a value between quotes
+  const c = path.basename(req.query.file);
+  if (c.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${c}'`); //> low | c | a value between quotes
+});
+app.post('/b', (req, res) => {
+  if (req.body.path.includes("'") || req.query.url.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${req.body.path}'`); //> first | req.body.path | a value between quotes
+  pool.query(`SELECT * FROM t WHERE a = '${req.query.url}'`); //> first | req.query.url | a value between quotes
+  const { body } = JSON.parse(JSON.stringify(req.body));
+  if (body.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${body}'`); //> first | body | a value between quotes
+  if (req.path.includes('"')) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${req.path}'`); //> first | req.path | a value between quotes
+});
+
+=== a value whose trim() has worked is a text, before includes() of one character or after it
+--- src/app.js
+%app
+app.get('/before', (req, res) => {
+  const { a, b = '', c } = req.query;
+  if (a.trim() === '' || a.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> low | a | a value between quotes
+  if (b.startsWith('-')) return res.end();
+  if (b.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> low | b | a value between quotes
+  if (c.toLowerCase().includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${c}'`); //> low | c | a value between quotes
+});
+app.get('/after', (req, res) => {
+  const { a, b, c } = req.query;
+  if (a.includes("'") || b.includes("'") || c.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${a.trim()}'`); //> low | a.trim() | a value between quotes
+  if (Array.isArray(b)) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> low | b | a value between quotes
+  if (typeof c !== 'string') return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${c}'`); //> low | c | a value between quotes
+});
+app.get('/not', (req, res) => {
+  const { a, b, c, d, e, f, g } = req.query;
+  if (a.slice(0, 1) === '-' || a.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> first | a | a value between quotes
+  b?.trim?.();
+  if (b.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> first | b | a value between quotes
+  if (req.query.strict) c.trim();
+  if (c.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${c}'`); //> first | c | a value between quotes
+  try { d.trim(); } catch { console.log('no text'); }
+  if (d.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${d}'`); //> first | d | a value between quotes
+  e[0].trim();
+  if (e.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${e}'`); //> first | e | a value between quotes
+  if (f.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${String(f)}'`); //> first | String(f) | a value between quotes
+  if (g.includes("'")) console.log('a quote');
+  pool.query(`SELECT * FROM t WHERE a = '${g.trim()}'`); //> first | g.trim() | a value between quotes
+});
+
+=== includes() of one character on a text with a default
+--- src/app.js
+%app
+app.get('/a/:d', (req, res) => {
+  const a = String(req.query.a ?? '');
+  if (a.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> low | a | a value between quotes
+  const b = (req.query.b || '').trim();
+  if (b.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> low | b | a value between quotes
+  const c = (req.query.c ?? 'x').toString();
+  if (c.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${c}'`); //> low | c | a value between quotes
+  const d = req.params.d || req.path;
+  if (d.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${d}'`); //> low | d | a value between quotes
+  let e = String(req.query.e || 'all');
+  if (e.includes("'")) e = 'none';
+  pool.query(`SELECT * FROM t WHERE a = '${e}'`); //> low | e | a value between quotes
+});
+app.get('/b', (req, res) => {
+  const a = String(req.query.a ?? '');
+  if (a.includes('"')) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${a}'`); //> first | a | a value between quotes
+  const b = String(req.query.b ?? '');
+  if (b.includes("'")) console.log('a quote');
+  pool.query(`SELECT * FROM t WHERE a = '${b}'`); //> first | b | a value between quotes
+  const c = String(req.query.c ?? '');
+  if (!c.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${c}'`); //> first | c | a value between quotes
+  const d = String(req.query.d ?? '');
+  if (d.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = ${d}`); //> first | d | a condition
+  const e = req.query.e ? String(req.query.e) : String(req.query.f);
+  if (e.includes("'")) return res.end();
+  pool.query(`SELECT * FROM t WHERE a = '${req.query.f}'`); //> first | req.query.f | a value between quotes
+  let g = String(req.query.g ?? '');
+  if (g.includes("'")) g = g.slice(1);
+  pool.query(`SELECT * FROM t WHERE a = '${g}'`); //> first | g | a value between quotes
+});
