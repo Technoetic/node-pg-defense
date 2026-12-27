@@ -10,9 +10,11 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { runDefense, runDiff, format, exitCodeFor } = require('../scripts/pg-defense.cjs');
+const { diffDefenseReports } = require('../lib/contracts.cjs');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
 const { Project } = require('../lib/sites/project.cjs');
 const { toSarif } = require('../lib/sarif.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 function pack(t, files, dependencies = { express: '5.1.0', pg: '8.23.1' }) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'npd-project-')));
@@ -360,10 +362,40 @@ test('of several warnings about one value diff names the ones that are still lis
   const safe = ["res.json(await pool.query('SELECT id FROM t WHERE k = $1', [req.query.k]));"];
   assert.deepEqual(gone(t, twice(edit, first), twice([edit[0].replace('req.query.k', 'Number(req.query.k)')], safe)).sort(), ['10 [01] -', '7 [01] low']);
   assert.deepEqual(gone(t, twice(edit, first), twice(safe, [first[0].replace('req.query.k', 'Number(req.query.k)'), first[1]])).sort(), ['10 [01] low', '7 [01] -']);
+  // One call has the value at two places far below its first line, and both are still listed. The other call was repaired.
+  const long = (value) => ['res.json(await pool.query(`SELECT id,', '  name,', '  age', '  FROM t', `  WHERE k = '\${${value}}'`, `  AND m = '\${${value}}'\`));`];
+  assert.deepEqual(gone(t, twice(long('req.query.k'), edit), twice(long('clean(req.query.k)'), safe)), ['7 [01] check', '15 [01] -']);
+  assert.deepEqual(gone(t, twice(edit, long('req.query.k')), twice(safe, long('clean(req.query.k)'))), ['7 [01] -', '10 [01] check']);
+  // Two calls in one line: as many of the two warnings have the remark as values are still listed.
+  const line = (a, b) => [`res.json(await Promise.all([pool.query(${a}), pool.query(${b})]));`];
+  const [k, n] = [(value) => `\`SELECT id FROM t WHERE k = '\${${value}}'\``, (value) => `\`SELECT id FROM u WHERE n = '\${${value}}'\``];
+  const [boundK, boundN] = [`'SELECT id FROM t WHERE k = $1', [req.query.k]`, `'SELECT id FROM u WHERE n = $1', [req.query.n]`];
+  for (const [after, remarks] of [
+    [line(k('clean(req.query.k)'), n('Number(req.query.n)')), ['7 [01] check', '7 [01] low']],
+    [line(boundK, n('Number(req.query.n)')), ['7 [01] -', '7 [01] low']],
+    [line(k('clean(req.query.k)'), boundN), ['7 [01] -', '7 [01] check']],
+    [line(boundK, boundN), ['7 [01] -', '7 [01] -']],
+    // One of the warnings is still there.
+    [line(k('req.query.k'), n('Number(req.query.n)')), ['7 [01] low']],
+    [line(k('clean(req.query.k)'), n('req.query.n')), ['7 [01] check']],
+    [line(k('req.query.k'), boundN), ['7 [01] -']],
+  ]) {
+    assert.deepEqual(gone(t, twice(line(k('req.query.k'), n('req.query.n')), []), twice(after, [])).sort(), remarks, after[0]);
+  }
   // A place that apply can edit is a warning, at every level.
   const m = 'const m = Number(req.query.k);';
   const moved = gone(t, twice(first, ['// more', ONE.replace('.k}', '.m}') + ';']), twice([m, ONE.replace('req.query.k', 'm') + ';'], ["pool.query('SELECT 1');"]));
   assert.deepEqual(moved, ['7 [01] -']);
+});
+
+// A program in one line: only the line tells which values a warning about an editable call was about.
+testLinear('diff reads many warnings of one line in step with their number', 6000, (size, measure) => {
+  const sites = Array.from({ length: size }, (_, i) => ({ file: 'a.js', line: 1, endLine: 1, level: 'low', value: `v${i}`, source: null, control: '01', automaticEdit: true, runs: { file: 'a.js', line: 1 } }));
+  const report = (candidates, list) => ({ controls: [], findings: [], candidates, sqlSites: { finished: true, files: { notAnalysed: [], leftOutAsTests: [] }, sites: list } });
+  const before = report(sites.map(() => ({ file: 'a.js', line: 1, control: '01', values: 1 })), sites);
+  const after = report([], sites.map((site) => ({ ...site, automaticEdit: false })));
+  const { disappeared } = measure('diff', () => diffDefenseReports(before, after));
+  assert.deepEqual([disappeared.length, disappeared.filter((d) => d.stillListed === 'low').length], [size, size]);
 });
 
 test('diff reads a list of places that somebody changed by hand', (t) => {

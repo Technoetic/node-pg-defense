@@ -7,6 +7,7 @@ const { CALL_SHAPE_MESSAGES, MSG_ESCAPING: ESCAPING } = require('../lib/js-scan.
 const { UNFIXED_TEXT, analyzeSource } = require('../lib/refactor.cjs');
 const { REPLACED, buildSqlSites, placeNote, siteGroups, siteLine, siteWarnings } = require('../lib/site-findings.cjs');
 const { APP, MANIFEST } = require('./fixtures/sql-sites/read.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 const plain = (text) => String(text);
 const js = (file, ...lines) => ({ path: file, text: lines.join('\n') + '\n' });
@@ -201,6 +202,16 @@ test('a value that enters two statements is judged for each of them', () => {
   const callers = ['one', 'two'].flatMap((name) => Array.from({ length: 450 }, (_, i) => `app.get('/${name}/${i}', (req) => ${name}(req.session.k${i}));`));
   const crowded = js('a.js', ...POOL, 'const word = (v) => `${v} x`;', "const one = (v) => { const k = word(v); return pool.query(`SELECT a FROM t WHERE a = '${k}'`); };", 'const two = (v) => { const k = word(v); return pool.query(`SELECT a FROM t ORDER BY ${k}`); };', ...callers);
   assert.deepEqual(marked([crowded]), [1, 'edit check a.js:4 v -> a value between quotes', 'open check a.js:4 v -> ORDER BY']);
+});
+
+testLinear('many calls that share their values are marked in step with their number', 4000, (size, measure) => {
+  const values = Array.from({ length: 60 }, (_, i) => `if (process.argv[${i}]) k = word(process.env.A${i});`);
+  const { path, text } = js('a.js', ...POOL, 'const word = (v) => `${v} x`;', 'let k = 1;', ...values, ...Array(size).fill("pool.query(`SELECT a FROM t WHERE a = '${k}'`);"));
+  const { sqlSites, markAutomaticEdits } = build({ path, text });
+  const edits = new Map(analyzeSource(text, path).edits.map((e) => [{ file: path, line: e.line }, e.call]));
+  measure('marking the calls', () => markAutomaticEdits(edits));
+  assert.equal(edits.size, size);
+  assert.deepEqual(sqlSites.sites.map((s) => [s.line, s.value, s.automaticEdit]), [[4, 'v', true]]);
 });
 
 test('a place at the call of a helper takes the place of the older warning about that call', () => {
