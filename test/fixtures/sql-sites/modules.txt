@@ -884,6 +884,47 @@ app.get('/', async (req, res) => {
   res.json(order);
 });
 
+=== a component that stands as an element gets its values from there
+--- src/app/items/page.jsx
+import { Pool } from 'pg';
+import * as parts from './parts.jsx';
+const pool = new Pool();
+export async function Items({ q }) {
+  const { rows } = await pool.query("SELECT id, name FROM items WHERE name = '" + q + "'"); //> check | q | a value between quotes
+  return <ul>{rows.map((r) => <li key={r.id}>{r.name}</li>)}</ul>;
+}
+async function Total({ of }) {
+  const { rows } = await pool.query(`SELECT count(*) AS n FROM ${of}`);
+  return <b>{rows[0].n}</b>;
+}
+export default async function Page({ searchParams }) {
+  const { q, sort } = await searchParams;
+  if (!q) return Items({ q: 'new' });
+  return <section title={await Total({ of: 'items' })}><Items q={q} /><parts.List sort={sort} /></section>;
+}
+--- src/app/items/parts.jsx
+import { Pool } from 'pg';
+const pool = new Pool();
+export async function List({ sort }) {
+  const { rows } = await pool.query(`SELECT id FROM parts ORDER BY ${sort}`); //> check | sort | ORDER BY
+  return <ol>{rows.map((r) => <li key={r.id} />)}</ol>;
+}
+export const warm = () => List({ sort: 'id' });
+--- src/queries.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const byName = (name) => pool.query("SELECT id FROM parts WHERE name = '" + name + "'"); //> check | name | a value between quotes
+export const byCity = (city) => pool.query("SELECT id FROM parts WHERE city = '" + city + "'"); //> check | city | a value between quotes
+export const newest = (column) => pool.query(`SELECT id FROM parts ORDER BY ${column} DESC`);
+export const warm = () => [byName('a'), byCity('Seoul')];
+--- src/app/admin/page.jsx
+import { Table, Search } from 'some-table';
+import { byName, byCity, newest } from '../../queries.js';
+export default async function Page() {
+  const { rows } = await newest('id');
+  return <Table rows={rows} load={byName}><Search>{byCity}</Search>{rows.map((r) => <b key={r.id}>{r.id}</b>)}</Table>;
+}
+
 === words that look like an import in a text, a comment or a type
 --- src/items.ts
 import { Pool } from 'pg';
