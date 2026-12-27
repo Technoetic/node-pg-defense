@@ -45,7 +45,10 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 not from ou
 
 - **이 패키지의 코드.** JavaScript와 TypeScript의 함수, 클래스, 모듈을 파일을 넘어 따라갑니다. `import`, `require`, `tsconfig.json`과 `jsconfig.json`의 경로 별칭, `package.json`의 `imports`를 읽습니다. 갈래마다 따로 읽어서, 검사는 그 검사를 지난 코드에서만 효력이 있습니다.
 - **요청에서 온 값.** Express, Fastify, Koa, Hono, NestJS, Next.js 같은 프레임워크의 처리기, GraphQL 리졸버, tRPC 절차의 인자에서 시작합니다. 모르는 프레임워크도 `req`, `request`, `ctx`, `event` 같은 이름의 인자에서 `query`, `params`, `body`, `headers` 등을 읽으면 요청으로 봅니다.
-- **DB에서 다시 읽은 글.** 조회 결과의 글 열을 SQL 글에 이어 붙이면 먼저 볼 곳입니다. 이름이 번호나 시각처럼 보이는 열, 시스템 카탈로그에서 읽은 이름은 한 단계 낮춥니다.
+- **DB에서 다시 읽은 글.** 조회 결과의 글 열을 SQL 글에 이어 붙이면 먼저 볼 곳입니다. 다음은 한 단계 낮춰 확인할 곳으로 둡니다.
+  - 이름이 번호나 시각처럼 보이는 열과 시스템 카탈로그에서 읽은 이름.
+  - 앱의 표에서 읽은 열 가운데 이름이 `table`, `schema`, `relation` 같은 낱말로 끝나고(`table_name`, `schemaName`) `FROM`이나 `SET search_path`처럼 표나 스키마의 이름이 올 자리에 들어가는 것. 작은따옴표 사이나 `ORDER BY`에 들어가면 낮추지 않습니다. `timetable`처럼 그 낱말이 따로 떨어져 있지 않은 이름도 낮추지 않습니다.
+  - ORM으로 읽었거나 표 이름을 계산한 문장이라 어느 표에서 읽었는지 모를 때, 이름이 위의 낱말이나 `column`, `index`, `constraint`, `sequence`로 끝나는 열. 작은따옴표 사이에 들어가면 낮추지 않습니다.
 - **데이터베이스 호출.** `pg`(커서와 스트림 포함), `postgres`, `pg-promise`, `slonik`, Neon, Vercel Postgres, Knex, Sequelize, TypeORM, Prisma, Drizzle, Kysely, MikroORM의 원시 SQL 호출과, 이름이 `query`나 `execute`처럼 생긴 앱의 도우미 함수입니다. 매개변수로 넘긴 값은 자리로 치지 않습니다.
 - **저장 함수.** `.sql` 파일의 PL/pgSQL 함수가 인자를 `EXECUTE`에 이어 붙이면, 그 함수를 부르는 코드의 자리를 알려 줍니다.
 
@@ -82,6 +85,8 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 not from ou
 - `SQL text not followed to the end in: ...` 뒤에 적힌 파일은 끝까지 읽지 못했으니 직접 읽으세요. 1 MiB를 넘는 파일이 그렇고, SQL이 든 파일과 그것을 불러 쓰는 파일을 합쳐 24 MiB를 넘긴 뒤의 파일도 그렇습니다. 이유도 함께 적습니다. 이런 파일도 읽은 파일이 불러 쓰면 따라가므로, 그 파일의 자리가 목록에 함께 나올 수 있습니다. 크기는 글자 수로 셉니다.
 
 끝까지 읽지 못한 파일에는 v0.33.0까지 쓰던 규칙을 그대로 적용합니다. 한도 너머의 값은 안전하다고 하지 않고 확인할 곳으로 둡니다.
+
+목록의 원소를 하나씩 검사하는 `for...of` 반복문은 원소 12개까지만 하나씩 따라갑니다. 반복문이 겹치면 원소 수를 곱해서 셉니다. 12개를 넘으면 그 안에서 한 검사를 보지 못한 것으로 치므로, 바르게 검사한 값도 먼저 볼 곳에 남을 수 있습니다.
 
 ## JSON
 

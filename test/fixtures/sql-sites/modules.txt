@@ -551,6 +551,22 @@ const { items, parts } = require('./data');
 router.get('/', async (req, res) => { res.json([await items('name'), await parts('name')]); });
 module.exports = router;
 
+=== a file that was not found hands on a table that a loop has read
+--- src/store.js
+const pool = new (require('pg').Pool)();
+const run = (id) => pool.query(`SELECT * FROM t WHERE id = ${id}`); //> check | id | a condition
+const parts = { SORT: { a: 'name', b: 'price', run }, LIST: ['name', 'price'] };
+exports.parts = parts;
+exports.list = (kind, by) => {
+  for (const c of parts[kind]) if (c === by) return pool.query(`SELECT * FROM t ORDER BY ${c}`);
+  return run('1');
+};
+--- src/search.js
+const router = require('express').Router();
+const { list, parts } = require('@app/store');
+router.get('/', async (req, res) => { res.json([await list('LIST', req.query.sort), await parts.SORT.run(req.query.id)]); });
+module.exports = router;
+
 === an import that was not found calls only what a file exports
 --- src/lost.js
 import { x } from '@db';

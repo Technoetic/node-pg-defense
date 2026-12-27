@@ -112,6 +112,9 @@ const TYPEORM = "const { DataSource } = require('typeorm');\nconst repo = new Da
 const DRIZZLE = "const { sql } = require('drizzle-orm');\nconst { drizzle } = require('drizzle-orm/node-postgres');\nconst db = drizzle(process.env.DATABASE_URL);";
 const KYSELY = "const { Kysely, PostgresDialect, sql } = require('kysely');\nconst { Pool } = require('pg');\nconst db = new Kysely({ dialect: new PostgresDialect({ pool: new Pool() }) });";
 const POSTGRES = "const postgres = require('postgres');\nconst sql = postgres(process.env.DATABASE_URL);";
+const PRISMA = "const { Prisma, PrismaClient } = require('@prisma/client');\nconst prisma = new PrismaClient();";
+const SLONIK = "const { createPool, sql } = require('slonik');\nconst connected = createPool(process.env.DATABASE_URL);";
+const OWN_RAW = 'const template = (text) => Object.assign([text], { raw: [text] });';
 const TS = "import express from 'express';\nconst app = express();\n";
 const SHAPES = [
   ['knex: this in a callback of a callback', 'first', ROUTE(KNEX, "await knex('items').where(function () { this.where('a', 1).orWhere(function () { this.whereRaw(req.query.w); }); });")],
@@ -196,6 +199,27 @@ const SHAPES = [
   ['kysely: a value with quotes between quotes', 'first', ROUTE(KYSELY, "await sql`SELECT nextval('${sql.lit(req.body.seq)}')`.execute(db);")],
   ['kysely: joined names between quotes', 'first', ROUTE(KYSELY, "await sql`SELECT nextval('${sql.join([sql.id('public'), sql.id(req.body.seq)], sql`.`)}')`.execute(db);")],
   ['kysely: a name with its schema', 'safe', ROUTE(KYSELY, "await sql`SELECT last_value FROM ${sql.id('public', req.body.seq)}`.execute(db);")],
+  // A tag that is called as a function takes the texts of its list as they are, as raw() of the same package does, and binds
+  // the values behind the list. This follows from the source of the packages and was not recorded.
+  ['prisma: a tag called with a list', 'first', ROUTE(PRISMA, "const { col, dir } = req.query;\nconst by = Prisma.sql([`${col} ${dir}`]);\nawait prisma.$queryRaw`SELECT * FROM t ORDER BY ${by}`;")],
+  ['prisma: a tag called with a list of fixed texts and a value', 'safe', ROUTE(PRISMA, "await prisma.$queryRaw(Prisma.sql(['SELECT * FROM t WHERE a = ', ''], req.query.a));")],
+  ['prisma: a tag called with a list that is not known', 'check', ROUTE(PRISMA + "\nconst { parts } = require('@acme/texts');", "await prisma.$queryRaw`SELECT * FROM t ORDER BY ${Prisma.sql(parts())}`;")],
+  ['prisma: a tag called with a checked name', 'safe', ROUTE(PRISMA, "if (!['name', 'price'].includes(req.query.s)) return res.status(400).end();\nawait prisma.$queryRaw`SELECT * FROM t ORDER BY ${Prisma.sql([req.query.s])}`;")],
+  ['kysely: a tag called with a list', 'first', ROUTE(KYSELY, "await sql`SELECT * FROM t ORDER BY ${sql([req.query.s])}`.execute(db);")],
+  ['kysely: a tag called with a list of fixed texts', 'safe', ROUTE(KYSELY, "await sql`SELECT * FROM t ORDER BY ${sql([req.query.s ? 'name desc' : 'name'])}`.execute(db);")],
+  ['kysely: a tag of the package that hands its template on', 'safe', ROUTE(KYSELY + '\nconst mine = (strings, ...values) => sql(strings, ...values);', "await mine`SELECT * FROM t WHERE a = ${req.query.a}`.execute(db);")],
+  ['drizzle-orm: a tag called with a list', 'first', ROUTE(DRIZZLE, "await db.execute(sql`SELECT * FROM t ORDER BY ${sql([req.query.s])}`);")],
+  ['drizzle-orm: a tag called with a list of fixed texts and a value', 'safe', ROUTE(DRIZZLE, "await db.execute(sql`SELECT * FROM t WHERE ${sql(['a = ', ''], req.query.a)}`);")],
+  ['slonik: fragment called with a list', 'first', ROUTE(SLONIK + '\nconst raw = (s) => sql.fragment([s]);', "await (await connected).any(sql.unsafe`SELECT * FROM t ORDER BY ${raw(req.query.s)}`);")],
+  ['slonik: fragment called with a list of fixed texts and a value', 'safe', ROUTE(SLONIK, "await (await connected).any(sql.unsafe`SELECT * FROM t WHERE ${sql.fragment(['a = ', ''], req.query.a)}`);")],
+  ['slonik: a typed tag called with a list', 'first', ROUTE(SLONIK, "await (await connected).any(sql.typeAlias('row')([`SELECT * FROM t ORDER BY ${req.query.s}`]));")],
+  ['slonik: a typed tag', 'safe', ROUTE(SLONIK, "await (await connected).any(sql.typeAlias('row')`SELECT * FROM t WHERE a = ${req.query.a}`);")],
+  ['sql-template-strings: the tag called with a list', 'first', ROUTE(PG, "await pool.query(SQL`SELECT * FROM t ORDER BY `.append(SQL([req.query.s])));")],
+  ['typeorm: the tag called with a list', 'first', ROUTE("const { DataSource } = require('typeorm');\nconst ds = new DataSource({ type: 'postgres' });", "await ds.sql([`SELECT * FROM t ORDER BY ${req.query.s}`]);")],
+  ['@databases/pg: the tag called with a list', 'first', ROUTE("const createPool = require('@databases/pg');\nconst { sql } = createPool;\nconst db = createPool('x');", "await db.query(sql`SELECT * FROM t ORDER BY ${sql([req.query.s])}`);")],
+  ['@databases/pg: the function that makes a pool is no tag', 'safe', ROUTE("const createPool = require('@databases/pg');\nconst { settings } = require('@acme/settings');\nconst { sql } = createPool;\nconst db = createPool(settings().url);", "await db.query(sql`SELECT * FROM t WHERE a = ${req.query.a}`);")],
+  ['postgres: a list with a list raw of its own is a template', 'first', ROUTE(POSTGRES + '\n' + OWN_RAW, "await sql(template(`SELECT * FROM t ORDER BY ${req.query.s}`));")],
+  ['postgres: a list of names', 'safe', ROUTE(POSTGRES, "await sql`SELECT ${sql([req.query.a, req.query.b])} FROM t`;")],
   ['postgres: a name between quotes', 'first', ROUTE(POSTGRES, "const seq = sql(req.body.seq);\nawait sql`SELECT nextval('${seq}')`;")],
   ['postgres: a nested name between quotes', 'first', ROUTE(POSTGRES, "const name = sql`${sql('public')}.${sql(req.body.seq)}`;\nawait sql`SELECT nextval('${name}')`;")],
   ['postgres: a nested value between quotes', 'safe', ROUTE(POSTGRES, "const value = sql`${req.body.seq}`;\nawait sql`SELECT nextval('${value}')`;")],

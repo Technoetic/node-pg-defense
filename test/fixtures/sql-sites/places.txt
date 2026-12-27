@@ -130,6 +130,47 @@ app.get('/:tenant/:table', async (req, res) => {
   res.end();
 });
 
+=== an operator that a pattern limits to the signs of a comparison and to letters
+--- a.js
+%app
+const { z } = require('zod');
+const Op = z.string().regex(/^(<|>|=)$/);
+app.get('/', async (req, res) => {
+  const { a, b, c, d } = req.query;
+  if (!/^[=<>]$/.test(a) || !/^[=<>!]+$/.test(b) || !/^(=|<|>|<=|>=)$/.test(c) || !/^(=|<|>|like)$/i.test(d)) return res.end();
+  await pool.query(`SELECT * FROM t WHERE x ${a} $1 AND y ${b} $2`, [1, 2]); //> low | a | an operator in a condition ;; low | b | an operator in a condition
+  await pool.query(`SELECT * FROM t WHERE x ${c} $1 AND y ${d} $2`, [1, 2]); //> low | c | an operator in a condition ;; low | d | an operator in a condition
+  const op = Op.parse(req.query.op);
+  await pool.query(`SELECT * FROM t WHERE x ${op} $1`, [1]); //> low | op | an operator in a condition
+  res.end();
+});
+
+=== an operator whose pattern lets other signs or a second word through, and the signs at another place
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { a, b, c, d, e } = req.query;
+  if (!/^[^a-z]+$/.test(a) || !/^[=<>-]+$/.test(b) || !/^[=<>\/*]+$/.test(c) || !/^[=<>a-z ]+$/.test(d) || !/^[=<>]+$/.test(e)) return res.end();
+  await pool.query(`SELECT * FROM t WHERE x ${a} $1 AND y ${b} $2`, [1, 2]); //> first | a | an operator in a condition ;; first | b | an operator in a condition
+  await pool.query(`SELECT * FROM t WHERE x ${c} $1 AND y ${d} $2`, [1, 2]); //> first | c | an operator in a condition ;; first | d | an operator in a condition
+  await pool.query(`SELECT * FROM t WHERE x = ${e}`); //> first | e | a condition
+  await pool.query(`SELECT * FROM t WHERE ${e}`); //> first | e | a whole condition
+  await pool.query(`SELECT * FROM t ORDER BY ${e}`); //> first | e | ORDER BY
+  res.end();
+});
+
+=== a schema and a table that are made when they are not there yet
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const { a, b } = req.body;
+  await pool.query(`CREATE SCHEMA IF NOT EXISTS ${a}`); //> first | a | a table or schema name
+  if (!/^\w+$/.test(b)) return res.end();
+  await pool.query(`CREATE SCHEMA IF NOT EXISTS ${b}`); //> low | b | a table or schema name
+  await pool.query(`CREATE TABLE IF NOT EXISTS ${b}.t (id int)`); //> low | b | a table or schema name
+  res.end();
+});
+
 === JSON path
 --- a.js
 %app

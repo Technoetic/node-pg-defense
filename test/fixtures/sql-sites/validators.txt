@@ -36,6 +36,46 @@ app.get('/d', query('s').custom((v) => OK.includes(v)), validate, (req) => {
   pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
 });
 
+=== express-validator: default() and replace() in front of a check of the value
+--- src/app.js
+%app
+const { query, validationResult, matchedData } = require('express-validator');
+const validate = (req, res, next) => { if (!validationResult(req).isEmpty()) return res.status(422).end(); next(); };
+app.get('/a', query('s').default('name').isIn(['name', 'price']), validate, (req) => {
+  const { s } = matchedData(req);
+  pool.query(`SELECT * FROM t ORDER BY ${s}`); //> low | s | ORDER BY
+});
+app.get('/b', query('s').replace('', 'name').matches(/^[a-z]+$/), validate, (req) => {
+  const { s } = matchedData(req);
+  pool.query(`SELECT * FROM t ORDER BY ${s}`); //> low | s | ORDER BY
+});
+app.get('/c', query('n').default(20).isInt({ min: 1 }), validate, (req) => {
+  const { n } = matchedData(req);
+  pool.query(`SELECT * FROM t LIMIT ${n}`); //> low | n | LIMIT
+});
+
+=== express-validator: default() and replace() without a check that limits the value
+--- src/app.js
+%app
+const { query, validationResult, matchedData } = require('express-validator');
+const validate = (req, res, next) => { if (!validationResult(req).isEmpty()) return res.status(422).end(); next(); };
+app.get('/a', query('s').default('name'), validate, (req) => {
+  const { s } = matchedData(req);
+  pool.query(`SELECT * FROM t ORDER BY ${s}`); //> first | s | ORDER BY
+});
+app.get('/b', query('s').replace('', 'name').matches(/^[a-z]+/), validate, (req) => {
+  const { s } = matchedData(req);
+  pool.query(`SELECT * FROM t ORDER BY ${s}`); //> first | s | ORDER BY
+});
+app.get('/c', query('s').default('name'), query('n').isIn(['name']), validate, (req) => {
+  const { s } = matchedData(req);
+  pool.query(`SELECT * FROM t ORDER BY ${s}`); //> first | s | ORDER BY
+});
+app.get('/d', query('s').default('name').isIn(['name', 'price']), (req) => {
+  const { s } = matchedData(req, { onlyValidData: false });
+  pool.query(`SELECT * FROM t ORDER BY ${s}`); //> first | s | ORDER BY
+});
+
 === joi and yup: a check of the package that depends on another field, or on none
 --- src/app.js
 %app
@@ -100,6 +140,70 @@ app.get('/c', async (req, res) => {
 app.get('/d', async (req, res) => {
   const { s } = D.parse(req.query);
   await pool.query(`SELECT * FROM t ORDER BY ${s}`); //> low | s | ORDER BY
+});
+
+=== zod: default() in front of a refine() that limits the value, and of one that does not
+--- src/app.js
+%app
+const { z } = require('zod');
+const OK = ['name', 'price'];
+const A = z.object({ s: z.string().default('name').refine((v) => OK.includes(v)) });
+const B = z.object({ s: z.string().default('name').refine((v) => v.length > 2) });
+app.get('/a', async (req, res) => {
+  const { s } = A.parse(req.query);
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${s}`)); //> low | s | ORDER BY
+});
+app.get('/b', async (req, res) => {
+  const { s } = B.parse(req.query);
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${s}`)); //> first | s | ORDER BY
+});
+
+=== zod and joi: the values of a record with a default are checked like those of the record
+--- src/app.js
+%app
+const { z } = require('zod');
+const Joi = require('joi');
+const By = z.record(z.enum(['name', 'price']), z.enum(['asc', 'desc']));
+const A = z.object({ by: By.optional() });
+const B = z.object({ by: By.default({}), n: z.record(z.string(), z.number()).default({}) });
+const C = Joi.object({ by: Joi.object().pattern(Joi.string().valid('name'), Joi.string().valid('asc', 'desc')).default({}) });
+app.post('/a', async (req, res) => {
+  const { by } = A.parse(req.body);
+  const list = Object.entries(by ?? {}).map(([col, dir]) => `${col} ${dir}`); //> low | col | ORDER BY ;; low | dir | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${list.join(', ') || 'name'}`);
+});
+app.post('/b', async (req, res) => {
+  const { by, n } = B.parse(req.body);
+  const list = Object.entries(by).map(([col, dir]) => `${col} ${dir}`); //> low | col | ORDER BY ;; low | dir | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${list.join(', ') || 'name'}`);
+  await pool.query(`SELECT * FROM t WHERE id IN (${Object.values(n).join(', ')})`); //> low | Object.values(n) | an IN list
+});
+app.post('/c', async (req, res) => {
+  const { value, error } = C.validate(req.body);
+  if (error) return res.end();
+  const list = Object.entries(value.by).map(([col, dir]) => `${col} ${dir}`); //> low | col | ORDER BY ;; low | dir | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${list.join(', ') || 'name'}`);
+});
+
+=== zod: the values of a record with a default that nothing limits
+--- src/app.js
+%app
+const { z } = require('zod');
+const A = z.object({ by: z.record(z.enum(['name', 'price']), z.string()).default({}) });
+const B = z.object({ by: z.record(z.string(), z.string()).optional() });
+app.post('/a', async (req, res) => {
+  const { by } = A.parse(req.body);
+  const list = Object.entries(by).map(([col, dir]) => `${col} ${dir}`); //> low | col | ORDER BY ;; first | dir | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${list.join(', ') || 'name'}`);
+});
+app.post('/b', async (req, res) => {
+  const { by } = B.parse(req.body);
+  const list = Object.entries(by ?? {}).map(([col, dir]) => `${col} ${dir}`); //> first | col | ORDER BY ;; first | dir | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${list.join(', ') || 'name'}`);
+});
+app.post('/c', async (req, res) => {
+  const { by } = req.body;
+  await pool.query(`SELECT * FROM t WHERE id IN (${Object.values(by ?? {}).join(', ')})`); //> first | Object.values(by ?? {...}) | an IN list
 });
 
 === class-validator: a check of the package that depends on another field of the object

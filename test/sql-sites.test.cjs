@@ -128,6 +128,12 @@ const PLACES = {
   'a VALUES list': [
     'INSERT INTO t (a, b) VALUES (1, §)',
   ],
+  'a table or schema name': [
+    'SELECT * FROM §',
+    'DROP TABLE IF EXISTS §',
+    'CREATE SCHEMA IF NOT EXISTS §',
+    'CREATE TABLE IF NOT EXISTS §.t (id int)',
+  ],
 };
 test('the text on both sides of a place says whether a value, a name, an operator or a condition stands there', () => {
   for (const [name, texts] of Object.entries(PLACES)) {
