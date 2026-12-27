@@ -467,6 +467,40 @@ app.get('/g/3', async (req, res) => {
   res.json(await pool.query(`SELECT * FROM t WHERE a = ${n}${Number(req.query.m)} AND owner = 7`)); //> low | n | a condition ;; check | Number(req.query.m) | a whole condition
 });
 
+=== a refusal that looks at what stands around a quote lets others pass
+--- a.js
+%app
+app.get('/a', async (req, res) => {
+  const n = String(req.query.n);
+  if (/(?<!\\)'/.test(n)) return res.end(); // \' passes, and the quote in it ends the text
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${n}' AND owner = 7`)); //> first | n | a value between quotes
+});
+app.get('/b', async (req, res) => {
+  const n = String(req.query.n);
+  if (/'(?=\s*OR)/i.test(n)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${n}' AND owner = 7`)); //> first | n | a value between quotes
+});
+app.get('/c', async (req, res) => {
+  const n = String(req.query.n);
+  if (/['\\]/.test(n)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${n}' AND owner = 7`)); //> low | n | a value between quotes
+});
+app.get('/d', async (req, res) => {
+  const n = String(req.query.n);
+  if (/\p{Emoji}/u.test(n)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${n}' AND owner = 7`)); //> first | n | a value between quotes
+});
+app.get('/e', async (req, res) => {
+  const text = String(req.query.text);
+  await pool.query(`SELECT * FROM t WHERE a = '${text.replace(/\p{Emoji}/gu, '')}'`); //> first | text.replace(...) | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE b = '${text.replace(/\p{Lu}/gu, '')}'`); //> first | text.replace(...) | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE c = '${text.replace(/\p{P}/gu, '')}'`); //> low | text.replace(...) | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE d = '${text.replace(/[^\p{L}\p{N} ]/gu, '')}'`); //> low | text.replace(...) | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE e = '${text.replace(/\p{P}/g, '')}'`); //> first | text.replace(...) | a value between quotes
+  await pool.query(`SELECT * FROM t ORDER BY ${text.replace(/\p{P}/gu, ' ')}`); //> first | text.replace(...) | ORDER BY
+  res.end();
+});
+
 === a text that is cut at its minus signs has none in its parts
 --- a.js
 %app
