@@ -92,4 +92,4 @@ Pull request마다 다음을 돌립니다.
 
 ## 의존성
 
-`package.json`에 의존성을 넣지 않습니다. 시험이 이를 확인합니다. 저장소에 함께 넣은 외부 프로그램은 JavaScript 파서 `vendor/acorn.cjs` 하나이며, 시험이 `vendor/README.md`에 적힌 SHA-256과 대조합니다. `vendor`의 나머지 폴더는 공개 시험 자료입니다. 개발할 때만 쓰는 패키지는 `scripts/ts-coverage`처럼 플러그인과 나눠 둡니다.
+`package.json`에 의존성을 넣지 않습니다. 시험이 이를 확인합니다. 저장소에 함께 넣은 외부 프로그램은 JavaScript 파서 `vendor/acorn.cjs`와 TypeScript 파서 `vendor/babel-parser.cjs` 둘이며, 시험이 `vendor/README.md`에 적힌 SHA-256과 대조합니다. `vendor`의 폴더에는 공개 시험 자료가 있습니다. 개발할 때만 쓰는 패키지는 `scripts/ts-coverage`처럼 플러그인과 나눠 둡니다.
