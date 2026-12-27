@@ -269,7 +269,7 @@ test('the call that most places share is named once, above the first places that
   const lines = (values) => values.map((v, i) => `exports.f${i} = (x) => many(\`SELECT id FROM t WHERE ${v} = '\${x}'\`);\n`).join('');
   const shown = (files) => format(runDefense('check', pack(t, { 'db.js': db, ...files }))).split('\n').filter((l) => /db\.js|repo\.js|app\.js|To check|\[\d\d\]/.test(l) && !/^SQL text/.test(l)).map((l) => l.replace(/(bind it\.|warnings:) .*$/, '$1'));
   const head = "const { many } = require('./db');\n";
-  const checks = [2, 3, 4].map((n) => `    repo.js:${n}  x -> a value between quotes; is a parameter whose callers are not in this package`);
+  const checks = [2, 3, 4].map((n) => `    repo.js:${n}  x -> a value between quotes; is a parameter, and no caller was found`);
   const usual = 'The text runs in db.js:3 unless a line names another call.';
   // Only places to check: the sentence stands above them.
   assert.deepEqual(shown({ 'repo.js': head + lines(['a', 'b', 'c']) }), [`  ${usual}`, '  To check, not counted as warnings:', ...checks]);
