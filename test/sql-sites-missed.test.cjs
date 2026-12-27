@@ -56,6 +56,10 @@ const db = pgp(process.env.DATABASE_URL);
 `;
 
 const CASES = [
+  ['a wildcard in a path of Express 5 is a list', 'GET /files/a{Q}/b', `app.get('/files/*where', async (req, res) => {
+  if (req.params.where.includes("'")) return res.status(400).end();
+  res.json((await pool.query(\`SELECT * FROM items WHERE name = '\${req.params.where}'\`)).rows);
+});`],
   ['rename while destructuring', 'GET /?sort={B}', `app.get('/', async (req, res) => {
   const { sort: column = 'id' } = req.query;
   res.json((await pool.query(\`SELECT * FROM items ORDER BY \${column}\`)).rows);
