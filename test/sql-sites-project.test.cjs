@@ -313,7 +313,7 @@ test('neither the list nor diff says that a setting was checked', (t) => {
   assert.ok(format(runDefense('check', pack(t, { 'app.js': app('SELECT * FROM ${REGION}.t') }))).split('\n').includes('SQL text built from other values: ' + first));
   // A call that apply can edit is a warning. Behind it follows ORDER BY now, and only that took the warning away.
   const text = format(compared(t, app("SELECT id FROM t WHERE r = '${REGION}'"), app("SELECT id FROM t WHERE r = '${REGION}' ORDER BY id")));
-  assert.match(text, /^disappeared app\.js:4 \[01\] .* \(no warning any more: not from outside, or checked, converted or quoted on the way\)$/m);
+  assert.match(text, /^disappeared app\.js:4 \[01\] .* \(a place with this value is now listed as low: not from outside, or checked, converted or quoted on the way\)$/m);
 });
 
 test('places to check stand in SARIF as notes, and only with --all', (t) => {
@@ -401,6 +401,22 @@ test('diff says nothing of the kind about a warning whose place was repaired', (
   assert.deepEqual(gone(t, sorted('sort', 'const { sort } = req.query;'), sorted("'id'", 'const { sort } = req.query;') + other), ['8 [10] -']);
   assert.deepEqual(gone(t, { 'app.js': sorted('req.query.sort') }, { 'app.js': sorted("'id'"), 'b.js': sorted('Number(req.query.sort)') }), ['7 [10] -']);
   assert.deepEqual(gone(t, sorted('req.query.sort'), sorted("'id'", 'await pool.query(`SELECT id FROM t LIMIT ${Number(req.query.sort)}`);')), ['7 [10] -']);
+});
+
+test('diff speaks of a place with the value, because the one with the warning can be bound or gone', (t) => {
+  const limit = (value) => [`res.json(await pool.query(\`SELECT id FROM t LIMIT \${${value}}\`));`];
+  const [open, converted, unknown] = ['req.query.n', 'Number(req.query.n)', 'clean(req.query.n)'].map(limit);
+  const bound = ["res.json(await pool.query('SELECT id FROM t LIMIT $1', [req.query.n]));"];
+  const other = ["res.json(await pool.query('SELECT id FROM t'));"];
+  const remarks = (before, after) => format(compared(t, before, after)).split('\n').filter((l) => l.startsWith('disappeared ')).map((l) => l.replace(/^disappeared app\.js:(\d+) .*?(?: \((a place with this value .*)\))?$/, '$1 $2').trim());
+  const low = 'a place with this value is now listed as low: not from outside, or checked, converted or quoted on the way';
+  // The place itself was changed.
+  assert.deepEqual(remarks(twice(open, []), twice(converted, [])), ['7 ' + low]);
+  assert.deepEqual(remarks(twice(open, []), twice(unknown, [])), ['7 a place with this value is now listed as one to check']);
+  // It was bound or removed, and a new handler converts the same value. Going by both reports, that is the same change.
+  for (const fixed of [bound, other]) assert.deepEqual(remarks(twice(open, []), twice(fixed, converted)), ['7 ' + low]);
+  // It was bound or removed, and nothing else is new.
+  for (const fixed of [bound, other]) assert.deepEqual(remarks(twice(open, converted), twice(fixed, converted)), ['7']);
 });
 
 test('of several warnings about one value diff names the ones that are still listed', (t) => {
@@ -499,7 +515,7 @@ test('diff does not call a warning gone when the later list did not read the fil
   assert.deepEqual(unread.diff.unassessed.map((u) => [u.side, u.reason]), [['after', 'sql_list:not_analysed']]);
   const lower = runDiff(before, write('lower.json', check(handler('clean(req.query.sort)'))));
   assert.deepEqual(lower.diff.disappeared.map((d) => d.stillListed), ['check']);
-  assert.match(format(lower), /still listed as a place to check/);
+  assert.match(format(lower), /^disappeared app\.js:8 \[10\] .* \(a place with this value is now listed as one to check\)$/m);
   const fixed = runDiff(before, write('fixed.json', check(handler("'id'"))));
   assert.deepEqual(fixed.diff.disappeared.map((d) => 'stillListed' in d), [false]);
 });
