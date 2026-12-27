@@ -62,14 +62,14 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 checked, co
 - 실행해야만 알 수 있는 연결: 이름을 계산해서 고른 메서드, 파일이나 환경에서 읽어 온 처리기, `eval`.
 - `EXECUTE` 말고 다른 언어(PL/Python 등)로 쓴 저장 함수.
 - 이름이 시험 파일인 파일. 다른 코드가 불러 쓰면 읽고, 빠뜨린 파일은 보고서에 적습니다.
-- 1MB를 넘는 파일. SQL도 데이터베이스 호출도 없고 그런 파일에 쓰이지도 않는 파일.
+- 1 MiB를 넘는 파일. SQL도 데이터베이스 호출도 없고 그런 파일에 쓰이지도 않는 파일.
 
 ## 한도에 닿으면
 
 아주 큰 패키지에서는 정해 둔 분석 단계 수를 다 쓸 수 있습니다. 그러면 보고서가 그 사실을 적습니다.
 
 - `The SQL analysis used up its steps before it had followed every function, so places can be missing below.` 이 줄이 나오면 목록에 빠진 자리가 있을 수 있습니다. 더 작은 패키지를 골라 다시 검사하세요.
-- `SQL text not followed to the end in: ...` 뒤에 적힌 파일은 끝까지 읽지 못했으니 직접 읽으세요.
+- `SQL text not followed to the end in: ...` 뒤에 적힌 파일은 끝까지 읽지 못했으니 직접 읽으세요. 분석은 1 MiB가 넘는 파일을 읽지 않고, SQL이 든 파일과 그것을 불러 쓰는 파일을 합쳐 24 MiB까지만 읽습니다. 읽지 않은 파일도 이유와 함께 여기에 나옵니다.
 
 끝까지 읽지 못한 파일에는 v0.33.0까지 쓰던 규칙을 그대로 적용합니다. 한도 너머의 값은 안전하다고 하지 않고 확인할 곳으로 둡니다.
 

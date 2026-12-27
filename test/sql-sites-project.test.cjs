@@ -179,6 +179,18 @@ test('a JSX file whose SQL was followed is not called unread', (t) => {
   assert.match(broken, /Not parsed: 1 JavaScript file \(pages\/list\.jsx\)/);
 });
 
+test('the report says why SQL text in a file was not followed to its end', (t) => {
+  const report = runDefense('check', pack(t, { 'app.js': `${APP}app.get('/', (req) => pool.query('SELECT ' + req.query.a));\n// ${'x'.repeat(1024 * 1024)}\n` }));
+  assert.match(format(report), /SQL text not followed to the end in: 1 file larger than 1 MiB \(app\.js\)\. Read them by hand\./);
+  // A file below 1 MiB can be left out as well, when the files of the package are too large together.
+  const left = (...files) => {
+    report.sqlSites.files.notAnalysed = files.map(([file, reason]) => ({ file, reason }));
+    return format(report);
+  };
+  assert.match(left(['a.js', 'beyond_total_size']), /in: 1 file beyond the 24 MiB of source that the SQL analysis reads \(a\.js\)\. Read them by hand\./);
+  assert.match(left(['a.js', 'beyond_total_size'], ['b.js', 'too_large'], ['c.js', 'beyond_total_size']), /in: 2 files beyond the 24 MiB of source that the SQL analysis reads \(a\.js, c\.js\); 1 file larger than 1 MiB \(b\.js\)\./);
+});
+
 test('diff does not call a warning gone when the later list did not read the file, and says when the place is still listed', (t) => {
   const write = (name, report) => {
     const file = path.join(t.dir, name);
