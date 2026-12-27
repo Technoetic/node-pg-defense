@@ -595,6 +595,19 @@ import { repo } from './repo.ts';
 export const home = express.Router();
 home.get('/', async (req, res) => { await all(); await both(); await last(); await pages(); await repo.all(); res.json(await names()); });
 
+=== a table with numbers as names that a file exports, and an import that was not found
+--- src/database/items.js
+const pool = new (require('pg').Pool)();
+const SORTS = { 1: 'name', 2: 'price' };
+exports.SORTS = SORTS;
+exports.items = (n) => pool.query(`SELECT * FROM items ORDER BY ${SORTS[Number(n)]}`);
+exports.sorted = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> check | sort | ORDER BY
+--- src/search.js
+const router = require('express').Router();
+const { items } = require('@db/items');
+router.get('/', async (req, res) => { res.json(await items(req.query.n)); });
+module.exports = router;
+
 === an import that was not found and handlers behind their checks
 --- src/lost.js
 import { x } from '@db';
