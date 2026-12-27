@@ -265,3 +265,72 @@ const schema = process.env.DB_SCHEMA;
 app.get('/', async (req, res) => {
   res.json(await pool.query(`SELECT * FROM ${schema}.t WHERE a = $1`, [req.query.a])); //> low | schema | a table or schema name
 });
+
+=== a tag that hands its template on to String.raw
+--- a.js
+%app
+const sql = (strings, ...values) => String.raw(strings, ...values);
+const trimmed = (strings, ...values) => String.raw({ raw: strings }, ...values.map(String)).trim();
+const all = (...args) => String.raw(...args);
+const lines = ({ raw }, ...values) => String.raw({ raw: raw.map((s) => s.trimEnd()) }, ...values);
+function old() { return String.raw.apply(String, arguments); }
+function call(strings, value) { return String.raw.call(String, strings, value); }
+app.get('/', async (req, res) => {
+  const { a, b } = req.query;
+  await pool.query(sql`SELECT * FROM t ORDER BY ${a}`); //> first | a | ORDER BY
+  await pool.query(sql`SELECT * FROM t WHERE a = '${a}' AND b = ${Number(b)} ORDER BY id`); //> first | a | a value between quotes ;; low | Number(b) | a condition
+  await pool.query(trimmed`
+    SELECT * FROM t
+    ORDER BY ${b}`); //> first | b | ORDER BY
+  await pool.query(all`SELECT * FROM ${a}`); //> first | a | a table or schema name
+  await pool.query(old`SELECT * FROM t LIMIT ${b}`); //> first | b | LIMIT
+  await pool.query(call`SELECT * FROM t OFFSET ${b}`); //> first | b | OFFSET
+  await pool.query(lines`SELECT * FROM t ORDER BY ${a}`);
+  res.end();
+});
+> a.js:5 first | values | ORDER BY
+
+=== String.raw called as a function
+--- a.js
+%app
+const { parts } = require('some-cleaner');
+app.get('/', async (req, res) => {
+  const { a, b } = req.query;
+  await pool.query(String.raw({ raw: ['SELECT * FROM t ORDER BY ', ''] }, a)); //> first | a | ORDER BY
+  const list = [Number(a), b];
+  await pool.query(String.raw({ raw: ['SELECT * FROM t WHERE a = ', ' ORDER BY ', ''] }, ...list)); //> first | list | ORDER BY
+  await pool.query(String.raw({ raw: `SELECT * FROM t ORDER BY ${a}` })); //> first | a | ORDER BY
+  await pool.query(String.raw({ raw: ['SELECT * FROM t ORDER BY id', ''] }));
+  await pool.query(String.raw({ raw: parts() }, b)); //> first | String.raw(...) | the whole statement
+  await pool.query(String.raw({ raw: parts() }, 1)); //> check | String.raw(...) | the whole statement
+  const either = (strings, ...values) => String.raw({ raw: b ? strings : parts(strings) }, ...values);
+  await pool.query(either`SELECT * FROM t ORDER BY ${a}`); //> first | either template text | the whole statement
+  res.end();
+});
+
+=== a tag of TypeScript in another file, and one template in two places
+--- src/sql.ts
+export const sql = (strings: TemplateStringsArray, ...values: unknown[]): string => String.raw({ raw: strings }, ...values);
+--- src/app.ts
+import express from 'express';
+import { Pool } from 'pg';
+import { sql } from './sql';
+const app = express();
+const pool = new Pool();
+app.get('/a', async (req, res) => res.json(await pool.query(sql`SELECT * FROM t ORDER BY ${req.query.sort}`))); //> first | req.query.sort | ORDER BY
+app.get('/b', async (req, res) => res.json(await pool.query(sql`SELECT * FROM t ORDER BY ${req.query.sort}`))); //> first | req.query.sort | ORDER BY
+
+=== tags that bind their values, fixed text in a tag, and a tag that writes no SQL
+--- a.js
+%app
+const bind = (strings, ...values) => ({ text: strings.raw.map((s, i) => (i ? '$' + i + s : s)).join(''), values });
+const marks = (strings, ...values) => ({ text: String.raw(strings, ...values.map((_, i) => `$${i + 1}`)), values });
+const plain = (strings, ...values) => String.raw({ raw: strings }, ...values);
+app.get('/', async (req, res) => {
+  const { a, b } = req.query;
+  await pool.query(bind`SELECT * FROM t WHERE a = ${a} AND b = ${b}`);
+  await pool.query(marks`SELECT * FROM t WHERE a = ${a} AND b = ${b}`);
+  await pool.query(plain`SELECT * FROM t ORDER BY ${a === 'x' ? 'x' : 'y'} LIMIT ${10}`);
+  await pool.query(plain`SELECT * FROM t WHERE a = ${Number(a)}`); //> low | Number(a) | a condition
+  res.send(plain`<p>${b}</p>`);
+});

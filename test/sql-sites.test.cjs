@@ -230,6 +230,16 @@ test('a comment sign in a part of a statement that a library completes, and in a
   assert.deepEqual(list(open, call('Number(req.query.a)')).map(([level]) => level), ['low', 'low']);
 });
 
+test('a tag that is used often keeps the place of every template', () => {
+  // Enough work in the tag for its result to be kept, and templates that differ in nothing but their place.
+  const tag = js('sql.js', 'const tidy = (s) => s.split("\\n").map((l) => l.trim()).filter(Boolean).join(" ");',
+    'exports.sql = (strings, ...values) => {', '  const kept = [];', '  for (const v of values) if (v !== undefined && v !== null) kept.push(v);',
+    '  for (const s of strings) if (tidy(s).includes(";")) throw new Error("one statement");', '  return String.raw(strings, ...values);', '};');
+  const routes = Array.from({ length: 6 }, (_, i) => `app.get('/${i}', (req) => pool.query(sql\`SELECT * FROM t ORDER BY \${req.query.sort}\`));`);
+  const { sites } = run(tag, js('a.js', APP, "const { sql } = require('./sql');", ...routes));
+  assert.deepEqual(sites.map((s) => [s.file, s.line, s.level, s.value]), routes.map((_, i) => ['a.js', i + 3, 'first', 'req.query.sort']));
+});
+
 test('a schema that is given to a package that was not read', () => {
   const list = (route) => run(js('a.js', APP, "const { z } = require('zod');", "const Joi = require('joi');", "const tools = require('some-tools');", route)).sites.map((s) => s.level);
   const behind = (check) => list("app.get('/', " + check + ', async (req) => pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`));');
