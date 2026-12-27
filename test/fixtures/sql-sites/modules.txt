@@ -613,6 +613,20 @@ import express from 'express';
 import { check, list } from './handlers.js';
 express().get('/', check, list);
 
+=== an import that was not found, and fixed words that are read by their number
+--- src/lost.js
+import { x } from '@db';
+x();
+--- src/orders.js
+import { Pool } from 'pg';
+const pool = new Pool();
+const MONTHS = { 1: 'jan', 2: 'feb' };
+const month = (n) => MONTHS[Number(n)];
+export const totals = (n) => pool.query(`SELECT sum(total) FROM ${month(n)}_orders`);
+export const months = MONTHS;
+export const sorted = (sort) => pool.query(`SELECT * FROM jan_orders ORDER BY ${sort}`); //> check | sort | ORDER BY
+export const warm = () => sorted('id');
+
 === words that look like an import in a text, a comment or a type
 --- src/items.ts
 import { Pool } from 'pg';
