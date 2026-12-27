@@ -258,6 +258,70 @@ app.get('/', async (req, res) => {
   res.end();
 });
 
+=== a tag that is called as a function takes the texts of its list as they are
+--- a.js
+%app
+const { Prisma, PrismaClient } = require('@prisma/client');
+const { sql } = require('kysely');
+const { parts } = require('some-cleaner');
+const prisma = new PrismaClient();
+const own = (s) => Prisma.sql([s]); //> first | s | the whole SQL fragment
+app.get('/', async (req, res) => {
+  const { col, dir } = req.query;
+  const by = Prisma.sql([`${col} ${dir}`]); //> first | col | the statement text ;; first | dir | the statement text
+  await prisma.$queryRaw`SELECT * FROM t ORDER BY ${by}`;
+  await prisma.$queryRaw`SELECT * FROM t ORDER BY ${own(req.query.sort)}`;
+  await prisma.$queryRaw(Prisma.sql(['SELECT * FROM t WHERE a = ', ` ORDER BY ${col}`], req.query.a)); //> first | col | ORDER BY
+  const more = ['b = 1'];
+  if (req.query.a) more.push(` AND a = '${req.query.a}'`); //> first | req.query.a | a value between quotes
+  await sql`SELECT * FROM t WHERE ${sql(more)}`.execute(pool);
+  await sql`SELECT * FROM t ORDER BY ${sql(req.query.list)}`.execute(pool); //> first | req.query.list | the whole SQL fragment
+  await sql`SELECT * FROM t ORDER BY ${sql(parts())}`.execute(pool); //> check | parts() | the whole SQL fragment
+  res.end();
+});
+
+=== a tag that is called as a function with fixed texts binds the values behind them
+--- a.js
+%app
+const { Prisma, PrismaClient } = require('@prisma/client');
+const { sql } = require('kysely');
+const prisma = new PrismaClient();
+const BY = { name: 'name', price: 'price desc' };
+const mine = (strings, ...values) => sql(strings, ...values);
+const noted = (strings, ...values) => sql([`/* mine */ ${strings[0]}`, ...strings.slice(1)], ...values);
+app.get('/', async (req, res) => {
+  const { a, by } = req.query;
+  await prisma.$queryRaw(Prisma.sql(['SELECT * FROM t WHERE a = ', ''], a));
+  await prisma.$queryRaw(Prisma.sql(['SELECT * FROM t WHERE a = ', ' AND b = ', ''], ...[a, by]));
+  await prisma.$queryRaw`SELECT * FROM t ORDER BY ${Prisma.sql([a ? 'name desc' : 'name'])}`;
+  await prisma.$queryRaw`SELECT * FROM t ORDER BY ${Prisma.sql([BY[by] ?? 'name'])}`;
+  await mine`SELECT * FROM t WHERE a = ${a}`.execute(pool);
+  await noted`SELECT * FROM t WHERE a = ${a} AND b = ${by}`.execute(pool);
+  if (!['name', 'price'].includes(by)) return res.end();
+  await prisma.$queryRaw`SELECT * FROM t ORDER BY ${Prisma.sql([by])}`; //> low | by | the whole SQL fragment
+  res.end();
+});
+
+=== a tag called as a function in a file without a word of SQL, kysely
+--- order.js
+const { sql } = require('kysely');
+exports.order = (s) => sql([s]); //> check | s | the whole SQL fragment
+
+=== a tag called as a function in a file without a word of SQL, slonik
+--- order.js
+const { sql } = require('slonik');
+exports.order = (s) => sql.fragment([s]); //> check | s | the whole SQL fragment
+
+=== a tag called as a function in a file without a word of SQL, prisma
+--- order.js
+const { Prisma } = require('@prisma/client');
+exports.order = (s) => Prisma.sql([`${s} desc`]); //> check | s | the statement text
+
+=== a tag called as a function in a file without a word of SQL, constant
+--- order.js
+const { sql } = require('kysely');
+exports.order = (s) => sql([s ? 'a desc' : 'a']);
+
 === values from the settings of the server
 --- a.js
 %app
