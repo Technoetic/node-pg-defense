@@ -255,6 +255,110 @@ test('a JSX file whose SQL was followed is not called unread', (t) => {
   assert.match(broken, /Not parsed: 1 JavaScript file \(pages\/list\.jsx\)/);
 });
 
+// check before and after a change, and what diff says about the warnings that are gone: line, control and remark.
+function gone(t, before, after) {
+  const dir = pack(t, {});
+  const [one, two] = [before, after].map((files, i) => {
+    const file = path.join(dir, `${i}.json`);
+    fs.writeFileSync(file, JSON.stringify(runDefense('check', pack(t, typeof files === 'string' ? { 'app.js': files } : files))));
+    return file;
+  });
+  const { diff } = runDiff(one, two);
+  for (const d of diff.disappeared) assert.deepEqual(Object.keys(d).filter((k) => !['file', 'control', 'line', 'message', 'source', 'stillListed'].includes(k)), []);
+  return diff.disappeared.map((d) => `${d.line} [${d.control}] ${'stillListed' in d ? d.stillListed : '-'}`);
+}
+const CLEAN = "const clean = require('some-package');\n";
+const sorted = (value, ...lines) => CLEAN + route(...lines, `res.json(await pool.query(\`SELECT id FROM t ORDER BY \${${value}}\`));`);
+const twice = (a, b, ...more) => `${CLEAN}${APP}${[a, b].map((lines, i) => `app.get('/${i}', async (req, res) => {\n${lines.map((l) => `  ${l}\n`).join('')}});\n`).join('')}${more.join('')}`;
+
+test('diff says of a warning that is gone when its value is still listed, also inside a call', (t) => {
+  const inline = sorted('req.query.sort');
+  for (const [value, remark] of [['clean(req.query.sort)', 'check'], ['Number(req.query.sort)', 'low'], ['pool.escapeIdentifier(req.query.sort)', 'low']]) assert.deepEqual(gone(t, inline, sorted(value)), [`7 [10] ${remark}`], value);
+  const named = sorted('sort', 'const { sort } = req.query;');
+  for (const [after, remark] of [
+    [sorted('clean(sort)', 'const { sort } = req.query;'), 'check'],
+    [sorted('Number(sort)', 'const { sort } = req.query;'), 'low'],
+    [sorted('sort', 'const sort = clean(req.query.sort);'), 'check'],
+    [sorted('sort', 'const { sort } = req.query;', "if (!['id', 'name'].includes(sort)) return res.sendStatus(400);"), 'low'],
+  ]) {
+    assert.deepEqual(gone(t, named, after), [`8 [10] ${remark}`]);
+  }
+  // A call that apply could edit is a warning as well. Wrapped, or with its text in a variable, it is none any more.
+  const edit = CLEAN + route(`res.json(await ${ONE});`);
+  for (const [value, remark] of [['clean(req.query.k)', 'check'], ['Number(req.query.k)', 'low'], ["req.query.k.replace(/'/g, \"''\")", 'low']]) assert.deepEqual(gone(t, edit, edit.replace('req.query.k', () => value)), [`7 [01] ${remark}`], value);
+  const user = (...lines) => route('const { user } = req.session;', ...lines);
+  assert.deepEqual(gone(t, user("res.json(await pool.query(`SELECT id FROM t WHERE k = '${user}'`));"), user("const text = `SELECT id FROM t WHERE k = '${user}'`;", 'res.json(await pool.query(text));')), ['7 [01] check']);
+});
+
+test('diff says nothing of the kind about a warning whose place was repaired', (t) => {
+  const byId = (id, table) => [`const id = ${id};`, `res.json(await pool.query(\`SELECT id FROM ${table} WHERE id = \${id}\`));`];
+  const bound = ['const { id } = req.query;', "res.json(await pool.query('SELECT id FROM a WHERE id = $1', [id]));"];
+  const [open, checked] = [byId('req.query.id', 'a'), byId('Number(req.query.id)', 'b')];
+  // The same name in another handler was fine before, and it still is, also when its line moves.
+  assert.deepEqual(gone(t, twice(open, checked), twice(bound, checked)), ['8 [01] -']);
+  assert.deepEqual(gone(t, twice(open, checked), twice(["res.json(await pool.query('SELECT id FROM a'));"], checked)), ['8 [01] -']);
+  assert.deepEqual(gone(t, twice(open, checked), twice(bound, ['// a line more', ...checked])), ['8 [01] -']);
+  assert.deepEqual(gone(t, twice(open, checked), twice(open, ["res.json(await pool.query('SELECT id FROM b'));"])), []);
+  const edit = [`res.json(await ${ONE});`];
+  assert.deepEqual(gone(t, twice(edit, ['const k = Number(req.query.k);', "const text = `SELECT id FROM b WHERE k = '${k}'`;", 'res.json(await pool.query(text));']), twice(["res.json(await pool.query('SELECT id FROM t WHERE k = $1', [req.query.k]));"], ['const k = Number(req.query.k);', "const text = `SELECT id FROM b WHERE k = '${k}'`;", 'res.json(await pool.query(text));'])), ['7 [01] -']);
+  // Another value with that name, another file and another kind of place.
+  const other = 'exports.f = (sort) => pool.query(`SELECT id FROM u ORDER BY ${sort}`);\n';
+  assert.deepEqual(gone(t, sorted('sort', 'const { sort } = req.query;'), sorted("'id'", 'const { sort } = req.query;') + other), ['8 [10] -']);
+  assert.deepEqual(gone(t, { 'app.js': sorted('req.query.sort') }, { 'app.js': sorted("'id'"), 'b.js': sorted('Number(req.query.sort)') }), ['7 [10] -']);
+  assert.deepEqual(gone(t, sorted('req.query.sort'), sorted("'id'", 'await pool.query(`SELECT id FROM t LIMIT ${Number(req.query.sort)}`);')), ['7 [10] -']);
+});
+
+test('of several warnings about one value diff names the ones that are still listed', (t) => {
+  const order = (value, table = 't') => [`res.json(await pool.query(\`SELECT id FROM ${table} ORDER BY \${${value}}\`));`];
+  const list = ["if (!['id', 'name'].includes(req.query.sort)) return res.sendStatus(400);", ...order('req.query.sort')];
+  const [open, fixed, wrapped] = [order('req.query.sort'), order("'id'"), order('clean(req.query.sort)')];
+  assert.deepEqual(gone(t, twice(open, open), twice(fixed, list)), ['7 [10] -', '10 [10] low']);
+  assert.deepEqual(gone(t, twice(open, open), twice(list, fixed)), ['7 [10] low', '10 [10] -']);
+  assert.deepEqual(gone(t, twice(open, open), twice(wrapped, list)), ['7 [10] check', '10 [10] low']);
+  assert.deepEqual(gone(t, twice(open, open), twice(list, wrapped)), ['7 [10] low', '10 [10] check']);
+  assert.deepEqual(gone(t, twice(open, open), twice(wrapped, wrapped)), ['7 [10] check', '10 [10] check']);
+  assert.deepEqual(gone(t, twice(open, open), twice(fixed, fixed)), ['7 [10] -', '10 [10] -']);
+  // A place that was fine before stands between the two, and every line below the first handler moves.
+  const between = `app.get('/x', async (req, res) => {\n  ${list.join('\n  ')}\n});\n`;
+  const [before, after] = [[open, open], [['// more', '// lines', ...fixed], list]].map(([a, b]) => twice(a, b).replace("app.get('/1'", () => between + "app.get('/1'"));
+  assert.deepEqual(gone(t, before, after), ['7 [10] -', '14 [10] low']);
+  // New lines above both of them: the first one now stands where the second one stood.
+  assert.deepEqual(gone(t, twice(open, open), '// a\n// b\n// c\n' + twice(wrapped, list)), ['7 [10] check', '10 [10] low']);
+  // Two warnings in one line.
+  const both = (value) => [`res.json(await pool.query(\`SELECT id, \${${value}} FROM t ORDER BY \${String(${value})}\`));`];
+  assert.deepEqual(gone(t, twice(both('req.query.sort'), both('req.query.sort')), twice(fixed, ['// more', ...both('Number(req.query.sort)')])).sort(), ['10 [10] low', '10 [10] low', '7 [10] -', '7 [10] -']);
+  // A new handler with that value is farther away than the place of the warning.
+  assert.deepEqual(gone(t, twice(open, []), twice(list, wrapped)), ['7 [10] low']);
+  // The editable call is the one that is still listed, not the other warning about the same value.
+  const edit = [`res.json(await ${ONE});`];
+  const first = ["const text = `SELECT id FROM t WHERE k = '${req.query.k}'`;", 'res.json(await pool.query(text));'];
+  const safe = ["res.json(await pool.query('SELECT id FROM t WHERE k = $1', [req.query.k]));"];
+  assert.deepEqual(gone(t, twice(edit, first), twice([edit[0].replace('req.query.k', 'Number(req.query.k)')], safe)).sort(), ['10 [01] -', '7 [01] low']);
+  assert.deepEqual(gone(t, twice(edit, first), twice(safe, [first[0].replace('req.query.k', 'Number(req.query.k)'), first[1]])).sort(), ['10 [01] low', '7 [01] -']);
+  // A place that apply can edit is a warning, at every level.
+  const m = 'const m = Number(req.query.k);';
+  const moved = gone(t, twice(first, ['// more', ONE.replace('.k}', '.m}') + ';']), twice([m, ONE.replace('req.query.k', 'm') + ';'], ["pool.query('SELECT 1');"]));
+  assert.deepEqual(moved, ['7 [01] -']);
+});
+
+test('diff reads a list of places that somebody changed by hand', (t) => {
+  const dir = pack(t, {});
+  const write = (name, report) => {
+    fs.writeFileSync(path.join(dir, name), JSON.stringify(report));
+    return path.join(dir, name);
+  };
+  const [before, after] = [sorted('req.query.sort'), sorted('clean(req.query.sort)')].map((text) => runDefense('check', pack(t, { 'app.js': text })));
+  const [site] = before.sqlSites.sites;
+  const remarks = (sites, index = 0, list = after.sqlSites) =>
+    runDiff(write('before.json', { ...before, sqlSites: { ...before.sqlSites, sites }, findings: before.findings.map((f) => (f.site === undefined ? f : { ...f, site: index })) }), write('after.json', { ...after, sqlSites: list })).diff.disappeared.map((d) => d.stillListed ?? '-');
+  assert.deepEqual(remarks([site]), ['check']);
+  for (const sites of [[], {}, null, 'x', [null], ['x'], [[]], [{}], [{ ...site, value: {}, source: [] }], [{ automaticEdit: true, runs: 3 }]]) assert.deepEqual(remarks(sites), ['-'], JSON.stringify(sites));
+  for (const index of [1, -1, 0.5, 'length', '__proto__', null, {}]) assert.deepEqual(remarks([site], index), ['-'], String(index));
+  const { sites } = after.sqlSites;
+  for (const list of [null, 3, {}, { ...after.sqlSites, sites: null }, { ...after.sqlSites, sites: [null, 'x', 3, {}, []] }]) assert.deepEqual(remarks([site], 0, list).filter((r) => r !== '-'), [], JSON.stringify(list));
+  assert.deepEqual(remarks([site], 0, { ...after.sqlSites, sites: [null, 'x', {}, ...sites] }), ['check']);
+});
+
 test('diff does not call a warning gone when the later list did not read the file, and says when the place is still listed', (t) => {
   const write = (name, report) => {
     const file = path.join(t.dir, name);
