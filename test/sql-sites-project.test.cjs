@@ -237,9 +237,13 @@ test('editable places in tests come last', (t) => {
   assert.deepEqual(text.match(/^ {4}\S+\.js:5/gm).map((l) => l.trim()), ['src/a.js:5', 'src/b.js:5', '__tests__/a.js:5', '__tests__/b.js:5', 'src/a.test.js:5']);
 });
 
-test('the first line of the list does not say that a setting was checked', (t) => {
-  const text = format(runDefense('check', pack(t, { 'a.js': "const { Pool } = require('pg');\nconst pool = new Pool();\nconst schema = process.env.SCHEMA;\npool.query(`SELECT * FROM ${schema}.t`);\n" })));
-  assert.match(text, /^SQL text built from other values: nothing to look at first, 1 not from outside, or checked, converted or quoted on the way \(--all lists them\)$/m);
+test('neither the list nor diff says that a setting was checked', (t) => {
+  const app = (text) => `const { Pool } = require('pg');\nconst pool = new Pool();\nconst { REGION } = process.env;\npool.query(\`${text}\`);\n`;
+  const first = 'nothing to look at first, 1 not from outside, or checked, converted or quoted on the way (--all lists them)';
+  assert.ok(format(runDefense('check', pack(t, { 'app.js': app('SELECT * FROM ${REGION}.t') }))).split('\n').includes('SQL text built from other values: ' + first));
+  // A call that apply can edit is a warning. Behind it follows ORDER BY now, and only that took the warning away.
+  const text = format(compared(t, app("SELECT id FROM t WHERE r = '${REGION}'"), app("SELECT id FROM t WHERE r = '${REGION}' ORDER BY id")));
+  assert.match(text, /^disappeared app\.js:4 \[01\] .* \(no warning any more: not from outside, or checked, converted or quoted on the way\)$/m);
 });
 
 test('places to check stand in SARIF as notes, and only with --all', (t) => {
@@ -269,15 +273,19 @@ test('a JSX file whose SQL was followed is not called unread', (t) => {
   assert.match(broken, /Not parsed: 1 JavaScript file \(pages\/list\.jsx\)/);
 });
 
-// check before and after a change, and what diff says about the warnings that are gone: line, control and remark.
-function gone(t, before, after) {
+// check before and after a change, and diff between the two reports.
+function compared(t, before, after) {
   const dir = pack(t, {});
-  const [one, two] = [before, after].map((files, i) => {
+  return runDiff(...[before, after].map((files, i) => {
     const file = path.join(dir, `${i}.json`);
     fs.writeFileSync(file, JSON.stringify(runDefense('check', pack(t, typeof files === 'string' ? { 'app.js': files } : files))));
     return file;
-  });
-  const { diff } = runDiff(one, two);
+  }));
+}
+
+// What diff says about the warnings that are gone: line, control and remark.
+function gone(t, before, after) {
+  const { diff } = compared(t, before, after);
   for (const d of diff.disappeared) assert.deepEqual(Object.keys(d).filter((k) => !['file', 'control', 'line', 'message', 'source', 'stillListed'].includes(k)), []);
   return diff.disappeared.map((d) => `${d.line} [${d.control}] ${'stillListed' in d ? d.stillListed : '-'}`);
 }
