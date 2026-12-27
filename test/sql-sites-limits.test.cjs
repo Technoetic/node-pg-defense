@@ -239,6 +239,18 @@ test('a file that no longer fits into the size of all files together is named wi
   assert.deepEqual(run([...large.slice(0, 25), sized('src/h.js', 10)]).problems, []);
 });
 
+test('a file over the limits is followed when a file within them loads it, and it is named all the same', () => {
+  const big = js(`const pool = new (require('pg').Pool)();\nexports.items = (sort) => pool.query('SELECT * FROM t ORDER BY ' + sort);\nexports.other = (a) => pool.query('SELECT ' + a);\n//${'x'.repeat(1024 * 1024)}\n`, 'src/big.js');
+  const app = js("const { items } = require('./big');\nrequire('express')().get('/', (req) => items(req.query.sort));\n", 'src/app.js');
+  const sites = (...files) => {
+    const out = run(files);
+    assert.deepEqual(out.problems, [{ file: 'src/big.js', reason: 'too_large' }]);
+    return out.sites.map((s) => [s.file, s.line, s.level]);
+  };
+  assert.deepEqual(sites(big), []);
+  assert.deepEqual(sites(big, app), [['src/big.js', 2, 'first'], ['src/big.js', 3, 'check']]);
+});
+
 test('SQL behind the first 400,000 characters of a file is found', () => {
   const out = run(js(`const data = [\n${rep(40_000, (i) => `  'item ${i}',\n`)}];\n${APP}\napp.get('/x', (req) => pool.query('SELECT ' + req.query.a));\n`));
   assert.ok(kept(out));
