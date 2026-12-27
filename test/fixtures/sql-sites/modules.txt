@@ -680,6 +680,20 @@ module.exports = (app) => app.get('/b', async (req, res) => { res.json([await it
 --- src/warm.js
 exports.warm = () => require('./items').sorted('name');
 
+=== a function on the request, the response or the application
+--- src/db.js
+const pool = new (require('pg').Pool)();
+exports.byName = (name) => pool.query("SELECT * FROM users WHERE name = '" + name + "'"); //> check | name | a value between quotes
+exports.byCity = (city) => pool.query("SELECT * FROM users WHERE city = '" + city + "'"); //> check | city | a value between quotes
+exports.sorted = (sort) => pool.query(`SELECT * FROM users ORDER BY ${sort}`); //> check | sort | ORDER BY
+--- src/app.js
+const app = require('express')();
+const db = require('./db');
+app.locals.sorted = db.sorted;
+app.use((req, res, next) => { req.byName = db.byName; res.locals.byCity = db.byCity; next(); });
+app.get('/', async (req, res) => { res.json([await req.byName(req.query.name), await res.locals.byCity(req.query.city), await req.app.locals.sorted(req.query.sort)]); });
+exports.warm = () => Promise.all([db.byName('admin'), db.byCity('Seoul'), db.sorted('name')]);
+
 === the request, the response and the application give back the object that they got
 --- src/db.js
 const pool = new (require('pg').Pool)();
@@ -710,6 +724,20 @@ const app = new Koa();
 app.use(async (ctx, next) => { ctx.orders = orders; await next(); });
 app.use(async (ctx) => { ctx.body = [await ctx.orders.of(ctx.query.name), await ctx.orders.newest('id')]; });
 orders.of('admin');
+
+=== a socket holds the queries
+--- package.json
+{ "name": "app", "dependencies": { "pg": "8.23.1", "socket.io": "4.8.1" } }
+--- src/db.js
+const pool = new (require('pg').Pool)();
+exports.byName = (name) => pool.query("SELECT * FROM users WHERE name = '" + name + "'"); //> check | name | a value between quotes
+--- src/app.js
+const { Server } = require('socket.io');
+const db = require('./db');
+const io = new Server(3000);
+io.use((socket, next) => { socket.db = db; next(); });
+io.on('connection', (socket) => { socket.on('find', async (name, reply) => { reply(await socket.db.byName(name)); }); });
+db.byName('admin');
 
 === Apollo: the context of the resolvers
 --- package.json
