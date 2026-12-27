@@ -62,7 +62,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json --fail-
 | `2` | `check --fail-on-candidate`가 켜져 있고 자동으로 고칠 수 있는 곳이 있다. |
 | `0` | 위 조건에 해당하지 않는다. 경고가 남았을 수 있고, 안전하다는 뜻이 아니다. |
 
-종료 코드 `2`, `3`, `4`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`, `skipped`, `sqlSites.files.notAnalysed`, `sqlSites.finished`를 확인한다. TypeScript를 포함한 패키지에서는 SQL 목록 밖의 규칙이 이름만 견주므로 늘 `3`이 나온다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
+종료 코드 `2`, `3`, `4`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`, `skipped`, `sqlSites.files.notAnalysed`, `sqlSites.finished`를 확인한다. TypeScript를 포함한 패키지에서는 SQL 목록 밖의 규칙이 이름만 견주므로 늘 `3`이 나온다. `pnpm-lock.yaml`이나 `yarn.lock`이 있는 패키지도 그 안의 버전을 확인하지 않으므로 늘 `3`이다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
 
 `absenceProof.absentEverywhereIsProven`은 v0.32.0부터 늘 `false`다. 소스를 훑어 인젝션이 없다는 것을 증명할 수는 없다. 고른 파일을 모두 분석했는지는 `absenceProof.noKnownGapInSelectedFiles`가 알려 준다. SQL 글을 끝까지 따라갔는지는 `sqlSites.finished`와 `sqlSites.complete`에 있다.
 
@@ -101,7 +101,7 @@ jobs:
 
 ### SARIF로 내보내기
 
-`--sarif`는 경고를 SARIF 2.1.0으로 쓴다. 규칙 번호는 `NPD01`처럼 항목 번호에서 온다. 양자내성암호 항목이 찾은 보통 암호화와 TLS의 실수에는 `NPD42/encryption`처럼 따로 된 규칙을 쓰고, 이미지 태그에서 버전을 알 수 없다는 경고에는 `NPD30/version-not-seen`을 쓴다. 파일 경로는 Git 저장소의 루트를 기준으로 적고, 이 PC의 절대 경로는 넣지 않는다.
+`--sarif`는 경고를 SARIF 2.1.0으로 쓴다. 규칙 번호는 `NPD01`처럼 항목 번호에서 온다. 양자내성암호 항목이 찾은 보통 암호화와 TLS의 실수에는 `NPD42/encryption`처럼 따로 된 규칙을 쓰고, 이미지 태그에서 버전을 알 수 없다는 경고에는 `NPD30/version-not-seen`을 쓴다. 파일 경로는 Git 저장소의 루트를 기준으로 적고, 이 PC의 절대 경로는 넣지 않는다. `--all`을 함께 붙이면 SQL 목록의 확인할 곳(`check`)도 수준이 `note`인 결과로 들어가고, 그 문구는 `To check:`로 시작한다.
 
 ```sh
 node scripts/pg-defense.cjs check --project "../my-service" --sarif > pg-defense.sarif

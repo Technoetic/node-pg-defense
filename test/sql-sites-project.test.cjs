@@ -242,6 +242,15 @@ test('the first line of the list does not say that a setting was checked', (t) =
   assert.match(text, /^SQL text built from other values: nothing to look at first, 1 not from outside, or checked, converted or quoted on the way \(--all lists them\)$/m);
 });
 
+test('places to check stand in SARIF as notes, and only with --all', (t) => {
+  const code = route(`await ${ONE};`, 'await pool.query(`SELECT id FROM t ORDER BY ${req.query.s}`);', 'res.json(await pool.query(`SELECT id FROM t LIMIT ${Number(req.query.n)}`));') + 'exports.f = (y) => pool.query(`SELECT id FROM t ORDER BY ${y}`);\n';
+  const report = runDefense('check', pack(t, { 'app.js': code }));
+  assert.deepEqual(report.sqlSites.counts, { first: 2, check: 1, low: 1 });
+  const results = (options) => toSarif(report, options).runs[0].results.map((r) => `${r.level} ${r.ruleId} ${r.locations[0].physicalLocation.region.startLine}${r.message.text.startsWith('To check: ') ? ' to check' : ''}`);
+  assert.deepEqual(results(), ['warning NPD01 6', 'warning NPD10 7']);
+  assert.deepEqual(results({ all: true }), ['warning NPD01 6', 'warning NPD10 7', 'note NPD10 10 to check']);
+});
+
 test('a package that cannot be edited has one warning for one place', (t) => {
   const handler = "app.get('/', async (req, res) => res.json(await pool.query(`SELECT * FROM t WHERE a = '${req.query.a}'`)));\n";
   for (const dependencies of [{ express: '5', pg: 'catalog:' }, { express: '5' }]) {

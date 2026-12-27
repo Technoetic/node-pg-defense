@@ -361,6 +361,8 @@ test('exit codes: a warning or a possible edit fails the check, post-quantum onl
   const typed = { 'src/a.ts': 'export const n: number = 1;\n' };
   assert.equal(code(typed, '--fail-on-warning'), 0);
   assert.equal(code({ ...typed, 'src/b.js': DYNAMIC }, '--fail-on-warning', '--fail-on-incomplete'), 3);
+  // The versions in these lock files are not checked, so that a package with one is never complete.
+  for (const lock of ['pnpm-lock.yaml', 'yarn.lock']) assert.equal(code({ ...clean, [lock]: '# lock\n' }, '--fail-on-incomplete'), 3, lock);
   const pq = { 'postgresql.conf': "ssl = on\nssl_groups = 'X25519:prime256v1'\n" };
   assert.equal(code(pq, '--fail-on-warning'), 0);
   assert.equal(code(pq, '--fail-on-warning', '--pqc'), 4);
@@ -385,6 +387,7 @@ test('the CLI refuses options that a command would ignore', (t) => {
   const help = run('--help');
   assert.equal(help.exit, 0);
   for (const flag of ['--all', '--pqc', '--sarif', '--fail-on-warning', '--fail-on-new-warning']) assert.ok(help.out.includes(flag), flag);
+  assert.match(help.out, /^ {2}--sarif .*--all .*notes/m);
 });
 
 test('SARIF carries the same warnings with paths from the repository root and no machine path', (t) => {

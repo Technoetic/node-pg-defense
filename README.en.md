@@ -131,7 +131,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json
 
 | Option | Exit code | When |
 | --- | ---: | --- |
-| `--fail-on-incomplete` | 3 | A selected file was skipped or not analysed. A project with TypeScript files always ends here. |
+| `--fail-on-incomplete` | 3 | A selected file was skipped or not analysed. A project with TypeScript files, a `pnpm-lock.yaml` or a `yarn.lock` always ends here. |
 | `--fail-on-warning` | 4 | There is a warning. A place that can be edited automatically is a warning too. |
 | `--fail-on-candidate` | 2 | An automatic edit is possible. |
 | `diff --fail-on-new-warning` | 4 | There is a warning that the earlier report does not have. |

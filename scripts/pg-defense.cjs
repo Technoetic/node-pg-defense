@@ -48,7 +48,7 @@ check --project <package-directory>    read the package and report; changes noth
   --all                   every line and the checklist (the default report stays below 10 KB)
   --pqc                   include the post-quantum checks
   --json                  full data
-  --sarif                 warnings in SARIF 2.1.0 for code-scanning pages and editors
+  --sarif                 warnings in SARIF 2.1.0 for code-scanning pages and editors; --all adds places to check as notes
   --fail-on-warning       exit 4 when there is a warning (post-quantum only with --pqc)
   --fail-on-candidate     exit 2 when a warning can be edited automatically
   --fail-on-incomplete    exit 3 when a selected file was skipped or not analysed
