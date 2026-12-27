@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { runDefense, runDiff, format } = require('../scripts/pg-defense.cjs');
+const { runDefense, runDiff, format, exitCodeFor } = require('../scripts/pg-defense.cjs');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
 const { Project } = require('../lib/sites/project.cjs');
 const { toSarif } = require('../lib/sarif.cjs');
@@ -166,6 +166,47 @@ test('a place that an edit can bind stands in the reports once', (t) => {
   assert.match(format(report), /SQL text built from other values: 1 to look at first\n/);
   assert.equal(format(report, { all: true }).split('\n').filter((l) => /app\.js:7/.test(l) && !/^ {2}\d\d {2}/.test(l)).length, 1);
   assert.equal(toSarif(report, { all: true }).runs[0].results.filter((r) => r.ruleId.endsWith('01')).length, 1);
+});
+
+test('an editable place is a warning at every level, and the line says when nothing from outside needs a look', (t) => {
+  const select = (...values) => `await pool.query(\`SELECT id FROM t WHERE ${values.map((v, i) => `c${i} = '\${${v}}'`).join(' AND ')}\`);`;
+  const cases = [
+    // Fixed, computed, set by whoever runs the app, converted and checked: the line gives the reason.
+    ['STATUS', 'low: no value from outside enters the text'],
+    ['now', 'low: no value from outside enters the text'],
+    ['REGION', 'REGION (process.env.REGION); low: is set by whoever runs the app'],
+    ['n', 'n (req.query.n); low: is converted with Number()'],
+    ['kind', "kind (req.query.kind); low: must be in [...]"],
+    ['kind, n, m, STATUS', "kind (req.query.kind), n (req.query.n), m (req.query.m); low: must be in [...]; is converted with Number()"],
+    // One value that nobody checked, or whose origin was not followed, is enough: then the line only names the values.
+    ['kind, id', 'id (req.query.id), kind (req.query.kind)'],
+    ['user', 'user (req.session.user)'],
+    ['id', 'id (req.query.id)'],
+  ];
+  const code = APP + [
+    "const STATUS = 'active';", 'const { REGION } = process.env;', "app.get('/', async (req, res) => {", 'const [n, m] = [Number(req.query.n), Number(req.query.m)];', 'const { kind, id } = req.query;', 'const { user } = req.session;',
+    'const now = Date.now();', "if (!['a', 'b'].includes(kind)) return res.sendStatus(400);", ...cases.map(([values]) => select(...values.split(', '))), 'return res.end();', select('STATUS'), '});', '',
+  ].join('\n');
+  const report = runDefense('check', pack(t, { 'app.js': code }));
+  const n = cases.length + 1;
+  assert.deepEqual([report.candidates.length, report.overview.warnings.total, exitCodeFor(report, { '--fail-on-warning': true })], [n, n, 4]);
+  assert.deepEqual(report.sqlSites.sites.filter((s) => !s.automaticEdit), []);
+  // The last call stands behind a return. Nothing is known about it, and the line says nothing.
+  const expected = [...cases.map(([, says], i) => `app.js:${i + 13}  ${says}`), `app.js:${cases.length + 14}`];
+  const shown = format(report).split('\n').filter((l) => /^ {4}app\.js:/.test(l)).map((l) => l.trim());
+  assert.deepEqual(shown, expected);
+  const all = format(report, { all: true }).split('\n').filter((l) => l.startsWith('warning '));
+  assert.deepEqual(all.map((l) => l.replace(/^warning (app\.js:\d+) \[01\] The value is written .* after the edit\.(?: \((.*)\))?$/, (m, at, says) => (says ? `${at}  ${says}` : at))), expected);
+  assert.deepEqual(toSarif(report).runs[0].results.map((r) => `${r.locations[0].physicalLocation.artifactLocation.uri}:${r.locations[0].physicalLocation.region.startLine}${r.message.text.replace(/^The value is written .* after the edit\.(?: \((.*)\))?$/, (m, says) => (says ? `  ${says}` : ''))}`), expected);
+});
+
+test('nothing is said about an editable call that the list did not read', (t) => {
+  const code = (more = '') => `${APP}const STATUS = 'active';\nexports.f = () => pool.query(\`SELECT id FROM t WHERE s = '\${STATUS}'\`);\n${more}`;
+  const report = runDefense('check', pack(t, { 'src/a.js': code(), 'src/large.js': code(`// ${'x'.repeat(1024 * 1024)}\n`), 'test/a.test.js': code() }));
+  assert.deepEqual(report.sqlSites.files.notAnalysed, [{ file: 'src/large.js', reason: 'too_large' }]);
+  const says = (text) => ['src/a.js', 'src/large.js', 'test/a.test.js'].map((file) => text.split('\n').filter((l) => l.includes(`${file}:6`) && !/^ {2}\d\d {2}/.test(l)).map((l) => l.includes('no value from outside')));
+  assert.deepEqual(says(format(report)), [[true], [false], [false]]);
+  assert.deepEqual(says(format(report, { all: true })), [[true], [false], [false]]);
 });
 
 test('a package that cannot be edited has one warning for one place', (t) => {
