@@ -36,19 +36,24 @@ test('a module of Node.js is never taken for an import that got lost', () => {
 
 test('which files an import can mean that was not found', () => {
   // The answer is the file with the import, or null.
-  const meant = (line, manifest = {}) => {
+  const meant = (line, manifest = {}, more = [], by = 'src/a.js') => {
     const project = new Project([
       { path: 'package.json', text: JSON.stringify(manifest) },
-      ...['src/db/items.js', 'src/db/parts/index.js', 'src/home.js'].map((path) => ({ path, text: '' })),
-      { path: 'src/a.js', text: `// first line\n${line}\n` },
+      ...['src/db/items.js', 'src/db/parts/index.js', 'src/home.js', ...more].map((path) => ({ path, text: '' })),
+      { path: by, text: `// first line\n${line}\n` },
     ]);
-    return ['src/db/items.js', 'src/db/parts/index.js', 'src/home.js', 'src/a.js'].filter((file) => project.mayBeLost(file) === 'src/a.js');
+    return ['src/db/items.js', 'src/db/parts/index.js', 'src/home.js', ...more, by].filter((file) => project.mayBeLost(file) === by);
   };
   const every = ['src/db/items.js', 'src/db/parts/index.js', 'src/home.js'];
   for (const line of ["import x from '@data';", "import '#data';", "const x = require('@');", "await import('~');", "import { type A, b } from '@data/index.js';", "import type from '#data';", "import { type as b } from '#data';"]) assert.deepEqual(meant(line), every, line);
   assert.deepEqual(meant("import { items } from '@data/items';"), ['src/db/items.js']);
   assert.deepEqual(meant("export * from '@data/parts/index.js';"), ['src/db/parts/index.js']);
-  assert.deepEqual(meant("import { items } from '#x/list';", { imports: { '#x/*': './dist/*/items.js' } }), ['src/db/items.js']);
+  // A file that a build makes is its source when there is only one with this name.
+  const built = { imports: { '#x/*': './dist/*/items.js' } };
+  assert.deepEqual(meant("import { items } from '#x/list';", built), []);
+  assert.deepEqual(meant("import { items } from '#x/list';", built, ['src/cloud/items.js']), ['src/db/items.js', 'src/cloud/items.js']);
+  const either = { imports: { '#x': { browser: './src/home.js', default: './src/db/items.js' } } };
+  assert.deepEqual(meant("import { items } from '#x';", either), ['src/home.js']);
   for (const line of [
     "import x from 'express';", "import x from '@scope/package';", "import x from './items.js';", "import x from 'node:fs';", "import 'punycode/';",
     "import type { A } from '#data';", "import type * as A from '@data';", "import { type A, type B as C } from '#data';", "import {} from '@data';", "export type { A } from '@data';",
@@ -57,14 +62,57 @@ test('which files an import can mean that was not found', () => {
   assert.deepEqual(meant("import x from '#data';", { dependencies: { pg: '8' }, imports: { '#data': { default: 'pg' } } }), []);
 });
 
+test('the parser says whether the words of an import in a file are one', () => {
+  const lost = (text, file = 'src/a.ts') => new Project([{ path: 'src/items.js', text: '' }, { path: file, text }]).mayBeLost('src/items.js') !== null;
+  for (const text of [
+    "import { a } from '@db';", "export { a } from '@db';", "export * from '@db';", "import '@db';", "if (b) import('@db').then(c);", "const { a } = require('@db');", "import a = require('@db');",
+    "export type Id = string\nimport { items } from '@db'\n", "import type { Row } from './row'\nimport { items } from '@db'\n",
+    "const a = \"select substring(b from '@db')\";\nconst { c } = require('@db');",
+    "import { a } from '@db';\nthis is no code ((;", // cannot be read
+  ]) assert.equal(lost(text), true, text);
+  for (const text of [
+    "const a = \"select substring(b from '@(.*)$') from c\";", "const a = `select substring(b from '#(\\\\w+)') from c`;", "throw new Error('cut the text from \"@\" to the end');",
+    "/*\nimport { a } from '@db';\n*/", "const a = 1; // was: import { a } from '@db';", "const a = 1; /* const { a } = require('@db'); */", "/** @type {import('@db').Handler} */\nconst a = 1;",
+    "type Row = import('@db').Row;", "let a: typeof import('@db');", "import type { Row } from '@db';", "export type * from '@db';", "import type a = require('@db');",
+  ]) assert.equal(lost(text), false, text);
+  assert.equal(lost('const a = <p>text from "@" to the end</p>;', 'src/a.jsx'), false);
+  // Without an end to what it may cost: a file that is not parsed counts as one with the import.
+  const text = "const a = 'the text from \"@\" to the end';\n";
+  assert.equal(lost(text + `// ${'x'.repeat(1024 * 1024)}`), true);
+  const slow = new Project([{ path: 'src/items.js', text: '' }, { path: 'src/a.js', text }]);
+  slow.within = () => { throw Object.assign(new Error('late'), { code: 'ERR_SCRIPT_EXECUTION_TIMEOUT' }); };
+  assert.equal(slow.mayBeLost('src/items.js'), 'src/a.js');
+});
+
 test('targets of "imports" in package.json that name no file, or not one', () => {
   const read = (imports, text = JSON.stringify({ imports })) => new Project([{ path: 'package.json', text }, { path: 'src/db.js', text: '' }, { path: 'src/other.js', text: '' }]).resolve('src/a.js', '#data');
   for (const imports of [null, 'text', 5, [], ['./src/db.js'], { '#data': null }, { '#data': 5 }, { '#data': {} }, { '#data': '../src/db.js' }, { data: './src/db.js' }]) assert.equal(read(imports), null);
   assert.equal(read(null, `{"imports":{"#data":${'{"default":'.repeat(50_000)}"./src/db.js"${'}'.repeat(50_000)}}}`), null);
-  // What holds for every program on Node.js comes before what somebody has to ask for.
   assert.equal(read({ '#data': { browser: './src/other.js', types: './src/db.d.ts', default: './src/db.js' } }), 'src/db.js');
   assert.equal(read({ '#data': { browser: './src/other.js' } }), 'src/other.js');
   assert.equal(read({ '#*': './src/$&/*.js', '#data': './src/db.js' }), 'src/db.js');
+});
+
+test('targets of "imports" in package.json that count where the program runs', () => {
+  const files = ['src/db.js', 'src/other.js', 'src/third.js', 'src/fake/db.js', 'src/a.js'].map((path) => ({ path, text: '' }));
+  const read = (entry) => new Project([{ path: 'package.json', text: JSON.stringify({ dependencies: { pg: '8' }, imports: { '#data': entry } }) }, ...files]).meanings('src/a.js', '#data').map((x) => x.file ?? x.source);
+  // Node.js takes the first condition that holds.
+  assert.deepEqual(read({ node: 'pg', default: './src/db.js' }), ['pg']);
+  assert.deepEqual(read({ default: './src/db.js', node: './src/other.js' }), ['src/db.js']);
+  assert.deepEqual(read({ import: './src/db.js', require: './src/other.js', default: './src/third.js' }), ['src/db.js', 'src/other.js']);
+  assert.deepEqual(read({ import: './src/db.js', default: './src/third.js' }), ['src/db.js', 'src/third.js']);
+  assert.deepEqual(read([null, '../db.js', './src/other.js', './src/db.js']), ['src/other.js']);
+  assert.deepEqual(read({ node: { production: './src/db.js' }, default: './src/other.js' }), ['src/db.js', 'src/other.js']);
+  // Somebody has to ask for the others. One for tests, a browser or types counts only when there is nothing else.
+  assert.deepEqual(read({ production: './src/db.js', staging: 'pg', default: './src/other.js' }), ['src/db.js', 'pg', 'src/other.js']);
+  for (const name of ['test', 'unit-test', 'jest', 'mock', 'browser', 'types', 'types@>=5']) assert.deepEqual(read({ [name]: './src/fake/db.js', default: 'pg' }), ['pg'], name);
+  assert.deepEqual(read({ test: './src/fake/db.js' }), ['src/fake/db.js']);
+  assert.deepEqual(read({ test: 'pg' }), ['pg']);
+  // A file that a build makes: its source, or a file that nobody knows.
+  assert.deepEqual(read({ development: './src/other.js', default: './dist/other.js' }), ['src/other.js']);
+  assert.deepEqual(read('./dist/src/db.js'), ['src/db.js']);
+  assert.deepEqual(read({ production: './dist/real.js', default: './src/db.js' }), ['#data', 'src/db.js']);
+  assert.deepEqual(read(Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`c${i}`, `pg/${i}`]))).length, 6);
 });
 
 const brief = (report) => report.sqlSites.sites.map((s) => `${s.level} ${s.file}:${s.line} ${s.value} -> ${s.place}`);
@@ -112,6 +160,69 @@ test('a route that passes fixed text does not hide a route behind an import', (t
   // With every import found there is nothing to say.
   const { 'src/search.js': _, ...closed } = files;
   assert.deepEqual(brief(runDefense('check', pack(t, { ...closed, 'package.json': manifest() }))), []);
+});
+
+// Ways in which src/items gives a function to whoever imports it as db: the text of the file, with $ for the call of the
+// database, and what a caller writes, with v for the value.
+const OWN = 'class Items { list(sort) { return $; } }\n';
+const HANDED = {
+  'an object of a class': [`${OWN}export const make = () => new Items();`, 'db.make().list(v)'],
+  'an object of a class behind a promise': [`${OWN}export const make = async () => new Items();`, '(await db.make()).list(v)'],
+  'an object in an object': [`${OWN}export const make = () => ({ items: new Items() });`, 'db.make().items.list(v)'],
+  'a field': ['export class Items { list = async (sort) => $; }', 'new db.Items().list(v)'],
+  'a field with an object of functions': ['export class Db { items = { list: (sort) => $ }; }', 'new db.Db().items.list(v)'],
+  'a field of a parent': ['class Base { list = (sort) => $; }\nexport class Items extends Base {}', 'new db.Items().list(v)'],
+  'a static method of a parent': ['class Base { static list(sort) { return $; } }\nexport class Items extends Base {}', 'db.Items.list(v)'],
+  'a constructor': ['export class Items { constructor(sort) { $; } }', 'new db.Items(v)'],
+  'what a constructor sets': ['export class Items { constructor() { this.list = (sort) => $; } }', 'new db.Items().list(v)'],
+  'what the constructor of a parent sets': ['class Base { constructor(pool) { this.list = (sort) => $; } }\nexport class Items extends Base {}', "new db.Items(new (require('pg').Pool)()).list(v)"],
+  'an object that a constructor makes': [`${OWN}export class Db { constructor() { this.items = new Items(); } }`, 'new db.Db().items.list(v)'],
+  'what a method sets': ['export class Items { open() { this.list = (sort) => $; } }', '(() => { const items = new db.Items(); items.open(); return items.list(v); })()'],
+  'a getter': [`${OWN}export class Db { get items() { return new Items(); } }`, 'new db.Db().items.list(v)'],
+  'a setter': ['export class Items { set order(sort) { $; } }', '(new db.Items().order = v)'],
+  'a static setter': ['export class Items { static set order(sort) { $; } }', '(db.Items.order = v)'],
+  'a method that looks into a private table': ["export class Db { #all = new Map([['list', (sort) => $]]); get(name) { return this.#all.get(name); } }", "new db.Db().get('list')(v)"],
+  'a protected method': ['export class Items { protected list(sort) { return $; } }', 'new (class extends db.Items { all() { return this.list(v); } })().all()'],
+  'a pool of its own': ['export class Items { constructor(private readonly pool: Pool) {}\n  list = (sort: string) => this.$; }', "new db.Items(new (require('pg').Pool)()).list(v)"],
+  'an object that a function fills': ['export const plug = (app) => { app.items = (sort) => $; };', '(() => { const app = {}; db.plug(app); return app.items(v); })()'],
+  'the argument of a callback': [`${OWN}export const open = (run) => run(null, new Items());`, 'db.open((error, items) => items.list(v))'],
+  'a generator': ['export function* all() { yield { list: (sort) => $ }; }', '[...db.all()][0].list(v)'],
+  'an event': ["import { EventEmitter } from 'node:events';\nexport const bus = new EventEmitter();\nbus.on('list', (sort) => $);", "db.bus.emit('list', v)"],
+  'a constructor function': ['function Items() { this.list = (sort) => $; }\nmodule.exports = { Items };', 'new db.Items().list(v)'],
+};
+
+test('whatever a file hands out can be called with a value of a request behind an import that was not found', () => {
+  const caller = (from, call, value) => `const db = require('${from}');\nconst home = require('express').Router();\nhome.get('/', async (req, res) => { res.json(await ${call.replace(/\bv\b/, value)}); });\n`;
+  for (const [name, [text, call]] of Object.entries(HANDED)) {
+    const places = (...more) => {
+      const { sites, problems } = listSqlSites([
+        { path: 'package.json', text: JSON.stringify({ dependencies: { express: '5.1.0', pg: '8.23.1' } }) },
+        { path: 'src/items.ts', text: `import { Pool } from 'pg';\nconst pool = new Pool();\n${text.replace('$', 'pool.query(`SELECT * FROM items ORDER BY ${sort}`)')}\n` },
+        ...more,
+      ]);
+      assert.deepEqual(problems, [], name);
+      return sites.filter((s) => s.file === 'src/items.ts').map((s) => `${s.level} ${s.value}`);
+    };
+    const unseen = { path: 'src/search.js', text: caller('@app/items', call, 'req.query.sort') };
+    for (const known of [{ path: 'src/home.js', text: caller('./items', call, "'name'") }, { path: 'src/job.js', text: `const db = require('./items');\nexports.job = async () => ${call.replace(/\bv\b/, "'name'")};\n` }]) {
+      assert.deepEqual(places(known, unseen), ['check sort'], `${name}, ${known.path}`);
+      assert.deepEqual(places(known).filter((place) => !place.startsWith('low')), [], `${name}, ${known.path} alone`);
+    }
+    assert.deepEqual(places({ path: 'src/home.js', text: caller('./items', call, 'req.query.sort') }), ['first sort'], name);
+  }
+});
+
+test('a file for tests behind a condition of "imports" stays a test', (t) => {
+  const files = {
+    'package.json': JSON.stringify({ name: 'app', type: 'module', dependencies: { pg: '8.23.1' }, imports: { '#pg': { test: './test/pg.js', default: 'pg' } } }),
+    'test/pg.js': "import { Pool as Own } from 'pg';\nexport class Pool { query(text) { return new Own().query(`EXPLAIN ${text}`); } }\n",
+    'src/run.js': "import { Pool } from '#pg';\nconst pool = new Pool();\nexport const run = (req) => pool.query(req.body.sql);\n",
+  };
+  const report = runDefense('check', pack(t, files));
+  assert.deepEqual(brief(report), ['first src/run.js:3 req.body.sql -> the whole statement']);
+  // When the program itself can load it, it is code like any other.
+  files['package.json'] = files['package.json'].replace('"test"', '"local"');
+  assert.deepEqual(brief(runDefense('check', pack(t, files))), ['first src/run.js:3 req.body.sql -> the whole statement', 'first test/pg.js:2 text -> the statement text']);
 });
 
 test('files that hand a name on in a circle do not stop the check', (t) => {
