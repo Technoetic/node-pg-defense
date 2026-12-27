@@ -170,12 +170,25 @@ test('a place that an edit can bind stands in the reports once', (t) => {
   assert.equal(toSarif(report, { all: true }).runs[0].results.filter((r) => r.ruleId.endsWith('01')).length, 1);
 });
 
+// The lines about the calls that apply can edit: in the short report, with --all and in SARIF.
+const NOTHING = 'no value from outside was seen here';
+function editLines(report) {
+  const remark = (text) => text.replace(/^The value is written .* after the edit\.(?: \((.*)\))?$/, (m, says) => (says ? `  ${says}` : ''));
+  const sarif = toSarif(report).runs[0].results.filter((r) => r.message.text.startsWith('The value is written '));
+  return [
+    format(report).split('\n').filter((l) => /^ {4}\S+:\d+/.test(l) && !l.includes(' -> ')).map((l) => l.trim()),
+    format(report, { all: true }).split('\n').map((l) => /^warning (\S+:\d+) \[01\] (The value is written .*)$/.exec(l)).filter(Boolean).map(([, at, message]) => at + remark(message)),
+    sarif.map(({ message, locations: [{ physicalLocation: at }] }) => `${at.artifactLocation.uri}:${at.region.startLine}${remark(message.text)}`),
+  ];
+}
+
 test('an editable place is a warning at every level, and the line says when nothing from outside needs a look', (t) => {
   const select = (...values) => `await pool.query(\`SELECT id FROM t WHERE ${values.map((v, i) => `c${i} = '\${${v}}'`).join(' AND ')}\`);`;
   const cases = [
-    // Fixed, computed, set by whoever runs the app, converted and checked: the line gives the reason.
-    ['STATUS', 'low: no value from outside enters the text'],
-    ['now', 'low: no value from outside enters the text'],
+    // Fixed or computed: that is what was seen, and no level.
+    ['STATUS', NOTHING],
+    ['now', NOTHING],
+    // Set by whoever runs the app, converted and checked: the line gives the reason.
     ['REGION', 'REGION (process.env.REGION); low: is set by whoever runs the app'],
     ['n', 'n (req.query.n); low: is converted with Number()'],
     ['kind', "kind (req.query.kind); low: must be in [...]"],
@@ -195,20 +208,47 @@ test('an editable place is a warning at every level, and the line says when noth
   assert.deepEqual(report.sqlSites.sites.filter((s) => !s.automaticEdit), []);
   // The last call stands behind a return. Nothing is known about it, and the line says nothing.
   const expected = [...cases.map(([, says], i) => `app.js:${i + 13}  ${says}`), `app.js:${cases.length + 14}`];
-  const shown = format(report).split('\n').filter((l) => /^ {4}app\.js:/.test(l)).map((l) => l.trim());
-  assert.deepEqual(shown, expected);
-  const all = format(report, { all: true }).split('\n').filter((l) => l.startsWith('warning '));
-  assert.deepEqual(all.map((l) => l.replace(/^warning (app\.js:\d+) \[01\] The value is written .* after the edit\.(?: \((.*)\))?$/, (m, at, says) => (says ? `${at}  ${says}` : at))), expected);
-  assert.deepEqual(toSarif(report).runs[0].results.map((r) => `${r.locations[0].physicalLocation.artifactLocation.uri}:${r.locations[0].physicalLocation.region.startLine}${r.message.text.replace(/^The value is written .* after the edit\.(?: \((.*)\))?$/, (m, says) => (says ? `  ${says}` : ''))}`), expected);
+  for (const lines of editLines(report)) assert.deepEqual(lines, expected);
 });
 
-test('nothing is said about an editable call that the list did not read', (t) => {
-  const code = (more = '') => `${APP}const STATUS = 'active';\nexports.f = () => pool.query(\`SELECT id FROM t WHERE s = '\${STATUS}'\`);\n${more}`;
-  const report = runDefense('check', pack(t, { 'src/a.js': code(), 'src/large.js': code(`// ${'x'.repeat(1024 * 1024)}\n`), 'test/a.test.js': code() }));
-  assert.deepEqual(report.sqlSites.files.notAnalysed, [{ file: 'src/large.js', reason: 'too_large' }]);
-  const says = (text) => ['src/a.js', 'src/large.js', 'test/a.test.js'].map((file) => text.split('\n').filter((l) => l.includes(`${file}:6`) && !/^ {2}\d\d {2}/.test(l)).map((l) => l.includes('no value from outside')));
-  assert.deepEqual(says(format(report)), [[true], [false], [false]]);
-  assert.deepEqual(says(format(report, { all: true })), [[true], [false], [false]]);
+test('nothing is said about an editable call that the list did not read, or when a file is missing in it', (t) => {
+  const code = (more = '') => `${APP}const STATUS = 'active';\nexports.f = () => pool.query(\`SELECT id FROM t WHERE s = '\${STATUS}'\`);\nexports.g = (x) => {\n  const n = Number(x);\n  return pool.query(\`SELECT id FROM t WHERE n = '\${n}'\`);\n};\n${more}`;
+  const files = { 'src/a.js': code(), 'test/a.test.js': code() };
+  const whole = runDefense('check', pack(t, files));
+  assert.equal(whole.sqlSites.complete, true);
+  for (const lines of editLines(whole)) assert.deepEqual(lines, [`src/a.js:6  ${NOTHING}`, 'src/a.js:9  n (x); low: is converted with Number()', 'test/a.test.js:6', 'test/a.test.js:9']);
+  // The file that was not read can call these functions with anything. The other line still names its value.
+  const report = runDefense('check', pack(t, { ...files, 'src/large.js': code(`// ${'x'.repeat(1024 * 1024)}\n`) }));
+  assert.deepEqual([report.sqlSites.complete, report.sqlSites.files.notAnalysed], [false, [{ file: 'src/large.js', reason: 'too_large' }]]);
+  for (const lines of editLines(report)) assert.deepEqual(lines, ['src/a.js:6', 'src/a.js:9  n (x)', 'src/large.js:6', 'src/large.js:9', 'test/a.test.js:6', 'test/a.test.js:9']);
+});
+
+test('an editable call that a request value reaches unseen is not called low', (t) => {
+  const head = "const { Pool } = require('pg');\nconst pool = new Pool();\n";
+  const app = "const app = require('express')();\n";
+  const find = `${head}exports.find = (v) => pool.query(\`SELECT id FROM t WHERE k = '\${v}'\`);\n`;
+  const fixed = "require('./find').find('A-1');\n";
+  const route = (call) => `${app}app.get('/', async (req, res) => res.json(await ${call}(req.query.v)));\n`;
+  const cases = {
+    'a file with a computed name': { 'find.js': find, 'fixed.js': fixed, 'app.js': route("require('./' + process.env.STORE).find") },
+    'the same, and the other caller waits in a function': { 'find.js': find, 'fixed.js': "const { find } = require('./find');\nexports.first = () => find('A-1');\n", 'app.js': route("require('./' + process.env.STORE).find") },
+    'another way to load a file': { 'find.js': find, 'fixed.js': fixed, 'app.js': "const load = require('node:module').createRequire(__filename);\n" + route("load('./find').find") },
+    'a file with the name of a test': { 'find.js': find, 'fixed.js': fixed, 'src/tests/app.test.js': route("require('../../find').find") },
+    'one of the values of an object': { 'find.js': `${find}exports.find('A-1');\n`, 'app.js': "const { find } = require('./find');\n" + route('Object.values({ find })[0]') },
+    'a function that calls itself': { 'find.js': `${head}${app}const walk = (list, v, w) => (list.length ? walk(list.slice(1), w, list[0]) : pool.query(\`SELECT id FROM t WHERE k = '\${v}'\`));\napp.post('/', async (req, res) => res.json(await walk(req.body.list, 'a', 'b')));\n` },
+  };
+  for (const [name, files] of Object.entries(cases)) {
+    const report = runDefense('check', pack(t, files));
+    assert.equal(report.candidates.length, 1, name);
+    for (const lines of editLines(report)) assert.deepEqual(lines, [`find.js:${report.candidates[0].line}  ${NOTHING}`], name);
+  }
+  // When the caller that was not found stands in a file that could not be read, the report names that file, and the line says nothing.
+  const broken = runDefense('check', pack(t, { 'find.js': find, 'fixed.js': fixed, 'app.js': "const { find } = require('./find');\n" + route('find') + 'const = 3;\n' }));
+  assert.equal(broken.sqlSites.complete, false);
+  for (const lines of editLines(broken)) assert.deepEqual(lines, ['find.js:3']);
+  // Found, it names the value.
+  const found = runDefense('check', pack(t, { 'find.js': find, 'fixed.js': fixed, 'app.js': "const { find } = require('./find');\n" + route('find') }));
+  for (const lines of editLines(found)) assert.deepEqual(lines, ['find.js:3  v (req.query.v)']);
 });
 
 test('the call that most places share is named once, above the first places that need it', (t) => {
