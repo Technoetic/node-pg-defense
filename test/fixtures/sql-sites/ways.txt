@@ -611,3 +611,14 @@ app.post('/2', async (req, res) => {
   ids.push(5);
   await pool.query(`SELECT * FROM t WHERE id IN (${ids})`); //> low | ids | an IN list
 });
+
+=== the shown expression keeps its parentheses
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const n = parseInt(req.body.n, 10), size = Number(req.body.size);
+  await pool.query(`SELECT * FROM t LIMIT 5 OFFSET ${(n - 1) * 5}`); //> low | (n - 1) * 5 | OFFSET
+  await pool.query(`SELECT * FROM t LIMIT 5 OFFSET ${n * size - size}`); //> low | n * size - size | OFFSET
+  await pool.query(`SELECT * FROM t LIMIT 5 OFFSET ${(n - size)}`); //> low | n - size | OFFSET
+  await pool.query(`SELECT * FROM t ORDER BY ${(req.query.s || 'id').trim()}`); //> first | (req.query.s || "id").trim() | ORDER BY
+});
