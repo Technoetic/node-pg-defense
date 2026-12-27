@@ -79,6 +79,7 @@
     "Nginx configuration references PQ-JWT/ML-DSA without large_client_head",
     "Nginx large_client_header_buffers is below 16k; RFC 9964 ML-DSA-65/87 ",
     "Non-null hash algorithm passed to sign/verify alongside ML-DSA/SLH-DSA",
+    "Polymorphic JOSE/COSE algorithm \"EdDSA\" is configured on a PQ-JWT/AKP ",
     "jose jwtVerify on a PQ-JWT path omits an explicit algorithms allowlist"
   ],
   "44": [
@@ -93,6 +94,7 @@
     "Synchronous SLH-DSA signing (~250 ms/op) detected on the main thread; "
   ],
   "46": [
+    "NIST SP 800-232 Ascon identifier detected without a lightweight-bounda",
     "OpenSSL config sets default_properties = fips=yes without including fi",
     "{} keeps standalone X25519 in ssl_groups alongside FIPS references; Po"
   ],
@@ -168,6 +170,7 @@
   ],
   "66": [
     "An HQC/FN-DSA OID is hardcoded while both FIPS drafts are unpublished ",
+    "Experimental KEMTLS / auth-KEM TLS handshake profile referenced withou",
     "Falcon/FN-DSA signing is called with no constant-time evidence marker ",
     "HQC/FN-DSA identifier appears with no watchlist/registry marker in thi",
     "HQC/FN-DSA is activated (enable flag or negotiated group/sigalg entry)"

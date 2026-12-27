@@ -1,6 +1,6 @@
 {
   "name": "node-pg-defense",
-  "version": "0.32.0",
+  "version": "0.33.0",
   "private": true,
   "description": "Local review of SQL injection and database security in Node.js and PostgreSQL applications, for coding agents and CI",
   "license": "MIT",

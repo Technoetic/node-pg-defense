@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.32.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.32.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.33.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.33.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </div>
@@ -30,7 +30,7 @@ Node.js와 PostgreSQL을 쓰는 앱의 코드를 읽고, SQL 인젝션과 데이
 Node.js 22.16.0 이상과 Git이 필요합니다. `../my-service`를 앱의 `package.json`이 있는 폴더로 바꾸세요. `check`는 아무 파일도 바꾸지 않습니다.
 
 ```sh
-git clone --branch v0.32.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.33.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 node scripts/pg-defense.cjs check --project "../my-service"
 ```
@@ -38,7 +38,7 @@ node scripts/pg-defense.cjs check --project "../my-service"
 작은 예제 앱을 검사하면 이렇게 나옵니다. 보고서의 문장은 영어입니다.
 
 ```text
-node-pg-defense 0.32.0 check | pg
+node-pg-defense 0.33.0 check | pg
 Read 4 files: 3 JavaScript, 1 settings, manifests and lock files.
 Not followed: calls through your own helper functions; values that come from another file. Read the callers of your query helpers yourself.
 
