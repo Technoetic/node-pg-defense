@@ -261,7 +261,11 @@ express().get('/', async (req, res) => { res.json(await items('name')); });
 === the file of another condition, and a built file that is not there
 --- package.json
 { "name": "app", "type": "module", "dependencies": { "pg": "8.23.1", "express": "5.1.0" },
-  "imports": { "#db": { "cloud": "./src/cloud/items.js", "default": "./src/local/items.js" }, "#x/queries": "./dist/store/parts.js" } }
+  "imports": {
+    "#db": { "browser": "./src/web/items.js", "cloud": "./src/cloud/items.js", "default": "./src/local/items.js" },
+    "#x/queries": "./dist/store/parts.js",
+    "#orders": { "types": "./src/typed/orders.js", "default": "./dist/orders.js" }
+  } }
 --- src/local/items.js
 import { Pool } from 'pg';
 const pool = new Pool();
@@ -269,23 +273,133 @@ export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`
 --- src/cloud/items.js
 import { Pool } from 'pg';
 const pool = new Pool();
+export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> first | sort | ORDER BY
+--- src/web/items.js
+import { Pool } from 'pg';
+const pool = new Pool();
 export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> check | sort | ORDER BY
 --- src/store/parts.js
 import { Pool } from 'pg';
 const pool = new Pool();
-export const parts = (sort) => pool.query(`SELECT * FROM parts ORDER BY ${sort}`); //> check | sort | ORDER BY
+export const parts = (sort) => pool.query(`SELECT * FROM parts ORDER BY ${sort}`); //> first | sort | ORDER BY
+--- src/typed/orders.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const orders = (sort) => pool.query(`SELECT * FROM orders ORDER BY ${sort}`); //> first | sort | ORDER BY
+--- src/other/orders.js
+export const orders = [];
 --- src/search.js
 import express from 'express';
 import { items } from '#db';
 import { parts } from '#x/queries';
+import { orders } from '#orders';
 export const search = express.Router();
-search.get('/', async (req, res) => { res.json([await items(req.query.sort), await parts(req.query.sort)]); });
+search.get('/', async (req, res) => { res.json([await items(req.query.sort), await parts(req.query.sort), await orders(req.query.sort)]); });
 --- src/home.js
 import express from 'express';
 import { items } from './cloud/items.js';
+import { items as web } from './web/items.js';
 import { parts } from './store/parts.js';
 export const home = express.Router();
-home.get('/', async (req, res) => { res.json([await items('name'), await parts('name')]); });
+home.get('/', async (req, res) => { res.json([await items('name'), await web('name'), await parts('name')]); });
+
+=== a stand-in behind a condition of "imports" does not take the place of a package
+--- package.json
+{ "name": "app", "type": "module", "dependencies": { "pg": "8.23.1", "knex": "3.1.0", "postgres": "4.3.0", "express": "5.1.0" },
+  "imports": {
+    "#pg": { "test": "./src/fake/pg.js", "default": "pg" },
+    "#db/*": { "node": "*", "default": "./src/fake/*.js" },
+    "#postgres": { "development": "./src/fake/postgres.js", "default": "postgres" }
+  } }
+--- src/fake/pg.js
+export class Pool { async query() { return { rows: [] }; } }
+--- src/fake/knex.js
+export default function knex() { return () => ({ orderByRaw: async () => [], whereRaw: async () => [] }); }
+--- src/fake/postgres.js
+export default () => Object.assign(async () => [], { unsafe: async () => [] });
+--- src/pool.js
+import { Pool } from '#pg';
+export * from '#pg';
+export class Db extends Pool {
+  sorted(sort) { return this.query(`SELECT * FROM items ORDER BY ${sort}`); } //> first | sort | ORDER BY
+}
+export const pool = new Pool();
+--- src/app.js
+import express from 'express';
+import knex from '#db/knex';
+import postgres from '#postgres';
+import { pool, Db, Pool } from './pool.js';
+const app = express();
+const db = knex({ client: 'pg' });
+const sql = postgres();
+const own = new Db();
+app.post('/', async (req, res) => { res.json(await pool.query(req.body.sql)); }); //> first | req.body.sql | the whole statement
+app.post('/new', async (req, res) => { res.json(await new Pool().query(req.body.sql)); }); //> first | req.body.sql | the whole statement
+app.post('/own', async (req, res) => { res.json([await own.query(req.body.sql), await own.sorted(req.query.sort)]); }); //> first | req.body.sql | the whole statement
+app.get('/a', async (req, res) => { res.json(await db('items').orderByRaw(req.query.sort)); }); //> first | req.query.sort | the whole SQL fragment
+app.get('/b', async (req, res) => { res.json(await sql.unsafe(req.query.text)); }); //> first | req.query.text | the whole SQL fragment
+app.get('/c', async (req, res) => { res.json(await sql`SELECT * FROM items ${sql.unsafe('ORDER BY ' + req.query.sort)}`); }); //> first | req.query.sort | ORDER BY
+app.get('/d', async (req, res) => { res.json(await sql`SELECT * FROM items WHERE id = ${req.query.id}`); });
+app.get('/e', async (req, res) => { res.json(await pool.query('SELECT * FROM items WHERE id = $1', [req.query.id])); });
+
+=== two files behind conditions of "imports": the program can run with each of them
+--- package.json
+{ "name": "app", "type": "module", "dependencies": { "pg": "8.23.1", "express": "5.1.0" },
+  "imports": {
+    "#db": { "production": "./src/db.js", "default": "./src/fake/db.js" },
+    "#lists": { "production": "./src/lists.js", "default": "./src/fake/lists.js" },
+    "#data": { "import": "./src/data.mjs", "require": "./src/data.cjs", "default": "./src/fake/data.js" }
+  } }
+--- src/db.js
+import { Pool } from 'pg';
+export const pool = new Pool();
+export const run = (text) => pool.query(text); //> first | text | the whole statement
+export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> first | sort | ORDER BY
+export const only = (sort) => pool.query(`SELECT * FROM only ORDER BY ${sort}`); //> first | sort | ORDER BY
+--- src/fake/db.js
+export const pool = { query: async () => ({ rows: [] }) };
+export const run = async () => ({ rows: [] });
+export const items = async () => [];
+--- src/lists.js
+export const SORTS = { name: 'name', price: 'price DESC' };
+export const COLUMNS = ['id', 'name'];
+export const more = new Set(['id']);
+--- src/fake/lists.js
+export const SORTS = { name: 'name' };
+export const COLUMNS = ['id'];
+--- src/data.mjs
+export const table = (name) => `SELECT * FROM ${name}`; //> first | name | a table or schema name
+--- src/data.cjs
+exports.table = (name) => 'SELECT * FROM ' + name; //> first | name | a table or schema name
+--- src/fake/data.js
+export const table = (name) => `SELECT 1 AS ${name}`;
+--- src/app.js
+import express from 'express';
+import { pool, run, items, only } from '#db';
+import { SORTS, COLUMNS, more } from '#lists';
+import { table } from '#data';
+const app = express();
+app.post('/', async (req, res) => { res.json([await pool.query(req.body.sql), await run(req.body.text)]); }); //> first | req.body.sql | the whole statement
+app.get('/', async (req, res) => { res.json([await items(req.query.sort), await only(req.query.sort), await pool.query(table(req.query.name))]); });
+app.get('/a', async (req, res) => {
+  const { sort } = req.query;
+  res.json(await pool.query(`SELECT * FROM a ORDER BY ${SORTS[sort] ?? 'id'}`));
+});
+app.get('/b', async (req, res) => {
+  const { sort } = req.query;
+  if (!COLUMNS.includes(sort)) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM b ORDER BY ${sort}`)); //> low | sort | ORDER BY
+});
+app.get('/c', async (req, res) => {
+  const { sort } = req.query;
+  if (!Object.hasOwn(SORTS, sort)) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM c ORDER BY ${SORTS[sort]}`));
+});
+app.get('/d', async (req, res) => {
+  const { sort } = req.query;
+  if (!more.has(sort)) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM d ORDER BY ${sort}`)); //> low | sort | ORDER BY
+});
 
 === a caller behind an import that was not found, and another one that passes fixed text
 --- src/database/items.js
@@ -446,6 +560,22 @@ export const list = async (req, res) => { res.json(await pool.query(`SELECT * FR
 import express from 'express';
 import { check, list } from './handlers.js';
 express().get('/', check, list);
+
+=== a star in "imports" that stands for the modules of a package leads to no file
+--- package.json
+{ "name": "app", "type": "module", "dependencies": { "pg": "8.23.1", "express": "5.1.0", "some-tools": "1.0.0" },
+  "imports": { "#tools/*": "some-tools/*", "#fs": "fs" } }
+--- src/items.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const items = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`);
+--- src/home.js
+import express from 'express';
+import fs from '#fs';
+import { tidy } from '#tools/items';
+import { items } from './items.js';
+export const home = express.Router();
+home.get('/', async (req, res) => { fs.accessSync('.'); res.json(tidy(await items('name'))); });
 
 === imports that bring nothing, and one of a package
 --- package.json

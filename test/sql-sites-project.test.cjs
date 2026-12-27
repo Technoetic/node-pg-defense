@@ -34,19 +34,24 @@ test('a module of Node.js is never taken for an import that got lost', () => {
 
 test('which files an import can mean that was not found', () => {
   // The answer is the file with the import, or null.
-  const meant = (line, manifest = {}) => {
+  const meant = (line, manifest = {}, more = [], by = 'src/a.js') => {
     const project = new Project([
       { path: 'package.json', text: JSON.stringify(manifest) },
-      ...['src/db/items.js', 'src/db/parts/index.js', 'src/home.js'].map((path) => ({ path, text: '' })),
-      { path: 'src/a.js', text: `// first line\n${line}\n` },
+      ...['src/db/items.js', 'src/db/parts/index.js', 'src/home.js', ...more].map((path) => ({ path, text: '' })),
+      { path: by, text: `// first line\n${line}\n` },
     ]);
-    return ['src/db/items.js', 'src/db/parts/index.js', 'src/home.js', 'src/a.js'].filter((file) => project.mayBeLost(file) === 'src/a.js');
+    return ['src/db/items.js', 'src/db/parts/index.js', 'src/home.js', ...more, by].filter((file) => project.mayBeLost(file) === by);
   };
   const every = ['src/db/items.js', 'src/db/parts/index.js', 'src/home.js'];
   for (const line of ["import x from '@data';", "import '#data';", "const x = require('@');", "await import('~');", "import { type A, b } from '@data/index.js';", "import type from '#data';", "import { type as b } from '#data';"]) assert.deepEqual(meant(line), every, line);
   assert.deepEqual(meant("import { items } from '@data/items';"), ['src/db/items.js']);
   assert.deepEqual(meant("export * from '@data/parts/index.js';"), ['src/db/parts/index.js']);
-  assert.deepEqual(meant("import { items } from '#x/list';", { imports: { '#x/*': './dist/*/items.js' } }), ['src/db/items.js']);
+  // A file that a build makes is its source when there is only one with this name.
+  const built = { imports: { '#x/*': './dist/*/items.js' } };
+  assert.deepEqual(meant("import { items } from '#x/list';", built), []);
+  assert.deepEqual(meant("import { items } from '#x/list';", built, ['src/cloud/items.js']), ['src/db/items.js', 'src/cloud/items.js']);
+  const either = { imports: { '#x': { browser: './src/home.js', default: './src/db/items.js' } } };
+  assert.deepEqual(meant("import { items } from '#x';", either), ['src/home.js']);
   for (const line of [
     "import x from 'express';", "import x from '@scope/package';", "import x from './items.js';", "import x from 'node:fs';", "import 'punycode/';",
     "import type { A } from '#data';", "import type * as A from '@data';", "import { type A, type B as C } from '#data';", "import {} from '@data';", "export type { A } from '@data';",
@@ -59,10 +64,31 @@ test('targets of "imports" in package.json that name no file, or not one', () =>
   const read = (imports, text = JSON.stringify({ imports })) => new Project([{ path: 'package.json', text }, { path: 'src/db.js', text: '' }, { path: 'src/other.js', text: '' }]).resolve('src/a.js', '#data');
   for (const imports of [null, 'text', 5, [], ['./src/db.js'], { '#data': null }, { '#data': 5 }, { '#data': {} }, { '#data': '../src/db.js' }, { data: './src/db.js' }]) assert.equal(read(imports), null);
   assert.equal(read(null, `{"imports":{"#data":${'{"default":'.repeat(50_000)}"./src/db.js"${'}'.repeat(50_000)}}}`), null);
-  // What holds for every program on Node.js comes before what somebody has to ask for.
   assert.equal(read({ '#data': { browser: './src/other.js', types: './src/db.d.ts', default: './src/db.js' } }), 'src/db.js');
   assert.equal(read({ '#data': { browser: './src/other.js' } }), 'src/other.js');
   assert.equal(read({ '#*': './src/$&/*.js', '#data': './src/db.js' }), 'src/db.js');
+});
+
+test('targets of "imports" in package.json that count where the program runs', () => {
+  const files = ['src/db.js', 'src/other.js', 'src/third.js', 'src/fake/db.js', 'src/a.js'].map((path) => ({ path, text: '' }));
+  const read = (entry) => new Project([{ path: 'package.json', text: JSON.stringify({ dependencies: { pg: '8' }, imports: { '#data': entry } }) }, ...files]).meanings('src/a.js', '#data').map((x) => x.file ?? x.source);
+  // Node.js takes the first condition that holds.
+  assert.deepEqual(read({ node: 'pg', default: './src/db.js' }), ['pg']);
+  assert.deepEqual(read({ default: './src/db.js', node: './src/other.js' }), ['src/db.js']);
+  assert.deepEqual(read({ import: './src/db.js', require: './src/other.js', default: './src/third.js' }), ['src/db.js', 'src/other.js']);
+  assert.deepEqual(read({ import: './src/db.js', default: './src/third.js' }), ['src/db.js', 'src/third.js']);
+  assert.deepEqual(read([null, '../db.js', './src/other.js', './src/db.js']), ['src/other.js']);
+  assert.deepEqual(read({ node: { production: './src/db.js' }, default: './src/other.js' }), ['src/db.js', 'src/other.js']);
+  // Somebody has to ask for the others. One for tests, a browser or types counts only when there is nothing else.
+  assert.deepEqual(read({ production: './src/db.js', staging: 'pg', default: './src/other.js' }), ['src/db.js', 'pg', 'src/other.js']);
+  for (const name of ['test', 'unit-test', 'jest', 'mock', 'browser', 'types', 'types@>=5']) assert.deepEqual(read({ [name]: './src/fake/db.js', default: 'pg' }), ['pg'], name);
+  assert.deepEqual(read({ test: './src/fake/db.js' }), ['src/fake/db.js']);
+  assert.deepEqual(read({ test: 'pg' }), ['pg']);
+  // A file that a build makes: its source, or a file that nobody knows.
+  assert.deepEqual(read({ development: './src/other.js', default: './dist/other.js' }), ['src/other.js']);
+  assert.deepEqual(read('./dist/src/db.js'), ['src/db.js']);
+  assert.deepEqual(read({ production: './dist/real.js', default: './src/db.js' }), ['#data', 'src/db.js']);
+  assert.deepEqual(read(Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`c${i}`, `pg/${i}`]))).length, 6);
 });
 
 const brief = (report) => report.sqlSites.sites.map((s) => `${s.level} ${s.file}:${s.line} ${s.value} -> ${s.place}`);
@@ -110,6 +136,19 @@ test('a route that passes fixed text does not hide a route behind an import', (t
   // With every import found there is nothing to say.
   const { 'src/search.js': _, ...closed } = files;
   assert.deepEqual(brief(runDefense('check', pack(t, { ...closed, 'package.json': manifest() }))), []);
+});
+
+test('a file for tests behind a condition of "imports" stays a test', (t) => {
+  const files = {
+    'package.json': JSON.stringify({ name: 'app', type: 'module', dependencies: { pg: '8.23.1' }, imports: { '#pg': { test: './test/pg.js', default: 'pg' } } }),
+    'test/pg.js': "import { Pool as Own } from 'pg';\nexport class Pool { query(text) { return new Own().query(`EXPLAIN ${text}`); } }\n",
+    'src/run.js': "import { Pool } from '#pg';\nconst pool = new Pool();\nexport const run = (req) => pool.query(req.body.sql);\n",
+  };
+  const report = runDefense('check', pack(t, files));
+  assert.deepEqual(brief(report), ['first src/run.js:3 req.body.sql -> the whole statement']);
+  // When the program itself can load it, it is code like any other.
+  files['package.json'] = files['package.json'].replace('"test"', '"local"');
+  assert.deepEqual(brief(runDefense('check', pack(t, files))), ['first src/run.js:3 req.body.sql -> the whole statement', 'first test/pg.js:2 text -> the statement text']);
 });
 
 test('files that hand a name on in a circle do not stop the check', (t) => {
