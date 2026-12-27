@@ -884,6 +884,40 @@ app.get('/', async (req, res) => {
   res.json(order);
 });
 
+=== an ORM calls nothing that the package added to a model
+--- package.json
+{ "name": "app", "type": "module", "dependencies": { "sequelize": "6.37.7", "@mikro-orm/postgresql": "6.6.1", "koa": "3.1.1" } }
+--- src/models.js
+import { Sequelize, Model, DataTypes } from 'sequelize';
+export const orm = new Sequelize(process.env.DATABASE_URL);
+export class User extends Model {
+  static sorted(by) { return orm.query(`SELECT * FROM users ORDER BY ${by}`); }
+}
+export class Post extends Model {
+  static sorted(by) { return orm.query(`SELECT * FROM posts ORDER BY ${by}`); } //> check | by | ORDER BY
+}
+User.init({ name: DataTypes.STRING }, { sequelize: orm });
+Post.init({ title: DataTypes.STRING }, { sequelize: orm });
+User.hasMany(Post, { as: 'posts' });
+Post.belongsTo(User);
+orm.addModels([User, Post]);
+--- src/items.js
+import { MikroORM } from '@mikro-orm/postgresql';
+export class Item {
+  static sorted(em, by) { return em.getConnection().execute(`SELECT * FROM items ORDER BY ${by}`); }
+}
+export const open = () => MikroORM.init({ entities: [Item] });
+--- src/app.js
+import Koa from 'koa';
+import { User, Post } from './models.js';
+import { Item, open } from './items.js';
+const app = new Koa();
+app.context.Post = Post;
+app.use(async (ctx) => {
+  const orm = await open();
+  ctx.body = [await User.sorted('name'), await Post.sorted('id'), await Item.sorted(orm.em, 'id')];
+});
+
 === a component that stands as an element gets its values from there
 --- src/app/items/page.jsx
 import { Pool } from 'pg';
