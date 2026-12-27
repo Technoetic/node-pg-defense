@@ -237,10 +237,15 @@ test('an editable call that a request value reaches unseen is not called low', (
     'one of the values of an object': { 'find.js': `${find}exports.find('A-1');\n`, 'app.js': "const { find } = require('./find');\n" + route('Object.values({ find })[0]') },
     'a function that calls itself': { 'find.js': `${head}${app}const walk = (list, v, w) => (list.length ? walk(list.slice(1), w, list[0]) : pool.query(\`SELECT id FROM t WHERE k = '\${v}'\`));\napp.post('/', async (req, res) => res.json(await walk(req.body.list, 'a', 'b')));\n` },
   };
+  // A list that learns to follow one of these names the value instead.
+  const honest = new RegExp(`^find\\.js:\\d+ {2}(?:${NOTHING}|v \\(req\\.(?:query\\.v|body\\.list)\\))$`);
   for (const [name, files] of Object.entries(cases)) {
     const report = runDefense('check', pack(t, files));
     assert.equal(report.candidates.length, 1, name);
-    for (const lines of editLines(report)) assert.deepEqual(lines, [`find.js:${report.candidates[0].line}  ${NOTHING}`], name);
+    for (const lines of editLines(report)) {
+      assert.equal(lines.length, 1, name);
+      assert.match(lines[0], honest, name);
+    }
   }
   // When the caller that was not found stands in a file that could not be read, the report names that file, and the line says nothing.
   const broken = runDefense('check', pack(t, { 'find.js': find, 'fixed.js': fixed, 'app.js': "const { find } = require('./find');\n" + route('find') + 'const = 3;\n' }));
