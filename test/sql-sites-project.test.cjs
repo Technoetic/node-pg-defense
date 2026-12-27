@@ -300,6 +300,9 @@ test('diff says of a warning that is gone when its value is still listed, also i
   // A call that apply could edit is a warning as well. Wrapped, or with its text in a variable, it is none any more.
   const edit = CLEAN + route(`res.json(await ${ONE});`);
   for (const [value, remark] of [['clean(req.query.k)', 'check'], ['Number(req.query.k)', 'low'], ["req.query.k.replace(/'/g, \"''\")", 'low']]) assert.deepEqual(gone(t, edit, edit.replace('req.query.k', () => value)), [`7 [01] ${remark}`], value);
+  // Of two values in one call the one that needs a look decides.
+  const pair = (a, b) => CLEAN + route(`res.json(await pool.query(\`SELECT id FROM t WHERE k = '\${${a}}' AND m = '\${${b}}'\`));`);
+  for (const values of [['clean(req.query.k)', 'Number(req.query.m)'], ['Number(req.query.k)', 'clean(req.query.m)']]) assert.deepEqual(gone(t, pair('req.query.k', 'req.query.m'), pair(...values)), ['7 [01] check'], values.join());
   const user = (...lines) => route('const { user } = req.session;', ...lines);
   assert.deepEqual(gone(t, user("res.json(await pool.query(`SELECT id FROM t WHERE k = '${user}'`));"), user("const text = `SELECT id FROM t WHERE k = '${user}'`;", 'res.json(await pool.query(text));')), ['7 [01] check']);
 });

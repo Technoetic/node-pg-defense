@@ -194,10 +194,13 @@ test('a value that enters two statements is judged for each of them', () => {
   assert.deepEqual(marked([both('/^[a-z]+$/.test(v) && ' + ORDER, "app.get('/', (req) => f(req.query.a));")]), [1, 'edit first a.js:4 v -> a value between quotes', 'open low a.js:4 v -> ORDER BY']);
   assert.deepEqual(marked([both(ORDER, "app.get('/', (req) => f(Number(req.query.a)));")]), [1, 'edit low a.js:4 v -> a value between quotes', 'open low a.js:4 v -> ORDER BY']);
   assert.deepEqual(marked([both(ORDER, 'exports.f = f;')]), [1, 'edit check a.js:4 v -> a value between quotes', 'open check a.js:4 v -> ORDER BY']);
-  // So many callers that not every finding is kept. The second statement still is.
-  const callers = ['false', 'true'].flatMap((all) => Array.from({ length: 450 }, (_, i) => `app.get('/${all}/${i}', (req) => g(req.session.k${i}, ${all}));`));
-  const crowded = js('a.js', ...POOL, 'const g = (v, all) => {', '  const k = `${v} x`;', "  return all ? pool.query(`SELECT a FROM t ORDER BY ${k}`) : pool.query(`SELECT a FROM t WHERE a = '${k}'`);", '};', ...callers);
-  assert.deepEqual(marked([crowded]), [1, 'edit check a.js:5 v -> a value between quotes', 'open check a.js:5 v -> ORDER BY']);
+  // What is left stands behind the other places to look at first.
+  const more = "app.get('/b', (req) => pool.query(`SELECT a FROM t LIMIT ${req.query.n}`));";
+  assert.deepEqual(marked([both('/^[a-z]+$/.test(v) && ' + ORDER, "app.get('/', (req) => f(req.query.a));", more)]), [1, 'edit first a.js:4 v -> a value between quotes', 'open first a.js:6 req.query.n -> LIMIT', 'open low a.js:4 v -> ORDER BY']);
+  // The first statement has so many callers that not every finding is kept. The second one still has its entry.
+  const callers = ['one', 'two'].flatMap((name) => Array.from({ length: 450 }, (_, i) => `app.get('/${name}/${i}', (req) => ${name}(req.session.k${i}));`));
+  const crowded = js('a.js', ...POOL, 'const word = (v) => `${v} x`;', "const one = (v) => { const k = word(v); return pool.query(`SELECT a FROM t WHERE a = '${k}'`); };", 'const two = (v) => { const k = word(v); return pool.query(`SELECT a FROM t ORDER BY ${k}`); };', ...callers);
+  assert.deepEqual(marked([crowded]), [1, 'edit check a.js:4 v -> a value between quotes', 'open check a.js:4 v -> ORDER BY']);
 });
 
 test('a place at the call of a helper takes the place of the older warning about that call', () => {
