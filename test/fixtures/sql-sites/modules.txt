@@ -925,6 +925,26 @@ export default async function Page() {
   return <Table rows={rows} load={byName}><Search>{byCity}</Search>{rows.map((r) => <b key={r.id}>{r.id}</b>)}</Table>;
 }
 
+=== AsyncLocalStorage: the queries come from whoever calls run()
+--- src/db.js
+const pool = new (require('pg').Pool)();
+exports.byName = (name) => pool.query("SELECT * FROM users WHERE name = '" + name + "'"); //> check | name | a value between quotes
+exports.newest = (column) => pool.query(`SELECT * FROM users ORDER BY ${column} DESC`); //> low | column | ORDER BY
+--- src/context.js
+const { AsyncLocalStorage } = require('node:async_hooks');
+const { byName } = require('./db');
+const store = new AsyncLocalStorage();
+exports.find = (name) => store.getStore().byName(name);
+exports.open = (next) => store.run({ byName }, next);
+--- src/user.js
+const { AsyncLocalStorage } = require('node:async_hooks');
+const { newest } = require('./db');
+const store = new AsyncLocalStorage();
+exports.open = () => store.run({ newest }, () => store.getStore().newest('id'));
+--- src/warm.js
+const { byName } = require('./db');
+exports.warm = () => byName('admin');
+
 === words that look like an import in a text, a comment or a type
 --- src/items.ts
 import { Pool } from 'pg';
