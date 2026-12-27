@@ -204,6 +204,21 @@ test('a value that enters two statements is judged for each of them', () => {
   assert.deepEqual(marked([crowded]), [1, 'edit check a.js:4 v -> a value between quotes', 'open check a.js:4 v -> ORDER BY']);
 });
 
+test('the two entries of a divided place name their own calls and the way there', () => {
+  const [ONE, TWO] = ["await pool.query(`SELECT a FROM t WHERE a = '${k}'`);", "await many(`SELECT a FROM u WHERE a = '${k}'`);"];
+  const entries = (...calls) => {
+    const { path, text } = js('a.js', ...POOL, 'const word = (v) => `${v} x`;', 'const many = (text) => pool.query(text);', "app.get('/', async (req) => {", 'const k = word(req.query.k);', ...calls, '});');
+    const { sqlSites, markAutomaticEdits } = build({ path, text });
+    markAutomaticEdits(new Map(analyzeSource(text, path).edits.map((e) => [{ file: path, line: e.line }, e.call])));
+    return sqlSites.sites.filter((s) => s.line === 4).map((s) => [s.automaticEdit, s.runs.line, s.via]);
+  };
+  const [bound, other] = [[true, 8, ['a.js:6']], [false, 5, ['a.js:9', 'a.js:6']]];
+  assert.deepEqual(entries(ONE, TWO), [bound, other]);
+  // They are the entries that each call has when the other one is not there.
+  assert.deepEqual(entries(ONE, ''), [bound]);
+  assert.deepEqual(entries('', TWO), [other]);
+});
+
 testLinear('many calls that share their values are marked in step with their number', 4000, (size, measure) => {
   const values = Array.from({ length: 60 }, (_, i) => `if (process.argv[${i}]) k = word(process.env.A${i});`);
   const { path, text } = js('a.js', ...POOL, 'const word = (v) => `${v} x`;', 'let k = 1;', ...values, ...Array(size).fill("pool.query(`SELECT a FROM t WHERE a = '${k}'`);"));
