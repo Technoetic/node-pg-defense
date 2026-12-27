@@ -1,0 +1,27 @@
+{
+  "title": "CLI·에이전트가 오프라인 엔진을 거쳐 로컬 파일만 읽고 수정",
+  "show_title": false,
+  "note": "외부 런타임 패키지 0개 · 네트워크·DB 미연결 · .env 미열람",
+  "layers": [
+    {
+      "boxes": [
+        {"label": "CLI · CI", "note": "10KB · JSON · SARIF"},
+        {"label": "에이전트 플러그인", "note": "Claude · Codex · Antigravity", "outside": true}
+      ]
+    },
+    {
+      "title": "node-pg-defense (오프라인)",
+      "highlight": true,
+      "boxes": [
+        {"label": "73개 규칙 분석", "note": "기본 40 · --pqc 33", "to": ["패키지·설정", "소스 코드"]},
+        {"label": "단순 pg 자동 수정", "note": "원본 .node-pg-defense/", "to": ["소스 코드"]}
+      ]
+    },
+    {
+      "boxes": [
+        {"label": "패키지·설정", "note": "잠금·컨테이너·DB·TLS"},
+        {"label": "소스 코드", "note": "JS · TS · SQL · Prisma"}
+      ]
+    }
+  ]
+}
