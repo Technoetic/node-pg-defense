@@ -15,6 +15,7 @@ const {
   extractSqlFunctionCalls,
   isDisallowedReadOnlyCall,
   maskSqlStringLiterals,
+  READONLY_PG_CATALOG_ALLOWLIST,
 } = require('../lib/sql-scan.cjs');
 const { inspectJsSecurity, inspectV024SqlText } = require('../lib/js-scan.cjs');
 const { inspectConfigSecurity } = require('../lib/config-scan.cjs');
@@ -116,6 +117,44 @@ test('v0.25.0: L3 function extraction normalizes quotes, schema and Unicode esca
   for (const item of benign) {
     const findings = sqlFindings(item.sql, 'db/read.sql', { readOnlySurface: true });
     assert.deepEqual(findings, [], item.id);
+  }
+});
+
+test('pg_notify and advisory locks are ordinary calls of an application, but not on a read-only surface', () => {
+  const lines = (findings) => findings.filter((f) => f.control === '31').map((f) => f.line);
+  const code = (call, options = '') => [
+    ["const { Pool } = require('pg');", `const pool = new Pool(${options});`, `exports.run = (values) => pool.query('SELECT ${call}', values);`].join('\n'),
+    'src/db.js',
+  ];
+  const typed = (call, options = '') => [
+    ["import { Pool } from 'pg';", `const pool: Pool = new Pool(${options});`, `export const run = (values: string[]) => pool.query('SELECT ${call}', values);`].join('\n'),
+    'src/db.ts',
+  ];
+  const READ_ONLY = "{ options: '-c default_transaction_read_only=on' }";
+  const found = ([text, file]) => inspectJsSecurity(text, file).findings;
+  const file = (call) => `SELECT ${call.replace(/\$\d/g, "'1'")};\n`;
+  for (const call of [
+    'pg_notify($1, $2)', 'pg_catalog.pg_notify($1, $2)', '"pg_notify"($1, $2)', 'PG_NOTIFY($1, $2)',
+    'pg_advisory_lock($1)', 'pg_advisory_lock_shared($1)', 'pg_advisory_unlock($1)', 'pg_advisory_unlock_shared($1)', 'pg_advisory_unlock_all()',
+    'pg_advisory_xact_lock($1)', 'pg_advisory_xact_lock_shared($1)', 'pg_try_advisory_lock($1)', 'pg_try_advisory_lock_shared($1)',
+    'pg_try_advisory_xact_lock($1)', 'pg_catalog.pg_try_advisory_xact_lock_shared($1, $2)',
+  ]) {
+    assert.deepEqual(lines(found(code(call))), [], call);
+    assert.deepEqual(lines(found(typed(call))), [], call);
+    assert.deepEqual(lines(sqlFindings(file(call))), [], call);
+    // They are not read-only: the allowlist does not hold them, and a read-only surface reports them.
+    const [parsed] = extractSqlFunctionCalls('SELECT ' + call);
+    assert.ok(isDisallowedReadOnlyCall(parsed) && !READONLY_PG_CATALOG_ALLOWLIST.has(parsed.name), call);
+    for (const f of [found(code(call, READ_ONLY)), found(typed(call, READ_ONLY)), sqlFindings(`BEGIN READ ONLY;\n${file(call)}COMMIT;\n`)]) {
+      assert.equal(lines(f).length, 1, call);
+      assert.match(f.find((x) => x.control === '31').message, /read-only surface/i, call);
+    }
+  }
+  // Every other function outside the allowlist is reported as before, also beside such a call.
+  for (const call of ['pg_read_file($1)', 'pg_ls_dir($1)', 'lo_export($1, $2)', 'pg_sleep($1)', 'pg_terminate_backend($1)', 'pg_notify_file($1)', 'pg_notify($1, pg_read_file($2))', 'pg_advisory_lock($1), pg_catalog."pg_read_file"($2)']) {
+    assert.deepEqual(lines(found(code(call))), [3], call);
+    assert.deepEqual(lines(found(typed(call))), [3], call);
+    assert.deepEqual(lines(sqlFindings(file(call))), [1], call);
   }
 });
 
