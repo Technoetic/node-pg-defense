@@ -15,7 +15,7 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 not from ou
     src/repositories/parts.js:10  sort || "sku" (req.query.sort) -> ORDER BY
 ```
 
-첫 줄은 이런 뜻입니다. `src/repositories/parts.js` 19행에서 변수 `sku`가 SQL 글의 따옴표 사이에 들어갑니다. 그 값은 요청의 `req.params.sku`에서 왔고, 글을 실행하는 곳은 `src/db/query.js` 6행입니다. 줄 끝에 `runs here`가 있으면 그 자리의 호출이 글을 바로 실행합니다.
+첫 줄은 이런 뜻입니다. `src/repositories/parts.js` 19행에서 변수 `sku`가 SQL 글의 따옴표 사이에 들어갑니다. 그 값은 요청의 `req.params.sku`에서 왔고, 글을 실행하는 곳은 `src/db/query.js` 6행입니다. 줄 끝에 `runs here`가 있으면 그 자리의 호출이 글을 바로 실행하고, `the call that runs this text was not found`가 있으면 글을 실행하는 호출을 찾지 못한 것입니다.
 
 | 단계 | 뜻 | 경고 |
 | --- | --- | --- |
@@ -23,12 +23,12 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 not from ou
 | 확인할 곳 `check` | 값이 어디서 왔는지 끝까지 알지 못했습니다. 읽지 않은 코드에서 왔거나, 모르는 함수를 거쳤거나, 부르는 곳을 찾지 못했거나 다 찾았다고 할 수 없는 함수의 인자입니다. `offset: number`처럼 TypeScript로 형만 선언한 인자도 여기에 듭니다. | 아니요. 보고서에 따로 적습니다. `--sarif`에는 `--all`을 함께 붙였을 때만 `note`로 들어갑니다. |
 | 거른 곳 `low` | 숫자로 바꾸거나, 정해진 목록과 견주거나, 이름이나 값으로 따옴표를 씌운 것을 보았습니다. 환경 변수에서 온 값과 경로가 정해진 파일에서 읽은 값은 앱을 돌리는 사람이 정하므로, 검사를 보지 못했어도 여기에 둡니다. 줄마다 까닭을 적습니다. | 아니요. `--all`과 `--json`에만 나옵니다. |
 
-`apply`가 고칠 수 있는 호출은 v0.33.0처럼 단계와 상관없이 01번 경고입니다. 글에 들어가는 값이 상수이거나 이미 거른 값이어도 그렇습니다. 그런 호출의 줄에는 `low:`와 까닭을 적습니다. 아래에서 13행의 값은 숫자로 바꾼 것이고, 16행에는 밖에서 온 값이 없습니다.
+`apply`가 고칠 수 있는 호출은 v0.33.0처럼 단계와 상관없이 01번 경고입니다. 글에 들어가는 값이 상수이거나 이미 거른 값이어도 그렇습니다. 줄에 적힌 값의 단계가 모두 `low`이면 `low:`와 까닭을 적습니다. 밖에서 온 값을 보지 못했으면 `no value from outside was seen here`라고만 적고 단계는 적지 않습니다. 목록이 찾지 못한 코드가 그 함수에 다른 값을 넘길 수 있기 때문입니다. 끝까지 읽지 못한 파일이 있을 때는 둘 다 적지 않습니다. 아래에서 13행의 값은 숫자로 바꾼 것이고, 16행의 값은 코드에 적힌 상수입니다.
 
 ```text
     src/orders.js:9  id (req.query.id)
     src/orders.js:13  number (req.query.number); low: is converted with Number()
-    src/orders.js:16  low: no value from outside enters the text
+    src/orders.js:16  no value from outside was seen here
 ```
 
 대괄호 안의 숫자는 [73개 항목](controls.md)의 번호이고, 고치는 방법이 다르면 묶음도 다릅니다.

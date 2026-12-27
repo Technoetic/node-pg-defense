@@ -223,12 +223,25 @@ test('a place that an edit can bind stands in the reports once', (t) => {
   assert.equal(toSarif(report, { all: true }).runs[0].results.filter((r) => r.ruleId.endsWith('01')).length, 1);
 });
 
+// The lines about the calls that apply can edit: in the short report, with --all and in SARIF.
+const NOTHING = 'no value from outside was seen here';
+function editLines(report) {
+  const remark = (text) => text.replace(/^The value is written .* after the edit\.(?: \((.*)\))?$/, (m, says) => (says ? `  ${says}` : ''));
+  const sarif = toSarif(report).runs[0].results.filter((r) => r.message.text.startsWith('The value is written '));
+  return [
+    format(report).split('\n').filter((l) => /^ {4}\S+:\d+/.test(l) && !l.includes(' -> ')).map((l) => l.trim()),
+    format(report, { all: true }).split('\n').map((l) => /^warning (\S+:\d+) \[01\] (The value is written .*)$/.exec(l)).filter(Boolean).map(([, at, message]) => at + remark(message)),
+    sarif.map(({ message, locations: [{ physicalLocation: at }] }) => `${at.artifactLocation.uri}:${at.region.startLine}${remark(message.text)}`),
+  ];
+}
+
 test('an editable place is a warning at every level, and the line says when nothing from outside needs a look', (t) => {
   const select = (...values) => `await pool.query(\`SELECT id FROM t WHERE ${values.map((v, i) => `c${i} = '\${${v}}'`).join(' AND ')}\`);`;
   const cases = [
-    // Fixed, computed, set by whoever runs the app, converted and checked: the line gives the reason.
-    ['STATUS', 'low: no value from outside enters the text'],
-    ['now', 'low: no value from outside enters the text'],
+    // Fixed or computed: that is what was seen, and no level.
+    ['STATUS', NOTHING],
+    ['now', NOTHING],
+    // Set by whoever runs the app, converted and checked: the line gives the reason.
     ['REGION', 'REGION (process.env.REGION); low: is set by whoever runs the app'],
     ['n', 'n (req.query.n); low: is converted with Number()'],
     ['kind', "kind (req.query.kind); low: must be in [...]"],
@@ -248,20 +261,52 @@ test('an editable place is a warning at every level, and the line says when noth
   assert.deepEqual(report.sqlSites.sites.filter((s) => !s.automaticEdit), []);
   // The last call stands behind a return. Nothing is known about it, and the line says nothing.
   const expected = [...cases.map(([, says], i) => `app.js:${i + 13}  ${says}`), `app.js:${cases.length + 14}`];
-  const shown = format(report).split('\n').filter((l) => /^ {4}app\.js:/.test(l)).map((l) => l.trim());
-  assert.deepEqual(shown, expected);
-  const all = format(report, { all: true }).split('\n').filter((l) => l.startsWith('warning '));
-  assert.deepEqual(all.map((l) => l.replace(/^warning (app\.js:\d+) \[01\] The value is written .* after the edit\.(?: \((.*)\))?$/, (m, at, says) => (says ? `${at}  ${says}` : at))), expected);
-  assert.deepEqual(toSarif(report).runs[0].results.map((r) => `${r.locations[0].physicalLocation.artifactLocation.uri}:${r.locations[0].physicalLocation.region.startLine}${r.message.text.replace(/^The value is written .* after the edit\.(?: \((.*)\))?$/, (m, says) => (says ? `  ${says}` : ''))}`), expected);
+  for (const lines of editLines(report)) assert.deepEqual(lines, expected);
 });
 
-test('nothing is said about an editable call that the list did not read', (t) => {
-  const code = (more = '') => `${APP}const STATUS = 'active';\nexports.f = () => pool.query(\`SELECT id FROM t WHERE s = '\${STATUS}'\`);\n${more}`;
-  const report = runDefense('check', pack(t, { 'src/a.js': code(), 'src/large.js': code(`// ${'x'.repeat(1024 * 1024)}\n`), 'test/a.test.js': code() }));
-  assert.deepEqual(report.sqlSites.files.notAnalysed, [{ file: 'src/large.js', reason: 'too_large' }]);
-  const says = (text) => ['src/a.js', 'src/large.js', 'test/a.test.js'].map((file) => text.split('\n').filter((l) => l.includes(`${file}:6`) && !/^ {2}\d\d {2}/.test(l)).map((l) => l.includes('no value from outside')));
-  assert.deepEqual(says(format(report)), [[true], [false], [false]]);
-  assert.deepEqual(says(format(report, { all: true })), [[true], [false], [false]]);
+test('nothing is said about an editable call that the list did not read, or when a file is missing in it', (t) => {
+  const code = (more = '') => `${APP}const STATUS = 'active';\nexports.f = () => pool.query(\`SELECT id FROM t WHERE s = '\${STATUS}'\`);\nexports.g = (x) => {\n  const n = Number(x);\n  return pool.query(\`SELECT id FROM t WHERE n = '\${n}'\`);\n};\n${more}`;
+  const files = { 'src/a.js': code(), 'test/a.test.js': code() };
+  const whole = runDefense('check', pack(t, files));
+  assert.equal(whole.sqlSites.complete, true);
+  for (const lines of editLines(whole)) assert.deepEqual(lines, [`src/a.js:6  ${NOTHING}`, 'src/a.js:9  n (x); low: is converted with Number()', 'test/a.test.js:6', 'test/a.test.js:9']);
+  // The file that was not read can call these functions with anything. The other line still names its value.
+  const report = runDefense('check', pack(t, { ...files, 'src/large.js': code(`// ${'x'.repeat(1024 * 1024)}\n`) }));
+  assert.deepEqual([report.sqlSites.complete, report.sqlSites.files.notAnalysed], [false, [{ file: 'src/large.js', reason: 'too_large' }]]);
+  for (const lines of editLines(report)) assert.deepEqual(lines, ['src/a.js:6', 'src/a.js:9  n (x)', 'src/large.js:6', 'src/large.js:9', 'test/a.test.js:6', 'test/a.test.js:9']);
+});
+
+test('an editable call that a request value reaches unseen is not called low', (t) => {
+  const head = "const { Pool } = require('pg');\nconst pool = new Pool();\n";
+  const app = "const app = require('express')();\n";
+  const find = `${head}exports.find = (v) => pool.query(\`SELECT id FROM t WHERE k = '\${v}'\`);\n`;
+  const fixed = "require('./find').find('A-1');\n";
+  const route = (call) => `${app}app.get('/', async (req, res) => res.json(await ${call}(req.query.v)));\n`;
+  const cases = {
+    'a file with a computed name': { 'find.js': find, 'fixed.js': fixed, 'app.js': route("require('./' + process.env.STORE).find") },
+    'the same, and the other caller waits in a function': { 'find.js': find, 'fixed.js': "const { find } = require('./find');\nexports.first = () => find('A-1');\n", 'app.js': route("require('./' + process.env.STORE).find") },
+    'another way to load a file': { 'find.js': find, 'fixed.js': fixed, 'app.js': "const load = require('node:module').createRequire(__filename);\n" + route("load('./find').find") },
+    'a file with the name of a test': { 'find.js': find, 'fixed.js': fixed, 'src/tests/app.test.js': route("require('../../find').find") },
+    'one of the values of an object': { 'find.js': `${find}exports.find('A-1');\n`, 'app.js': "const { find } = require('./find');\n" + route('Object.values({ find })[0]') },
+    'a function that calls itself': { 'find.js': `${head}${app}const walk = (list, v, w) => (list.length ? walk(list.slice(1), w, list[0]) : pool.query(\`SELECT id FROM t WHERE k = '\${v}'\`));\napp.post('/', async (req, res) => res.json(await walk(req.body.list, 'a', 'b')));\n` },
+  };
+  // A list that learns to follow one of these names the value instead.
+  const honest = new RegExp(`^find\\.js:\\d+ {2}(?:${NOTHING}|v \\(req\\.(?:query\\.v|body\\.list)\\))$`);
+  for (const [name, files] of Object.entries(cases)) {
+    const report = runDefense('check', pack(t, files));
+    assert.equal(report.candidates.length, 1, name);
+    for (const lines of editLines(report)) {
+      assert.equal(lines.length, 1, name);
+      assert.match(lines[0], honest, name);
+    }
+  }
+  // When the caller that was not found stands in a file that could not be read, the report names that file, and the line says nothing.
+  const broken = runDefense('check', pack(t, { 'find.js': find, 'fixed.js': fixed, 'app.js': "const { find } = require('./find');\n" + route('find') + 'const = 3;\n' }));
+  assert.equal(broken.sqlSites.complete, false);
+  for (const lines of editLines(broken)) assert.deepEqual(lines, ['find.js:3']);
+  // Found, it names the value.
+  const found = runDefense('check', pack(t, { 'find.js': find, 'fixed.js': fixed, 'app.js': "const { find } = require('./find');\n" + route('find') }));
+  for (const lines of editLines(found)) assert.deepEqual(lines, ['find.js:3  v (req.query.v)']);
 });
 
 test('the call that most places share is named once, above the first places that need it', (t) => {
@@ -286,6 +331,29 @@ test('the call that most places share is named once, above the first places that
   assert.deepEqual(shown({ 'repo.js': head + lines(['a', 'b']) }), ['  To check, not counted as warnings:', ...checks.slice(0, 2).map((l) => l + '; runs in db.js:3')]);
 });
 
+test('below the name of the shared call, a line says when no call was found for its text', (t) => {
+  const db = `const { Pool } = require('pg');\nconst pool = new Pool();\nexports.many = (text, values) => pool.query(text, values);\nexports.pool = pool;\n`;
+  const repo = "const { many } = require('./db');\n" + ['a', 'b', 'c'].map((v) => `exports.${v} = (x) => many(\`SELECT id FROM t WHERE ${v} = '\${x}'\`);\n`).join('');
+  const text = '`SELECT id FROM t ORDER BY ${x}`';
+  const forms = {
+    'a check that does not help, and the text goes to a program': [`const { execFileSync } = require('node:child_process');\nexports.dump = (x) => {\n  if (!/^[a-z]+/.test(x)) return;\n  execFileSync('psql', ['-c', ${text}]);\n};\n`, /no end anchor/],
+    'quotes that are doubled outside of quotes': [`exports.order = (y) => {\n  const x = y.replace(/'/g, "''");\n  return ${text};\n};\n`, /doubling the quote does not help/],
+    'code behind a return': [`exports.order = (x) => {\n  return null;\n  return ${text};\n};\n`, /did not reach/],
+    'no check at all': [`exports.order = (x) => ${text};\n`, /./],
+  };
+  const app = "const app = require('express')();\nconst { pool } = require('./db');\napp.get('/', (req) => pool.query(`SELECT id FROM t WHERE a = '${req.query.a}'`));\n";
+  for (const [name, [code, because]] of Object.entries(forms)) {
+    // Below places to check only, and below places to look at first.
+    for (const more of [{}, { 'app.js': app }]) {
+      const lines = format(runDefense('check', pack(t, { 'db.js': db, 'repo.js': repo, 'text.js': code, ...more }))).split('\n');
+      assert.equal(lines.filter((l) => l.endsWith(' The text runs in db.js:3 unless a line names another call.')).length, 1, name);
+      const said = lines.filter((l) => /^ {4}\S+:\d+ {2}/.test(l)).map((l) => [l.trim().split(':')[0], l.split('; the call that runs this text was not found').length - 1]);
+      assert.deepEqual(said.sort(), [...(more['app.js'] ? [['app.js', 0]] : []), ['repo.js', 0], ['repo.js', 0], ['repo.js', 0], ['text.js', 1]], name);
+      assert.match(lines.find((l) => l.startsWith('    text.js:')), because, name);
+    }
+  }
+});
+
 test('editable places in tests come last', (t) => {
   const code = `${APP}exports.f = (req) => pool.query(\`SELECT id FROM t WHERE a = '\${req.query.a}'\`);\n`;
   const text = format(runDefense('check', pack(t, Object.fromEntries(['__tests__/a.js', '__tests__/b.js', 'src/a.js', 'src/a.test.js', 'src/b.js'].map((file) => [file, code])))));
@@ -298,7 +366,7 @@ test('neither the list nor diff says that a setting was checked', (t) => {
   assert.ok(format(runDefense('check', pack(t, { 'app.js': app('SELECT * FROM ${REGION}.t') }))).split('\n').includes('SQL text built from other values: ' + first));
   // A call that apply can edit is a warning. Behind it follows ORDER BY now, and only that took the warning away.
   const text = format(compared(t, app("SELECT id FROM t WHERE r = '${REGION}'"), app("SELECT id FROM t WHERE r = '${REGION}' ORDER BY id")));
-  assert.match(text, /^disappeared app\.js:4 \[01\] .* \(no warning any more: not from outside, or checked, converted or quoted on the way\)$/m);
+  assert.match(text, /^disappeared app\.js:4 \[01\] .* \(a place with this value is now listed as low: not from outside, or checked, converted or quoted on the way\)$/m);
 });
 
 test('places to check stand in SARIF as notes, and only with --all', (t) => {
@@ -400,6 +468,22 @@ test('diff says nothing of the kind about a warning whose place was repaired', (
   assert.deepEqual(gone(t, sorted('req.query.sort'), sorted("'id'", 'await pool.query(`SELECT id FROM t LIMIT ${Number(req.query.sort)}`);')), ['7 [10] -']);
 });
 
+test('diff speaks of a place with the value, because the one with the warning can be bound or gone', (t) => {
+  const limit = (value) => [`res.json(await pool.query(\`SELECT id FROM t LIMIT \${${value}}\`));`];
+  const [open, converted, unknown] = ['req.query.n', 'Number(req.query.n)', 'clean(req.query.n)'].map(limit);
+  const bound = ["res.json(await pool.query('SELECT id FROM t LIMIT $1', [req.query.n]));"];
+  const other = ["res.json(await pool.query('SELECT id FROM t'));"];
+  const remarks = (before, after) => format(compared(t, before, after)).split('\n').filter((l) => l.startsWith('disappeared ')).map((l) => l.replace(/^disappeared app\.js:(\d+) .*?(?: \((a place with this value .*)\))?$/, '$1 $2').trim());
+  const low = 'a place with this value is now listed as low: not from outside, or checked, converted or quoted on the way';
+  // The place itself was changed.
+  assert.deepEqual(remarks(twice(open, []), twice(converted, [])), ['7 ' + low]);
+  assert.deepEqual(remarks(twice(open, []), twice(unknown, [])), ['7 a place with this value is now listed as one to check']);
+  // It was bound or removed, and a new handler converts the same value. Going by both reports, that is the same change.
+  for (const fixed of [bound, other]) assert.deepEqual(remarks(twice(open, []), twice(fixed, converted)), ['7 ' + low]);
+  // It was bound or removed, and nothing else is new.
+  for (const fixed of [bound, other]) assert.deepEqual(remarks(twice(open, converted), twice(fixed, converted)), ['7']);
+});
+
 test('of several warnings about one value diff names the ones that are still listed', (t) => {
   const order = (value, table = 't') => [`res.json(await pool.query(\`SELECT id FROM ${table} ORDER BY \${${value}}\`));`];
   const list = ["if (!['id', 'name'].includes(req.query.sort)) return res.sendStatus(400);", ...order('req.query.sort')];
@@ -496,7 +580,7 @@ test('diff does not call a warning gone when the later list did not read the fil
   assert.deepEqual(unread.diff.unassessed.map((u) => [u.side, u.reason]), [['after', 'sql_list:not_analysed']]);
   const lower = runDiff(before, write('lower.json', check(handler('clean(req.query.sort)'))));
   assert.deepEqual(lower.diff.disappeared.map((d) => d.stillListed), ['check']);
-  assert.match(format(lower), /still listed as a place to check/);
+  assert.match(format(lower), /^disappeared app\.js:8 \[10\] .* \(a place with this value is now listed as one to check\)$/m);
   const fixed = runDiff(before, write('fixed.json', check(handler("'id'"))));
   assert.deepEqual(fixed.diff.disappeared.map((d) => 'stillListed' in d), [false]);
 });
