@@ -278,6 +278,29 @@ test('the call that most places share is named once, above the first places that
   assert.deepEqual(shown({ 'repo.js': head + lines(['a', 'b']) }), ['  To check, not counted as warnings:', ...checks.slice(0, 2).map((l) => l + '; runs in db.js:3')]);
 });
 
+test('below the name of the shared call, a line says when no call was found for its text', (t) => {
+  const db = `const { Pool } = require('pg');\nconst pool = new Pool();\nexports.many = (text, values) => pool.query(text, values);\nexports.pool = pool;\n`;
+  const repo = "const { many } = require('./db');\n" + ['a', 'b', 'c'].map((v) => `exports.${v} = (x) => many(\`SELECT id FROM t WHERE ${v} = '\${x}'\`);\n`).join('');
+  const text = '`SELECT id FROM t ORDER BY ${x}`';
+  const forms = {
+    'a check that does not help, and the text goes to a program': [`const { execFileSync } = require('node:child_process');\nexports.dump = (x) => {\n  if (!/^[a-z]+/.test(x)) return;\n  execFileSync('psql', ['-c', ${text}]);\n};\n`, /no end anchor/],
+    'quotes that are doubled outside of quotes': [`exports.order = (y) => {\n  const x = y.replace(/'/g, "''");\n  return ${text};\n};\n`, /doubling the quote does not help/],
+    'code behind a return': [`exports.order = (x) => {\n  return null;\n  return ${text};\n};\n`, /did not reach/],
+    'no check at all': [`exports.order = (x) => ${text};\n`, /./],
+  };
+  const app = "const app = require('express')();\nconst { pool } = require('./db');\napp.get('/', (req) => pool.query(`SELECT id FROM t WHERE a = '${req.query.a}'`));\n";
+  for (const [name, [code, because]] of Object.entries(forms)) {
+    // Below places to check only, and below places to look at first.
+    for (const more of [{}, { 'app.js': app }]) {
+      const lines = format(runDefense('check', pack(t, { 'db.js': db, 'repo.js': repo, 'text.js': code, ...more }))).split('\n');
+      assert.equal(lines.filter((l) => l.endsWith(' The text runs in db.js:3 unless a line names another call.')).length, 1, name);
+      const said = lines.filter((l) => /^ {4}\S+:\d+ {2}/.test(l)).map((l) => [l.trim().split(':')[0], l.split('; the call that runs this text was not found').length - 1]);
+      assert.deepEqual(said.sort(), [...(more['app.js'] ? [['app.js', 0]] : []), ['repo.js', 0], ['repo.js', 0], ['repo.js', 0], ['text.js', 1]], name);
+      assert.match(lines.find((l) => l.startsWith('    text.js:')), because, name);
+    }
+  }
+});
+
 test('editable places in tests come last', (t) => {
   const code = `${APP}exports.f = (req) => pool.query(\`SELECT id FROM t WHERE a = '\${req.query.a}'\`);\n`;
   const text = format(runDefense('check', pack(t, Object.fromEntries(['__tests__/a.js', '__tests__/b.js', 'src/a.js', 'src/a.test.js', 'src/b.js'].map((file) => [file, code])))));

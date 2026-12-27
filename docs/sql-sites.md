@@ -15,7 +15,7 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 not from ou
     src/repositories/parts.js:10  sort || "sku" (req.query.sort) -> ORDER BY
 ```
 
-첫 줄은 이런 뜻입니다. `src/repositories/parts.js` 19행에서 변수 `sku`가 SQL 글의 따옴표 사이에 들어갑니다. 그 값은 요청의 `req.params.sku`에서 왔고, 글을 실행하는 곳은 `src/db/query.js` 6행입니다. 줄 끝에 `runs here`가 있으면 그 자리의 호출이 글을 바로 실행합니다.
+첫 줄은 이런 뜻입니다. `src/repositories/parts.js` 19행에서 변수 `sku`가 SQL 글의 따옴표 사이에 들어갑니다. 그 값은 요청의 `req.params.sku`에서 왔고, 글을 실행하는 곳은 `src/db/query.js` 6행입니다. 줄 끝에 `runs here`가 있으면 그 자리의 호출이 글을 바로 실행하고, `the call that runs this text was not found`가 있으면 글을 실행하는 호출을 찾지 못한 것입니다.
 
 | 단계 | 뜻 | 경고 |
 | --- | --- | --- |
