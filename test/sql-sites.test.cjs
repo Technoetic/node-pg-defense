@@ -153,6 +153,8 @@ test('two minus signs side by side: what is said about a pattern is what its mat
     // The whole text is searched for two signs, or only a part of it.
     '^(?!.*--)[5-]+$', '^(?!.*-{2})[5-]+$', '^(?!.*--.*)[5-]*$', '^(?!.*(?:--|55))[5-]+$', '^(?!a|.*--)[5-]+$', '^(?!.*--)[5-]+$|^-5$',
     '^(?!--)[5-]+$', '^(?!5*--)[5-]+$', '^(?!.+--)[5-]+$', '^(?!.*---)[5-]+$', '^(?![^a]*--)[5a-]+$', '^(?=.*--)[5-]+$', '^(?!.*--)[5-]+$|^[5-]+a$',
+    // A look-ahead that refuses less than the characters in it say.
+    '^-*(?!\\b)$', '^[^5]-(?!^5?)$', '^[5-]{2,}(?!(?!\\B|$))$', '^(?:5|-(?!\\b-))+5$', '^(?:5|-(?!-(?=a)))+$',
   ];
   for (const source of patterns) {
     const { dash, lastDash, single } = T.describePattern(source).match;
