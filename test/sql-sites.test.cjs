@@ -145,12 +145,18 @@ test('two minus signs side by side: what is said about a pattern is what its mat
   const patterns = [
     '^[\\d-]+$', '^[a-z\\d-]*$', '^-*\\d+$', '^(\\d|-)+$', '^\\d*-?-?\\d*$', '^(-\\d?)+$', '^\\d+-{2}\\d$', '^(5-|-5)+$', '^(?:(5-)|(-5)){2}$', '^-(5|-)$', '^5(-a?)*$',
     '^-?\\d+$', '^[-+]?\\d*$', '^\\d-\\d-\\d$', '^\\d+(-\\d+)*$', '^(-?\\d+a?)+$', '^(\\d-?)+$', '^5(-[5a]+)*$', '^(-|5)$', '^[^-]+$', '^(5|a)-?$', '^(?:-5|a)-?5$', '^5(?:5|-(?=5))*$', '^5(?:5|-(?!-))*$',
+    '^(?:5|-(?!5))+$', '^(?:5|-(?=[5-]))*5$', '^(?:5|-(?!--))+$', '^(?:5|-(?!$|-))+$', '^(?:5|-(?!-)(?!$))+$', '^(?:5|-a?(?=5))+$', '^5-(?!-)5$',
   ];
   for (const source of patterns) {
     const found = texts.filter((t) => new RegExp(source).test(t));
     assert.equal(T.describePattern(source).match.dash, found.some((t) => t.includes('--')), source);
+    assert.equal(T.describePattern(source).match.lastDash, found.some((t) => t.endsWith('-')), source);
     assert.equal(T.describePattern(source).match.single, !found.some((t) => /-.*-/.test(t)), source);
   }
+  // Look-aheads in look-aheads are read once each.
+  const started = Date.now();
+  assert.equal(T.describePattern(`^${'-(?='.repeat(50)}5${')'.repeat(50)}$`).match.dash, false);
+  assert.ok(Date.now() - started < 1_000);
 });
 
 test('the name of a place is found fast in a crafted text', () => {
@@ -228,6 +234,10 @@ test('a comment sign in a part of a statement that a library completes, and in a
   const open = { path: 'f.sql', text: "CREATE FUNCTION f(p text) RETURNS SETOF t LANGUAGE plpgsql AS $$\nBEGIN\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || p || ' AND b = 1';\nEND $$;" };
   assert.deepEqual(list(open, call(clean)), [['first', 'a.js', 'req.query.a.replace(...)']]);
   assert.deepEqual(list(open, call('Number(req.query.a)')).map(([level]) => level), ['low', 'low']);
+  // Characters that are joined again.
+  const joined = (chars) => `[...req.query.a].filter((c) => '${chars}'.includes(c)).join('')`;
+  assert.deepEqual(list(open, call(joined('0123456789-'))), [['first', 'a.js', '[...].filter(function).join("")']]);
+  assert.deepEqual(list(open, call(joined('0123456789'))).map(([level]) => level), ['low', 'low']);
 });
 
 test('a tag that is used often keeps the place of every template', () => {

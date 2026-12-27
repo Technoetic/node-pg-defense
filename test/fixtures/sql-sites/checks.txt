@@ -370,6 +370,118 @@ app.get('/b/:day/:n', async (req, res) => {
   res.json(await pool.query(`SELECT * FROM t WHERE a = ${plain} AND b = ${day} AND owner = 7`)); //> low | plain | a condition ;; low | day | a condition
 });
 
+=== digits and minus signs that are checked one by one and joined again
+--- a.js
+%app
+const DIGITS = '0123456789.-';
+app.get('/a', async (req, res) => {
+  const n = [...req.query.n].filter((c) => DIGITS.includes(c)).join(''); //> first | [...].filter(function) | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`));
+});
+app.get('/a/last', async (req, res) => {
+  const n = [...req.query.n].filter((c) => DIGITS.includes(c)).join(''); //> check | [...].filter(function) | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE owner = 7 AND a = ${n}`));
+});
+app.get('/b', async (req, res) => {
+  const n = req.query.n.split('').filter((c) => /^[\d-]$/.test(c)).join(''); //> first | req.query.n.split("").filter(function) | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`));
+});
+app.get('/b/comma', async (req, res) => {
+  const n = [...req.query.n].filter((c) => '0123456789,-'.includes(c)).map((c) => c.replace(',', '.')).join(''); //> first | [...].filter(function).map(function) | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`));
+});
+app.get('/c', async (req, res) => {
+  let n = '';
+  for (let i = 0; i < req.query.n.length; i++) {
+    const c = req.query.n[i];
+    if (DIGITS.includes(c)) n += c; //> first | c | a condition
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`));
+});
+app.get('/d', async (req, res) => {
+  const n = (String(req.query.n).match(/[\d-]/g) || []).join(''); //> first | String(.......).match(...) || [...] | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`));
+});
+app.get('/e', async (req, res) => {
+  const { op } = req.query;
+  if (!['+', '-'].includes(op)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = b ${op}${Number(req.query.n)} AND owner = 7`)); //> check | Number(req.query.n) | a whole condition ;; low | op | a whole condition
+});
+app.get('/f', async (req, res) => {
+  const op = { plus: '+', minus: '-' }[req.query.op] ?? '+';
+  res.json(await pool.query(`SELECT * FROM t WHERE a = b ${op}${Number(req.query.n)} AND owner = 7`)); //> check | Number(req.query.n) | a condition
+});
+
+=== a second check does not say that a value has no comment sign, unless it does
+--- a.js
+%app
+app.get('/a', async (req, res) => {
+  const n = String(req.query.n);
+  if (/[^\d-]/.test(n) || n.includes(';')) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> first | n | a condition
+});
+app.get('/b', async (req, res) => {
+  const n = String(req.query.n);
+  if (n.includes(' ')) return res.end();
+  if (!/^[\d-]+$/.test(n)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> first | n | a condition
+});
+app.get('/c', async (req, res) => {
+  const n = String(req.query.n);
+  if (/[^\d-]/.test(n) || n.includes('--')) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> low | n | a condition
+});
+app.get('/c/2', async (req, res) => {
+  const n = String(req.query.n);
+  if (/[^\d-]/.test(n) || n.includes('--')) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n}${Number(req.query.m)} AND owner = 7`)); //> low | n | a condition ;; check | Number(req.query.m) | a whole condition
+});
+app.get('/d', async (req, res) => {
+  const n = String(req.query.n);
+  if (/[^\d-]/.test(n) || n.includes('-')) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n}${Number(req.query.m)} AND owner = 7`)); //> low | n | a condition ;; low | Number(req.query.m) | a whole condition
+});
+app.get('/e', async (req, res) => {
+  const { n } = req.query;
+  if (/[^\d-]/.test(n) || n.includes('--')) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> first | n | a condition
+});
+app.get('/f', async (req, res) => {
+  const n = String(req.query.n);
+  if (n.includes('--')) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> first | n | a condition
+});
+
+=== digits that are joined again, and numbers side by side
+--- a.js
+%app
+app.get('/a', async (req, res) => {
+  const n = [...req.query.n].filter((c) => '0123456789'.includes(c)).join(''); //> low | [...].filter(function) | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`));
+});
+app.get('/b', async (req, res) => {
+  const list = req.query.list.split(',').filter((c) => /^-?\d+$/.test(c));
+  await pool.query(`SELECT * FROM t WHERE a IN (${list.join(',')}) AND owner = 7`); //> low | list | an IN list
+  await pool.query(`SELECT * FROM t WHERE a IN (${list.join(' , ')}) AND owner = 7`); //> low | list | an IN list
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${list.join('')} AND owner = 7`)); //> low | list | a condition
+});
+app.get('/c', async (req, res) => {
+  const { op } = req.query;
+  if (!['+', '-'].includes(op)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = b ${op} ${Number(req.query.n)} AND owner = 7`)); //> low | op | a whole condition ;; low | Number(req.query.n) | a whole condition
+});
+app.get('/c/2', async (req, res) => {
+  const op = { plus: '+', times: '*' }[req.query.op] ?? '+';
+  await pool.query(`SELECT * FROM t WHERE a = b ${op}${Number(req.query.n)} AND owner = 7`); //> low | Number(req.query.n) | a condition
+  const by = req.query.op === 'minus' ? '- ' : '+ ';
+  res.json(await pool.query(`SELECT * FROM t WHERE a = b ${by}${Number(req.query.m)} AND owner = 7`)); //> low | Number(req.query.m) | a condition
+});
+app.get('/d', async (req, res) => {
+  const c = [...req.query.n].filter((x) => '0123456789-'.includes(x));
+  await pool.query(`SELECT * FROM t WHERE a IN (${c.join(',')}) AND owner = 7`); //> low | c | an IN list
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${c.join('')}' AND owner = 7`)); //> low | c | a value between quotes
+});
+
 === encodings
 --- a.js
 %app
