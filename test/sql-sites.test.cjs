@@ -171,6 +171,19 @@ test('a place to check names the function that was not read', () => {
   assert.deepEqual(sites.map((s) => [s.level, s.origin, s.through]), [['check', 'request', 'clean()']]);
 });
 
+test('the reason of a declared type names the type and says that nothing checks it', () => {
+  const { sites } = run(js('a.ts', "import { Pool } from 'pg';", 'const pool = new Pool();',
+    "export const f = (n: number, k: 'a' | 'b', b: boolean, d: Date, s = 10) => pool.query(`SELECT * FROM t WHERE a = ${n} AND b = ${k} AND c = ${b} AND d = ${d} AND e = ${s}`);"));
+  const declared = (what) => `is declared as ${what}, but a declaration is not checked at run time`;
+  assert.deepEqual(sites.map((s) => [s.value, s.level, s.reason]), [
+    ['n', 'check', declared('a number')],
+    ['k', 'check', declared('a fixed list of values')],
+    ['b', 'check', declared('a boolean')],
+    ['d', 'check', declared('a Date')],
+    ['s', 'check', 'is a parameter whose callers are not in this package'], // a default value is no declaration
+  ]);
+});
+
 test('a schema that is given to a package that was not read', () => {
   const list = (route) => run(js('a.js', APP, "const { z } = require('zod');", "const Joi = require('joi');", "const tools = require('some-tools');", route)).sites.map((s) => s.level);
   const behind = (check) => list("app.get('/', " + check + ', async (req) => pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`));');
