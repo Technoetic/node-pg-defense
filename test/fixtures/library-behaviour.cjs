@@ -893,7 +893,8 @@ ${results.map((x) => JSON.stringify(x)).join(',\n')}
 }
 
 module.exports = { CASES, LIBRARIES, moduleText, placesInText, behaviourOf };
-if (require.main === module)
+// `node --test` runs every .cjs file below test/, this one too. It has no tests: it measures installed packages.
+if (require.main === module && !process.env.NODE_TEST_CONTEXT)
   main().catch((error) => {
     process.stderr.write(`${error.stack}\n`);
     process.exit(2);
