@@ -180,8 +180,20 @@ test('the reason of a declared type names the type and says that nothing checks 
     ['k', 'check', declared('a fixed list of values')],
     ['b', 'check', declared('a boolean')],
     ['d', 'check', declared('a Date')],
-    ['s', 'check', 'is a parameter whose callers are not in this package'], // a default value is no declaration
+    ['s', 'check', 'is a parameter, and no caller was found'], // a default value is no declaration
   ]);
+});
+
+test('the reason of a parameter does not say where its callers are', () => {
+  // The caller stands in this package, but an object that Apollo Server hands on hides it.
+  const books = js('books.js', 'exports.Books = class {', '  constructor(pool) { this.pool = pool; }',
+    '  byGenre(genre) { return this.pool.query(`SELECT * FROM books ORDER BY ${genre}`); }', '};');
+  const app = (resolver, context) => js('app.js', "const { ApolloServer } = require('@apollo/server');", "const { startStandaloneServer } = require('@apollo/server/standalone');",
+    "const { Books } = require('./books');", "const pool = new (require('pg').Pool)();", 'const books = new Books(pool);',
+    `const server = new ApolloServer({ typeDefs: 'type Query { books(genre: String): [String] }', resolvers: { Query: { books: ${resolver} } } });`, `startStandaloneServer(server, { context: async () => (${context}) });`);
+  const list = (...given) => run(books, app(...given)).sites.map((s) => [s.level, s.file, s.reason]);
+  assert.deepEqual(list('(_, { genre }, context) => context.books.byGenre(genre)', '{ books }'), [['check', 'books.js', 'is a parameter, and no caller was found']]);
+  assert.deepEqual(list('(_, { genre }) => books.byGenre(genre)', '{}'), [['first', 'books.js', 'comes from the request']]);
 });
 
 test('a schema that is given to a package that was not read', () => {
