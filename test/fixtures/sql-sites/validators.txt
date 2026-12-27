@@ -1317,3 +1317,82 @@ app.get('/6', async (req, res) => {
   await runAll(req);
   await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
 });
+
+=== the results of Promise.all() are read with some(), every(), find(), findIndex() and filter()
+--- app.js
+%app
+const { query } = require('express-validator');
+const chains = () => [query('id').isInt(), query('sort').isIn(['name', 'price'])];
+const run = (req) => Promise.all(chains().map((c) => c.run(req)));
+app.get('/some', async (req, res) => {
+  const results = await run(req);
+  if (results.some((r) => !r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/every', async (req, res) => {
+  const results = await run(req);
+  if (!results.every((r) => r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/find', async (req, res) => {
+  const bad = (await run(req)).find((r) => !r.isEmpty());
+  if (bad) return res.status(400).json(bad.array());
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/index', async (req, res) => {
+  const results = await run(req);
+  if (results.findIndex((r) => !r.isEmpty()) !== -1) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+app.get('/filter', async (req, res) => {
+  const bad = (await run(req)).filter((r) => !r.isEmpty());
+  if (bad.length) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> low | req.query.sort | ORDER BY
+});
+
+=== the results of Promise.all() are not all looked at, or nothing follows
+--- app.js
+%app
+const { query } = require('express-validator');
+const chains = () => [query('id').isInt(), query('sort').isIn(['name', 'price'])];
+const run = (req) => Promise.all(chains().map((c) => c.run(req)));
+app.get('/some-turned', async (req, res) => {
+  if ((await run(req)).some((r) => r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/some-is-enough', async (req, res) => {
+  if (!(await run(req)).some((r) => r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/some-log', async (req, res) => {
+  if ((await run(req)).some((r) => !r.isEmpty())) console.log('bad');
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/some-of-the-first', async (req, res) => {
+  if ((await run(req)).slice(0, 1).some((r) => !r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/every-bad', async (req, res) => {
+  if ((await run(req)).every((r) => !r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/every-promise', async (req, res) => {
+  if (!(await run(req)).every(async (r) => r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/find-good', async (req, res) => {
+  if (!(await run(req)).find((r) => r.isEmpty())) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/index-over-0', async (req, res) => {
+  if ((await run(req)).findIndex((r) => !r.isEmpty()) > 0) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/filter-good', async (req, res) => {
+  if (!(await run(req)).filter((r) => r.isEmpty()).length) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
+app.get('/filter-over-1', async (req, res) => {
+  if ((await run(req)).filter((r) => !r.isEmpty()).length > 1) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
+});
