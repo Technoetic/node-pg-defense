@@ -235,6 +235,9 @@ test('each automatic edit asks whether the value was already quote-doubled', (t)
   assert.match(format(applied), /^Edited 1 place: .* Check at each place that the value was not already quote-doubled .*\n {2}src\/a\.js:3$/m);
   assert.deepEqual(applied.overview.automaticEdits, { proposed: 1, applied: 1 });
   assert.equal(applied.overview.warnings.total, 0);
+  // "none found" would deny the place that stands above; the next check finds none.
+  assert.match(format(applied), /^SQL text built from other values: no other place found besides the edited ones\. 1 database call read\.$/m);
+  assert.match(format(runDefense('check', dir)), /^SQL text built from other values: none found\. 1 database call read\.$/m);
   // Nothing to edit is said, with the reason.
   assert.match(format(runDefense('apply', project(t, { 'src/a.js': DYNAMIC }))), /^Edited nothing\. apply edits one form only: /m);
 });

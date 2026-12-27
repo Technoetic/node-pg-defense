@@ -44,7 +44,7 @@ Warnings: 2 (1 can be edited automatically). A warning asks for a review; it is 
 SQL text built from other values: 1 to look at first, 1 to check
   [01] The value is written into the SQL text. The apply command can bind it. Check first that the value was not already quote-doubled before this line; if it was, a search for O'Brien would find nothing after the edit.
     src/people.js:4  email
-  To check, not counted as warnings: the value comes from code or data that the analysis could not judge.
+  To check, not counted as warnings: the analysis could not tell where the value comes from, whether its check is enough, or what runs the text.
     src/orders.js:2  sort -> ORDER BY; is a parameter, and no caller was found; runs in src/db.js:3
 
 Credentials and connection (1)
@@ -112,7 +112,7 @@ Credentials and connection (1)
 
 - **강한 곳.** TypeScript의 취약 25건 중 24건을 찾았습니다. Prisma, TypeORM, Drizzle, Kysely, postgres.js의 취약 15건은 모두 찾았고, CodeQL은 여기서 하나도 찾지 못했습니다.
 - **약한 곳.** 위의 사례는 짧은 코드입니다. 큰 앱에서는 더 많이 틀립니다. 소스 파일이 1,269개인 앱에 심은 24곳 중 18곳을 먼저 볼 곳으로, 5곳을 확인할 곳으로 알렸고, 1곳은 그 줄이 아니라 값이 거쳐 가는 도우미 함수의 줄을 알렸습니다. 안전한 자리 12곳 중 2곳에도 경고했습니다. 공개된 취약점 10건 중 9건의 자리가 목록에 나왔지만, 그 가운데 7건은 경고가 아니라 "확인할 곳"이었습니다.
-- **큰 모델에는 도움이 거의 없고, 작은 모델에는 도움이 됩니다.** v0.34.0의 공개 전 판으로 재니, 그 큰 앱의 24곳 가운데 Opus 5.6은 플러그인 없이 22곳, 있을 때 22~23곳을 찾았습니다. Haiku 5.5는 없을 때 14~15곳, 스킬 이름을 적어 부탁했을 때 18~20곳을 찾았습니다.
+- **그 큰 앱에서 큰 모델에는 도움이 거의 없었고, 스킬 이름을 적어 부탁한 작은 모델에는 도움이 됐습니다.** v0.34.0의 공개 전 판으로 재니, 24곳 가운데 Opus 5.6은 플러그인 없이 22곳, 있을 때 22~23곳을 찾았습니다. Haiku 5.5는 없을 때 14~15곳, 스킬 이름을 적어 부탁했을 때 18~20곳을 찾았습니다. 인젝션이 16곳인 작은 앱에서는 두 모델 모두 플러그인 없이도 16곳을 다 막았습니다(v0.31.0으로 잰 값).
 - **자동 수정.** 정상 입력 6,912쌍에서 고치기 전과 후가 같았습니다. 다만 그 가운데 4,080쌍은 값이 열의 형식에 맞지 않아 양쪽이 같은 오류를 낸 경우입니다. 고칠 수 있는 꼴이 좁아서, 공개 앱을 검사한 보고서 15개에는 고칠 곳이 하나도 없었습니다.
 
 CodeQL은 SQL 말고 다른 종류의 취약점도 찾습니다. 함께 쓰세요. 재는 방법과 나머지 값은 [측정 결과](docs/measurements.md)에 있습니다.
@@ -147,8 +147,8 @@ node scripts/install.cjs --host agy --project "../my-service"
 ```mermaid
 flowchart TD
     A["check (읽기 전용)"] --> B["보고서 (10KB 이하 · JSON · SARIF)"]
-    B --> C["CI 종료 코드 우선순위<br>3 불완전 → 4 경고 → 2 후보 → 0"]
-    B --> D["diff --before --after<br>새 경고만 종료 코드 4"]
+    B --> C["--fail-on-… 옵션의 종료 코드<br>3 불완전 → 4 경고 → 2 후보 → 0"]
+    B --> D["diff --fail-on-new-warning<br>새 경고가 있으면 종료 코드 4"]
     A --> E["apply (커밋 후 실행)"]
     E --> F["사전 검사 통과 시<br>.node-pg-defense/ 원본 백업 후 수정"]
     F --> G["restore<br>사후 수정 없으면 마지막 apply 복구"]
@@ -179,7 +179,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json
 
 | 옵션 | 종료 코드 | 언제 |
 | --- | ---: | --- |
-| `--fail-on-incomplete` | 3 | 고른 파일 가운데 건너뛰거나 분석하지 못한 것이 있을 때. TypeScript 파일이 있으면 늘 여기에 걸립니다. |
+| `--fail-on-incomplete` | 3 | 고른 파일 가운데 건너뛰거나 분석하지 못한 것이 있을 때. TypeScript 파일이나 `pnpm-lock.yaml`, `yarn.lock`이 있으면 늘 여기에 걸립니다. |
 | `--fail-on-warning` | 4 | 경고가 있을 때. 자동으로 고칠 수 있는 곳도 경고입니다. |
 | `--fail-on-candidate` | 2 | 자동 수정 후보가 있을 때 |
 | `diff --fail-on-new-warning` | 4 | 앞 보고서에 없던 경고가 있을 때 |
@@ -196,7 +196,7 @@ pool.query(`SELECT id FROM people WHERE email = '${email}'`);
 pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 ```
 
-JavaScript 파일에서 그 파일이 직접 만든 `pg`의 `Pool`이나 `Client`에 인자 하나로 넘긴 단순한 `SELECT`만 고칩니다. 값이 등호로 비교되는 자리여야 하고, 조건은 `AND`로 여러 개 이을 수 있습니다. `new Pool()`의 옵션은 없거나, 값이 글자, 숫자, `true`와 `false`, 변수 하나(`process.env.DATABASE_URL` 포함)로만 되어 있어야 합니다. `ssl: { … }`처럼 객체가 들었거나, `maxUses`처럼 이 도구가 모르는 옵션이 있거나, 옵션을 변수로 넘긴 풀의 쿼리는 고치지 않습니다. 나머지는 경고로 남깁니다.
+JavaScript 파일에서 그 파일이 직접 만든 `pg`의 `Pool`이나 `Client`에 인자 하나로 넘긴 단순한 `SELECT`만 고칩니다. 값이 등호로 비교되는 자리여야 하고, 조건은 `AND`로 여러 개 이을 수 있습니다. `new Pool()`의 옵션은 없거나, 값이 글자, 숫자, `true`와 `false`, 변수 하나(`process.env.DATABASE_URL` 포함)로만 되어 있어야 합니다. `ssl: { … }`처럼 객체가 들었거나, `maxUses`처럼 이 도구가 모르는 옵션이 있거나, 옵션을 변수로 넘긴 풀의 쿼리는 고치지 않습니다. 나머지는 그대로 두고 목록에 단계대로 적습니다. 그 가운데 먼저 볼 곳만 경고입니다.
 
 > [!WARNING]
 > 값의 따옴표를 다른 곳에서 이미 겹쳐 두었다면(`'` → `''`) 고친 뒤 `O'Brien` 같은 값을 찾지 못합니다. `apply`의 보고서가 고친 줄을 맨 앞에 알려 주니, 그 줄마다 값이 어디서 왔는지 확인하세요.

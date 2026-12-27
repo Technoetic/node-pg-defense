@@ -48,7 +48,7 @@ Warnings: 2 (1 can be edited automatically). A warning asks for a review; it is 
 SQL text built from other values: 1 to look at first, 1 to check
   [01] The value is written into the SQL text. The apply command can bind it. Check first that the value was not already quote-doubled before this line; if it was, a search for O'Brien would find nothing after the edit.
     src/people.js:4  email
-  To check, not counted as warnings: the value comes from code or data that the analysis could not judge.
+  To check, not counted as warnings: the analysis could not tell where the value comes from, whether its check is enough, or what runs the text.
     src/orders.js:2  sort -> ORDER BY; is a parameter, and no caller was found; runs in src/db.js:3
 
 Credentials and connection (1)
@@ -75,7 +75,7 @@ We wrote 60 new vulnerable and 60 new safe pieces of code and ran them against P
 
 - **Strong.** It found 24 of the 25 vulnerable TypeScript pieces. It found all 15 that use Prisma, TypeORM, Drizzle, Kysely or postgres.js; CodeQL found none of these.
 - **Weak.** These pieces are short. In a large application expect more mistakes. In one with 1,269 source files and 24 planted places it named 18 to look at first and 5 to check; for the last one it named the line of the helper function that the value goes through. It also warned about 2 of 12 safe places. For 9 of 10 published vulnerabilities the place was in the list, but 7 of these were only "to check", not warnings.
-- **It hardly helps a large model, and it does help a small one.** Measured with a candidate of v0.34.0 before its release: of the 24 places in that application Opus 5.6 found 22 without the plugin and 22 or 23 with it. Haiku 5.5 found 14 to 15 without it and 18 to 20 when the request named the skill.
+- **In that large application it hardly helped a large model, and it helped a small one that was told to use the skill.** Measured with a candidate of v0.34.0 before its release: of the 24 places Opus 5.6 found 22 without the plugin and 22 or 23 with it. Haiku 5.5 found 14 to 15 without it and 18 to 20 when the request named the skill. In a small application with 16 places both models closed all of them without the plugin as well (measured with v0.31.0).
 - **Automatic edit.** For 6,912 pairs of ordinary input the query gave the same result before and after the edit. In 4,080 of them, however, the value did not fit the column and both sides gave the same error. The edit is narrow: 15 reports on public applications offered none.
 
 CodeQL also finds other kinds of vulnerabilities than SQL injection. Use both. The method and the other numbers are in [Measurements](docs/measurements.md) (Korean).
@@ -148,7 +148,7 @@ pool.query(`SELECT id FROM people WHERE email = '${email}'`);
 pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 ```
 
-It edits only a simple `SELECT` that a JavaScript file passes as the single argument to a `Pool` or `Client` of `pg` created in the same file. The value has to be compared with an equals sign; several conditions may be joined with `AND`. `new Pool()` has no options, or their values are only strings, numbers, `true` or `false`, and single variables (`process.env.DATABASE_URL` included). A query on a pool with an object in its options, such as `ssl: { … }`, with an option that this tool does not know, such as `maxUses`, or with the options in a variable is not edited. Everything else stays a warning.
+It edits only a simple `SELECT` that a JavaScript file passes as the single argument to a `Pool` or `Client` of `pg` created in the same file. The value has to be compared with an equals sign; several conditions may be joined with `AND`. `new Pool()` has no options, or their values are only strings, numbers, `true` or `false`, and single variables (`process.env.DATABASE_URL` included). A query on a pool with an object in its options, such as `ssl: { … }`, with an option that this tool does not know, such as `maxUses`, or with the options in a variable is not edited. Everything else is left as it is and stands in the list at its own level; only a place to look at first is a warning.
 
 > [!WARNING]
 > If another place has already doubled the quotes of the value (`'` to `''`), a value such as `O'Brien` is not found any more after the edit. The report of `apply` lists the edited lines first; check for each where its value comes from.
