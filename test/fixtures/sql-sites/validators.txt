@@ -1396,3 +1396,22 @@ app.get('/filter-over-1', async (req, res) => {
   if ((await run(req)).filter((r) => !r.isEmpty()).length > 1) return res.status(400).end();
   await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`); //> first | req.query.sort | ORDER BY
 });
+
+=== includes() of one character asks a name with a composed default
+--- app.js
+%app
+app.get('/dash', async (req, res) => {
+  const name = req.query.name || `x_${req.query.suffix}`; //> first | req.query.suffix | a value between quotes
+  if (name.includes('-')) return res.end();
+  await pool.query(`SELECT * FROM t WHERE a = '${name}'`); //> first | name | a value between quotes
+});
+app.get('/quote', async (req, res) => {
+  const name = String(req.query.name || `x_${req.query.suffix}`);
+  if (name.includes("'")) return res.end();
+  await pool.query(`SELECT * FROM t WHERE a = '${name}'`); //> low | name | a value between quotes
+});
+app.get('/list', async (req, res) => {
+  const name = req.query.name || `x_${req.query.suffix}`; //> first | req.query.suffix | a value between quotes
+  if (name.includes("'")) return res.end();
+  await pool.query(`SELECT * FROM t WHERE a = '${name}'`); //> first | name | a value between quotes
+});
