@@ -446,3 +446,32 @@ app.post('/keys', async (req, res) => {
   }
   res.end();
 });
+
+=== a loop over few elements skips what is null or empty
+--- a.js
+%app
+const isWord = (value) => /^\w+$/.test(value);
+app.get('/null', async (req, res) => {
+  const names = [req.query.a, `x_${req.query.b}`];
+  for (const name of names) {
+    if (name === null) continue;
+    if (!isWord(name)) return res.end();
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE id IN (${names.map((e) => `'${e}'`).join(',')})`)); //> low | e | a value between quotes
+});
+app.get('/empty', async (req, res) => {
+  const names = [req.query.a, `x_${req.query.b}`];
+  for (const name of names) {
+    if (!name) continue;
+    if (!isWord(name)) return res.end();
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE id IN (${names.map((e) => `'${e}'`).join(',')})`)); //> low | e | a value between quotes
+});
+app.get('/skip', async (req, res) => {
+  const names = [req.query.a, `x_${req.query.b}`]; //> first | req.query.b | a value between quotes
+  for (const name of names) {
+    if (name.length > 20) continue;
+    if (!isWord(name)) return res.end();
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE id IN (${names.map((e) => `'${e}'`).join(',')})`)); //> first | e | a value between quotes
+});
