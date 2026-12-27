@@ -63,12 +63,12 @@ The default report of `check` stays below 10 KB for an application of any size. 
 
 ## How much does it find?
 
-We wrote 60 new vulnerable and 60 new safe pieces of code and ran them against PostgreSQL to confirm which attacks work. They stayed closed until the analysis of this tool was finished, and were measured once.
+We wrote 60 new vulnerable and 60 new safe pieces of code and ran them against PostgreSQL to confirm which attacks work. They stayed closed until the analysis of this tool was finished, and were measured once. After the defects found in the review before the release were repaired, a repeat gave the same verdict for every piece.
 
 | Tool | Found, of 60 vulnerable | Warned about, of 60 safe |
 | --- | ---: | ---: |
 | node-pg-defense v0.34.0 | 58 | 1 |
-| node-pg-defense v0.31.0 | 34 | 51 |
+| node-pg-defense v0.33.0 (the release before) | 34 | 51 |
 | CodeQL 2.27.7 | 30 | 1 |
 | eslint-plugin-sonarjs 4.2.3 | 14 | 9 |
 | semgrep 1.176.1 (four public rule sets) | 2 | 2 |
