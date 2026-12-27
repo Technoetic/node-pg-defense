@@ -35,7 +35,7 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 checked, co
 
 ## 따라가는 것
 
-- **이 패키지의 코드.** JavaScript와 TypeScript의 함수, 클래스, 모듈을 파일을 넘어 따라갑니다. `import`, `require`, `tsconfig.json`의 경로 별칭을 읽습니다. 갈래마다 따로 읽어서, 검사는 그 검사를 지난 코드에서만 효력이 있습니다.
+- **이 패키지의 코드.** JavaScript와 TypeScript의 함수, 클래스, 모듈을 파일을 넘어 따라갑니다. `import`, `require`, `tsconfig.json`과 `jsconfig.json`의 경로 별칭을 읽습니다. 갈래마다 따로 읽어서, 검사는 그 검사를 지난 코드에서만 효력이 있습니다.
 - **요청에서 온 값.** Express, Fastify, Koa, Hono, NestJS, Next.js 같은 프레임워크의 처리기, GraphQL 리졸버, tRPC 절차의 인자에서 시작합니다. 모르는 프레임워크도 `req`, `request`, `ctx`, `event` 같은 이름의 인자에서 `query`, `params`, `body`, `headers` 등을 읽으면 요청으로 봅니다.
 - **DB에서 다시 읽은 글.** 조회 결과의 글 열을 SQL 글에 이어 붙이면 먼저 볼 곳입니다. 이름이 번호나 시각처럼 보이는 열, 시스템 카탈로그에서 읽은 이름은 한 단계 낮춥니다.
 - **데이터베이스 호출.** `pg`(커서와 스트림 포함), `postgres`, `pg-promise`, `slonik`, Neon, Vercel Postgres, Knex, Sequelize, TypeORM, Prisma, Drizzle, Kysely, MikroORM의 원시 SQL 호출과, 이름이 `query`나 `execute`처럼 생긴 앱의 도우미 함수입니다. 매개변수로 넘긴 값은 자리로 치지 않습니다.
@@ -57,7 +57,7 @@ SQL text built from other values: 17 to look at first, 2 to check, 9 checked, co
 
 ## 따라가지 않는 것
 
-- 설치된 패키지와 저장소의 다른 패키지. 거기서 돌아온 값은 확인할 곳으로 둡니다.
+- 설치된 패키지와 저장소의 다른 패키지, 파일을 찾지 못한 `import`. 거기서 돌아온 값은 확인할 곳으로 둡니다.
 - 실행해야만 알 수 있는 연결: 이름을 계산해서 고른 메서드, 파일이나 환경에서 읽어 온 처리기, `eval`.
 - `EXECUTE` 말고 다른 언어(PL/Python 등)로 쓴 저장 함수.
 - 이름이 시험 파일인 파일. 다른 코드가 불러 쓰면 읽고, 빠뜨린 파일은 보고서에 적습니다.

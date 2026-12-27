@@ -8,7 +8,7 @@
 
 - **설치된 패키지와 저장소의 다른 패키지.** 거기서 돌아온 값은 어디서 왔는지 모른다고 적습니다. 다른 패키지에서 부르는 함수는 인자에 무엇이 들어오는지 모릅니다.
 - **실행해야 이어지는 코드.** 이름을 계산해서 고른 메서드, 설정 파일에서 읽어 온 처리기, `eval` 같은 것입니다.
-- **SQL 글 말고 다른 항목.** 비밀번호, TLS, 역할, 버전 같은 항목은 규칙에 맞는 줄에만 경고가 붙습니다. TypeScript 파일에서는 이름으로 알아볼 수 있는 호출과 설정만 봅니다.
+- **SQL 글 말고 다른 항목.** 비밀번호, TLS, 역할, 버전 같은 항목은 규칙에 맞는 줄에만 경고가 붙습니다. TypeScript 파일에서는 이름으로 알아볼 수 있는 호출과 설정만 봅니다. JSX가 든 JavaScript 파일(`.jsx`)은 SQL 목록만 읽고 다른 규칙은 적용하지 못하며, 보고서에 그렇게 적습니다.
 - **운영 중인 서버.** 파일에 적힌 설정만 봅니다. 실제 역할, 권한, 서버 설정은 서버에서 확인해야 합니다.
 
 얼마나 찾고 얼마나 놓치는지 잰 값은 [측정 결과](measurements.md)에 있습니다.
@@ -16,7 +16,7 @@
 ## 검사할 수 있는 패키지
 
 - `package.json`의 실행, 선택, 피어 의존성에 다음 가운데 하나가 있으면 PostgreSQL을 쓰는 패키지로 봅니다: `pg`, `postgres`, `pg-promise`, `slonik`, `@neondatabase/serverless`, `@prisma/adapter-pg`, `pg-native`, `@mikro-orm/postgresql`, `@sequelize/postgres`. Prisma 설정의 데이터소스가 PostgreSQL이어도 그렇습니다.
-- 드라이버가 없어도 SQL 글을 만드는 코드가 있으면 `check`는 검사합니다. 여러 패키지로 나뉜 저장소의 공용 패키지가 그렇습니다. 보고서 첫 줄에 `PostgreSQL not confirmed`라고 적고, 자동으로 고칠 곳은 찾지 않습니다. 이런 패키지에 `apply`를 쓰면 `MISSING_PG_EVIDENCE` 오류로 멈춥니다.
+- 드라이버가 없어도 SQL 글을 만드는 코드가 있으면 `check`는 검사합니다. 여러 패키지로 나뉜 저장소의 공용 패키지가 그렇습니다. 보고서 첫 줄에 `PostgreSQL not confirmed`라고 적고, 자동으로 고치지 않습니다. 고칠 수 있는 꼴이 있으면 고치지 않은 이유를 보고서 끝에 적습니다. 이런 패키지에 `apply`를 쓰면 `MISSING_PG_EVIDENCE` 오류로 멈춥니다.
 - 다른 데이터베이스의 드라이버(`mysql2` 등)만 있거나, 드라이버도 SQL 글도 없으면 `check`도 `MISSING_PG_EVIDENCE` 오류로 멈춥니다.
 - 자체 `package.json`이 있는 하위 폴더는 다른 패키지로 보고 읽지 않습니다. 보고서에 이름이 나오니 따로 검사하세요.
 - Git이 무시하는 폴더를 고르면 읽을 파일이 하나도 없어서 `NOTHING_TO_READ` 오류로 멈춥니다. 그 폴더에서 `git check-ignore -v package.json`을 실행하면 어느 규칙 때문인지 나옵니다.
@@ -26,6 +26,7 @@
 
 - JavaScript, TypeScript, SQL, Prisma 소스
 - `package.json`과 잠금 파일(`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`)
+- 경로 별칭이 든 `tsconfig.json`, `jsconfig.json`(`tsconfig.build.json` 같은 변형 포함)
 - 컨테이너 설정: `Dockerfile`, `Dockerfile.<이름>`, `<이름>.Dockerfile`, `compose.yml`과 `docker-compose.yml`(`docker-compose.prod.yml` 같은 변형과 `.yaml` 포함)
 - PostgreSQL과 풀러 설정: `postgresql.conf`, `postgresql.auto.conf`, `pg_hba.conf`, `pg_ident.conf`, `pgbouncer.ini`
 - 앞단 서버와 암호 설정: `nginx*.conf`, `haproxy*.cfg`, `envoy*.yaml`, `openssl*.cnf`, `fipsmodule.cnf`, `sshd_config`, `ssh_config`, `ipsec.conf`, `strongswan.conf`, `swanctl.conf`, `named.conf`, `unbound.conf`
