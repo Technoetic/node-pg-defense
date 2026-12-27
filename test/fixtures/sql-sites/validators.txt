@@ -1067,6 +1067,34 @@ app.post('/places/:id', async (req, res) => {
   await pool.query(`SELECT * FROM t LIMIT ${req.cookies.n}`); //> first | req.cookies.n | LIMIT
   res.end();
 });
+app.get('/continue', async (req, res) => {
+  for (const name of ['sort', 'dir']) {
+    if (name !== req.query.only) continue;
+    await query(name).isAlpha().run(req);
+  }
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+const CHAIN_OF = { items: query('sort').isIn(NAMES), item: query('id').isInt() };
+const CHAINS_OF = { items: [query('sort').isIn(NAMES), query('n').isInt()], item: [query('n').isInt(), query('id').isInt()] };
+app.get('/table', async (req, res) => {
+  const chain = CHAIN_OF[req.query.kind];
+  if (!chain) return res.status(400).end();
+  await chain.run(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort}`)); //> first | req.query.id | a condition ;; first | req.query.sort | ORDER BY
+});
+app.get('/table-of-lists', async (req, res) => {
+  await Promise.all(CHAINS_OF[req.query.kind].map((chain) => chain.run(req)));
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort} LIMIT ${req.query.n}`)); //> first | req.query.id | a condition ;; first | req.query.sort | ORDER BY ;; low | req.query.n | LIMIT
+});
+app.get('/optional', async (req, res) => {
+  const check = req.query.view ? checkSort : undefined;
+  await check?.(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
 === express-validator: run() under a condition when the other ways know the value too, or go no further
 --- app.js
 const { query, body, param, header, cookie, checkSchema, validationResult } = require('express-validator');
@@ -1242,6 +1270,38 @@ app.post('/places/:id', async (req, res) => {
   await pool.query(`SELECT * FROM t LIMIT ${req.cookies.n}`); //> low | req.cookies.n | LIMIT
   res.end();
 });
+app.get('/continue', async (req, res) => {
+  for (const name of ['sort', 'dir']) {
+    if (!req.query[name]) continue;
+    await query(name).isAlpha().run(req);
+  }
+  for (const chain of [query('id').isInt()]) {
+    const result = await chain.run(req);
+    if (result.isEmpty()) continue;
+    return res.status(400).json(result.array());
+  }
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort} ${req.query.dir}`)); //> low | req.query.id | a condition ;; low | req.query.sort | ORDER BY ;; low | req.query.dir | ORDER BY
+});
+const CHAINS_OF = { items: [query('sort').isIn(NAMES), query('n').isInt()], item: [query('sort').isIn(['a', 'b'])] };
+app.get('/table-of-lists', async (req, res) => {
+  const chains = CHAINS_OF[req.query.kind];
+  if (!chains) return res.status(400).end();
+  for (const chain of chains) await chain.run(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+app.get('/all-of-a-table', async (req, res) => {
+  for (const kind of Object.keys(CHAINS_OF)) await Promise.all(CHAINS_OF[kind].map((chain) => chain.run(req)));
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort} LIMIT ${req.query.n}`)); //> low | req.query.sort | ORDER BY ;; low | req.query.n | LIMIT
+});
+app.get('/optional', async (req, res) => {
+  const check = req.query.sort ? checkSort : undefined;
+  await check?.(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
 === express-validator: a conversion by run() under a condition
 --- app.js
 const { body, param, header, cookie, validationResult } = require('express-validator');
@@ -1328,6 +1388,16 @@ app.post('/only-when-good', async (req, res) => {
   await pool.query(`SELECT * FROM t WHERE id = ${req.body.id}`); //> first | req.body.id | a condition
   if (!validationResult(req).isEmpty()) return res.status(400).end();
   res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.body.id}`)); //> low | req.body.id | a condition
+});
+const NUMBER_OF = { item: body('id').toInt(), page: body('n').toInt() };
+app.post('/table', async (req, res) => {
+  await NUMBER_OF[req.body.kind].run(req);
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.body.id} LIMIT ${req.body.n}`)); //> first | req.body.id | a condition ;; first | req.body.n | LIMIT
+});
+app.post('/continue', async (req, res) => {
+  for (const name of ['id', 'n']) { if (req.body.raw) continue; await body(name).toInt().run(req); }
+  for (const name of ['page', 'size']) { if (!req.body[name]) continue; await body(name).toInt().run(req); }
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.body.id} LIMIT ${req.body.size}`)); //> first | req.body.id | a condition ;; low | req.body.size | LIMIT
 });
 === express-validator: matchedData() has the values of the chains that ran, with the checks of these chains
 --- app.js

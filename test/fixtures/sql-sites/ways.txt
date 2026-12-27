@@ -245,6 +245,26 @@ app.post('/6', async (req, res) => {
   await pool.query(`SELECT * FROM t ORDER BY ${req.body.s}`); //> first | req.body.s | ORDER BY
 });
 
+=== a check that is called only when there is one
+--- a.js
+%app
+const OK = ['a', 'b'];
+const check = (s) => { if (!OK.includes(s)) throw new Error('unknown column'); };
+app.get('/1', async (req, res) => {
+  const look = req.query.strict ? check : undefined;
+  look?.(req.query.s);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> first | req.query.s | ORDER BY
+});
+app.get('/2', async (req, res) => {
+  const look = req.query.s ? check : undefined;
+  look?.(req.query.s);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+app.get('/3', async (req, res) => {
+  check?.(req.query.s);
+  await pool.query(`SELECT * FROM t ORDER BY ${req.query.s}`); //> low | req.query.s | ORDER BY
+});
+
 === a write into an object of the program after its field was checked
 --- a.js
 %app
