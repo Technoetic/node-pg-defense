@@ -173,6 +173,14 @@ test('a caller that was stopped at a limit does not count as a known one', () =>
   }
 });
 
+test('a function whose first run is dearer than the share of one function runs a second time', () => {
+  // connect() costs more than FUNCTION_STEPS. What the second call returns leads to the database.
+  const file = js(`${APP}\nclass Client {\ncreate(args) { return pool.query('CREATE TABLE ' + args.name + ' (id int)'); }\n}\nfunction connect(base) {\nconst c = {};\n${rep(4000, (i) => `c.k${i} = base.k${i} + ${i};\n`)}return new Client(c);\n}\napp.post('/x', async (req) => {\nawait connect(req.body.base).ping();\nawait connect(req.body.base, true).create(req.body);\n});\n`);
+  const out = run(file);
+  assert.deepEqual(out.problems, []);
+  assert.deepEqual(out.sites.map((s) => [s.level, s.value, s.source]), [['first', 'args.name', 'req.body.name']]);
+});
+
 test('small budgets end in problems, never in an exception', () => {
   const file = GROWING['handlers in one file'](300);
   for (const limits of [{ steps: 0 }, { steps: 1 }, { steps: 50 }, { rootSteps: 0 }, { rootSteps: 1 }, { rootSteps: 5 }, { steps: 200, rootSteps: 10 }]) {
