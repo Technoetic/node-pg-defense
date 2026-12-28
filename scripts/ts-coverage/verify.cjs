@@ -80,23 +80,31 @@ function runtimeShape(tree) {
     ['typeAnnotation', 'returnType', 'range', 'loc'].includes(key) ? undefined : value);
 }
 
-function measure(projectFindings, id, extension, source, control) {
+// Up to v0.33.0 the report asked for a review of each TypeScript file. Since v0.34.0 it says once for all of them that
+// the rules outside the SQL list compare words only, and counts the files.
+function asksForReview(report, file, forFile) {
+  const { overview } = report;
+  return forFile.some((finding) =>
+    finding.control === '01' && /could not be parsed|require a project-aware review/.test(finding.message)) ||
+    (file.endsWith('.ts') && overview?.filesReadByKind.typescript > 0 &&
+      overview.doesNotFollow.includes('typescript_syntax_outside_the_sql_list'));
+}
+
+function measure(report, id, extension, source, control) {
   const file = id + '.' + extension;
   const scan = inspectJsSecurity(source, file);
-  const forFile = projectFindings.filter((finding) => finding.file === file);
-  const review = forFile.some((finding) =>
-    finding.control === '01' && /could not be parsed|require a project-aware review/.test(finding.message));
-  const flagged = scan.findings.some((finding) => finding.control === control);
-  assert.equal(forFile.some((finding) => finding.control === control), flagged, id + ' public check');
+  const forFile = report.findings.filter((finding) => finding.file === file);
+  const review = asksForReview(report, file, forFile);
+  const flagged = forFile.some((finding) => finding.control === control);
   return { analysis: scan.parsed ? 'ast' : 'line-fallback', flagged, review };
 }
 
-function measurePair(projectFindings, pair) {
+function measurePair(report, pair) {
   const jsTree = referenceTree(pair.js, 'js');
   const tsTree = referenceTree(pair.ts, 'ts');
   assert.ok(runtimeShape(jsTree) === runtimeShape(tsTree), pair.id + ' runtime syntax');
-  const js = measure(projectFindings, pair.id, 'js', pair.js, pair.control);
-  const ts = measure(projectFindings, pair.id, 'ts', pair.ts, pair.control);
+  const js = measure(report, pair.id, 'js', pair.js, pair.control);
+  const ts = measure(report, pair.id, 'ts', pair.ts, pair.control);
   assert.equal(js.analysis, 'ast', pair.id);
   return {
     id: pair.id, control: pair.control, cohort: pair.cohort, expected: pair.expected, js, ts,
@@ -240,7 +248,7 @@ function checkControlPairs(root, failures) {
   // Keep the v0.7.0 comparison independent of this corpus, including on a historical checkout.
   const fixtures = require('./control-pairs.cjs');
   const corpusSha256 = createHash('sha256').update(JSON.stringify(fixtures)).digest('hex');
-  assert.equal(corpusSha256, '0a888f405a6887506e5e67d29b8eb8dbc516bfe945fc29114eccf732d4108a3a',
+  assert.equal(corpusSha256, '77501d2311045447fbea8cd9380d2c1b9ba4b8a8b96031476a2ebacc1f73213a',
     'control pair sources and labels');
   const results = [];
   for (const pair of fixtures) {
@@ -254,7 +262,8 @@ function checkControlPairs(root, failures) {
     assert.equal(report.summary.scannedFiles, 3, pair.id + ' scanned files');
     assert.equal(report.summary.skippedFiles, 0, pair.id + ' skipped files');
     assert.equal(report.summary.plannedEdits, 0, pair.id + ' unexpected edit');
-    const row = measurePair(report.findings, pair);
+    assert.equal(report.overview.filesReadByKind.typescript, 1, pair.id + ' TypeScript files');
+    const row = measurePair(report, pair);
     row.expectedEvidence = pair.expectedEvidence;
     const control = report.controls.find((item) => item.id === pair.control);
     assert.ok(control, 'missing control ' + pair.control);
@@ -290,9 +299,10 @@ function main(args) {
     }
     fs.writeFileSync(path.join(root, 'incomplete.ts'), incomplete);
     const report = runDefense('check', root);
-    const results = pairs.map((pair) => measurePair(report.findings, pair));
+    if (report.overview) assert.equal(report.overview.filesReadByKind.typescript, pairs.length + 1, 'TypeScript files');
+    const results = pairs.map((pair) => measurePair(report, pair));
     assert.throws(() => referenceTree(incomplete, 'ts'));
-    const invalid = measure(report.findings, 'incomplete', 'ts', incomplete, '36');
+    const invalid = measure(report, 'incomplete', 'ts', incomplete, '36');
     assert.equal(invalid.analysis, 'line-fallback');
     assert.equal(invalid.review, true, 'incomplete missing review');
     assert.equal(invalid.flagged, false, 'incomplete unexpected TLS finding');

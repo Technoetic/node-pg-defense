@@ -14,7 +14,8 @@
       "highlight": true,
       "boxes": [
         {"label": "73개 규칙 분석", "note": "기본 40 · --pqc 33", "to": ["패키지·설정", "소스 코드"]},
-        {"label": "단순 pg 자동 수정", "note": "원본 .node-pg-defense/", "to": ["소스 코드"]}
+        {"label": "SQL 자리 추적", "note": "값이 온 곳까지", "to": ["소스 코드"]},
+        {"label": "단순 pg 자동 수정", "note": "원본 보관", "to": ["소스 코드"]}
       ]
     },
     {

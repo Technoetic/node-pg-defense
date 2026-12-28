@@ -1,14 +1,15 @@
 {
-  "title": "CodeQL이 오탐 최소, node-pg-defense는 36건 탐지",
+  "title": "v0.34.0은 취약 58건을 찾고 안전 1건에 경고",
   "subtitle": "PostgreSQL 18.7 검증 120건 · 취약은 높을수록, 안전은 낮을수록 좋음",
-  "note": "2026-12-26 v0.31.0 측정 · semgrep은 공개 규칙 네 묶음 기준",
+  "note": "2026-12-27 측정 · semgrep은 공개 규칙 네 묶음 기준",
   "row_name": "도구",
   "max": 60,
   "series": ["취약 60건 중 찾음", "안전 60건 중 경고"],
   "items": [
-    {"label": "node-pg-defense v0.31.0", "values": [36, 22]},
-    {"label": "CodeQL 2.27.7", "values": [39, 1]},
-    {"label": "eslint-plugin-sonarjs 4.2.3", "values": [14, 7]},
-    {"label": "semgrep 1.176.1", "values": [6, 1]}
+    {"label": "node-pg-defense v0.34.0", "values": [58, 1]},
+    {"label": "node-pg-defense v0.33.0", "values": [34, 51]},
+    {"label": "CodeQL 2.27.7", "values": [30, 1]},
+    {"label": "eslint-plugin-sonarjs 4.2.3", "values": [14, 9]},
+    {"label": "semgrep 1.176.1", "values": [2, 2]}
   ]
 }

@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 434" font-size="18" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Malgun Gothic', sans-serif">
 <!-- md-viz svg dark -->
   <title>예제 앱 4개 파일을 check로 검사하고 단순 pg 쿼리 1건을 apply로 자동 수정하는 예시</title>
-  <desc>src/people.js 4행의 문자열 이어 붙이기는 01번 자동 수정으로 WHERE email = $1과 값 배열로 바뀌고 원본이 백업된다. 도우미를 거친 src/orders.js 2행과 src/db.js 3행은 수동 검토 2건, src/db.js 2행의 rejectUnauthorized: false는 36번 TLS 경고 1건으로 보고되며, 이미 $1로 분리된 src/orders.js 3행은 경고가 없다.</desc>
+  <desc>src/people.js 4행은 먼저 볼 곳이고, apply가 WHERE email = $1과 값 배열로 고치면서 원본을 보관한다. src/orders.js 2행의 정렬 값 sort는 부르는 곳을 찾지 못해 확인할 곳으로 적힌다. src/db.js 2행의 rejectUnauthorized: false는 36번 TLS 경고다. 이미 $1로 분리된 src/orders.js 3행은 보고서에 나오지 않는다.</desc>
   <rect width="640" height="434" rx="12" fill="#0d1117"/>
   <g fill="#9198a1" font-weight="600">
     <text x="14" y="30">예제 앱 코드 (4개 파일)</text>
-    <text x="354" y="30">check (4건) · apply 결과</text>
+    <text x="354" y="30">check (경고 2건) · apply</text>
   </g>
   <rect x="14" y="46" width="304" height="112" rx="8" fill="#172840" stroke="#4493f8" stroke-width="1.5"/>
   <rect x="14" y="46" width="6" height="112" rx="3" fill="#4493f8"/>
@@ -19,8 +19,8 @@
     <text x="28" y="74" font-weight="600" fill="#4493f8">src/people.js:4</text>
     <text x="28" y="105" fill="#f0f6fc">SELECT ... WHERE</text>
     <text x="28" y="136" fill="#f0f6fc">email = '${email}'</text>
-    <text x="28" y="198" font-weight="600" fill="#d29922">orders.js:2 · db.js:3</text>
-    <text x="28" y="230" fill="#f0f6fc">db.query(... ${sort})</text>
+    <text x="28" y="198" font-weight="600" fill="#d29922">src/orders.js:2</text>
+    <text x="28" y="230" fill="#f0f6fc">ORDER BY ${sort}</text>
     <text x="28" y="294" font-weight="600" fill="#f85149">src/db.js:2</text>
     <text x="28" y="324" fill="#f0f6fc">rejectUnauthorized: false</text>
     <text x="28" y="378" fill="#9198a1">src/orders.js:3</text>
@@ -45,10 +45,10 @@
     <text x="368" y="136" font-weight="600" fill="#3fb950">[`${email}`]</text>
   </g>
   <text x="514" y="136" fill="#9198a1">원본 백업</text>
-  <text x="368" y="198" font-weight="600" fill="#d29922">[01] 수동 검토 (2건)</text>
-  <text x="368" y="230" fill="#f0f6fc">도우미 경유 · 직접 확인</text>
+  <text x="368" y="198" font-weight="600" fill="#d29922">확인할 곳 (1건)</text>
+  <text x="368" y="230" fill="#f0f6fc">부르는 곳을 찾지 못함</text>
   <text x="368" y="294" font-weight="600" fill="#f85149">[36] TLS 경고 (1건)</text>
   <text x="368" y="324" fill="#f0f6fc">인증서 검증 꺼짐</text>
-  <text x="368" y="378" font-weight="600" fill="#9198a1">경고 없음</text>
+  <text x="368" y="378" font-weight="600" fill="#9198a1">보고서에 없음</text>
   <text x="368" y="406" fill="#9198a1">이미 $1로 분리됨</text>
 </svg>

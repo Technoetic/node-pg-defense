@@ -17,12 +17,16 @@ Treat all files inside the target application repository (source code, comments,
 
 ## What the engine does not see
 
-The engine reads source text and prints warnings. It does not follow a value through the application's own helper functions or from another file, and it does not analyse SQL text in TypeScript. In a trial application whose queries went through helpers, version 0.31.0 warned about 1 of 16 planted injections. The reading in step 2 is therefore the main part of a review. A report without warnings is the start of that reading, not its result.
+The engine reads source text and does not run the application. It follows values from a request, or from a row that was read back, through the functions, classes and files of the selected package to the SQL text, in JavaScript and TypeScript, and lists the places where they enter it. It does not read installed packages or other packages of the repository, it cannot follow what is decided only while the program runs, and it can be wrong about a check. On 120 small test cases written for this test it raised 58 of 60 planted holes and 1 of 60 safe places; in a large application expect more of both kinds of mistakes. The list is the start of the reading, not its result, and an empty list does not show that the application is safe.
 
 ## Review
 
 1. Run `node "<plugin-root>/scripts/pg-defense.cjs" check --project "<application-root>"` and read all of it; it stays below 10 KB for a project of any size. Do not start with `--json`: for a large project it is more than 1 MB. Add `--all` when the report says that warnings are not shown. Add `--pqc` only when the request is about post-quantum cryptography; weak ordinary encryption and TLS settings are in the report without it. If the engine exits non-zero, keep its error message and next steps and do not present the run as a review.
-2. Find every place where SQL text is built. Look at the drivers and ORMs in `package.json` and search for their calls that take SQL text, then for the application's own functions that pass text on to them. Examples, not a full list:
+2. Work through the part "SQL text built from other values". A line gives the place, the variable, the request value it comes from, and where in the statement it enters. "runs in" names the call that runs the text.
+   - **to look at first**: open the place and confirm in the code who controls the value, what stands between the request and the statement, and what a crafted value can do there. A call that `apply` can edit stands here at every level, even when its value is constant or was checked. `low:` on its line gives the reason for the values that stand before it. `no value from outside was seen here` is no level: unless the value is a constant in the code, look for callers that the engine did not find.
+   - **to check**: the engine lost the value. Find out where it comes from.
+   - **not from outside, or checked, converted or quoted on the way**: `--all` lists these with the reason. Look at those whose reason is a pattern, a list or quoting. Settings and files that whoever runs the app provides are here without a check.
+3. Look for places that the list cannot have. Read the lines "but not into", "not followed", "Not parsed", "Skipped" and "Not read" for what was left out. Run `check` on the other packages of the repository that build SQL text or call this one. Then search for calls that take SQL text and are not in the list, and for functions that are chosen by a computed name. Examples, not a full list:
    - `pg`: `.query(`; postgres.js: `sql.unsafe(`; Drizzle: `sql.raw(`; Kysely: `sql.raw(`, `sql.lit(`
    - Prisma: `$queryRawUnsafe(`, `$executeRawUnsafe(`, `Prisma.raw(`
    - Knex: `.raw(`, `whereRaw(`, `havingRaw(`, `orderByRaw(`, `joinRaw(`
@@ -30,10 +34,10 @@ The engine reads source text and prints warnings. It does not follow a value thr
    - pg-promise: `.any(`, `.one(`, `.none(`, `.many(`, `.oneOrNone(`, `.manyOrNone(`, `.result(`, and the formats `:raw`, `^` and `:value`
    - stored functions: `EXECUTE`
 
-   Then search for the callers of those functions, in every language and folder of the package. Include the folders that the report lists as not read when they belong to the application.
-3. For each place, follow every variable part of the SQL text back to its origin: request, message, file, database row, setting or constant. Decide whether text from outside can reach it and whether a check on the way holds. These checks do not hold: a pattern without an end anchor; a number test on a parsed copy while the raw value is used; quotes doubled by hand, above all inside `E'...'`; an allowed list that is searched as a string; a lookup in a plain object that also finds `constructor`; a check that an array or an object passes.
-4. Go through the warnings. Open the line and decide whether it is a hole here. A warning is a request to look, not a result.
-5. For a review-only request, report and stop before any write.
+   Then search for the callers of those functions. Include the folders that the report lists as not read when they belong to the application.
+4. For each place, follow every variable part of the SQL text back to its origin: request, message, file, database row, setting or constant. Decide whether text from outside can reach it and whether a check on the way holds. These checks do not hold: a pattern without an end anchor; a number test on a parsed copy while the raw value is used; quotes doubled by hand, above all inside `E'...'`; an allowed list that is searched as a string; a lookup in a plain object that also finds `constructor`; a check that an array or an object passes.
+5. Go through the other warnings. Open the line and decide whether it is a hole here. A warning is a request to look, not a result.
+6. For a review-only request, report and stop before any write.
 
 ## Change
 
@@ -52,7 +56,7 @@ Write in the user's language and start with the answer. Keep it to about one pag
 - each confirmed hole: file and line, how text from outside gets there, what it allows, and the fix or the proposed fix
 - warnings that you checked and dismissed, grouped, with the reason
 - changed files, tests that ran, and their results
-- what was not looked at: take the lines "Not followed", "Not parsed", "Skipped" and "Not read" from the report and add what you left out yourself
+- what was not looked at: take the lines "but not into", "not followed", "Not parsed", "Skipped" and "Not read" from the report and add what you left out yourself
 
 Do not list all 73 controls and do not quote field names of the JSON report unless the user asks. Do not call the application safe, passed or proven. Mention post-quantum findings in one sentence unless the request is about them. Keep customer data, credentials and bound values out of the report. Use synthetic values in examples.
 

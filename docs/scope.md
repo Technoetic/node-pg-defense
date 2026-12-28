@@ -1,23 +1,23 @@
 # 무엇을 보고, 무엇을 보지 않나
 
-`check`는 `--project`로 고른 패키지 하나의 파일을 읽습니다. 앱의 코드를 실행하지 않고, 데이터베이스나 네트워크에 연결하지 않습니다. 보지 않은 것은 보고서의 `Not followed`, `Not parsed`, `Skipped`, `Not read` 줄에 나옵니다.
+`check`는 `--project`로 고른 패키지 하나의 파일을 읽습니다. 앱의 코드를 실행하지 않고, 데이터베이스나 네트워크에 연결하지 않습니다. 보지 않은 것은 보고서의 `SQL text was followed`, `SQL text not followed`, `Not parsed`, `Skipped`, `Not read`로 시작하는 줄에 나옵니다.
 
 ## 따라가지 않는 것
 
-경고는 규칙에 맞는 줄에만 붙습니다. 이 도구는 자기가 놓친 것을 알지 못하므로, 경고가 0건이어도 안전하다는 뜻이 아닙니다. 특히 다음은 사람이나 에이전트가 코드를 읽어야 합니다.
+이 도구는 자기가 놓친 것을 알지 못하므로, 경고가 0건이어도 안전하다는 뜻이 아닙니다. SQL 글에 값이 들어가는 자리는 함수와 파일을 넘어 따라가 [목록](sql-sites.md)으로 보여 주지만, 다음은 사람이나 에이전트가 코드를 읽어야 합니다.
 
-- **앱이 만든 도우미 함수.** `query(text)`처럼 SQL 글을 받아 넘기는 함수가 있으면, 그 함수 안의 한 줄에만 경고가 붙거나 아무 데도 붙지 않습니다. 함수를 부르는 자리는 알려 주지 않습니다.
-- **다른 파일에서 온 값.** 값이 어디서 왔고 중간에 무엇으로 걸러졌는지 따지지 않습니다.
-- **TypeScript의 SQL 글.** TypeScript 파일에서는 이름으로 알아볼 수 있는 호출과 설정만 봅니다. 글을 이어 붙였는지는 보지 않습니다.
-- **저장 함수 안의 이어 붙이기.** `EXECUTE`에 글을 이어 붙인 곳에 경고가 없을 수 있습니다.
+- **설치된 패키지와 저장소의 다른 패키지.** 거기서 돌아온 값은 어디서 왔는지 모른다고 적습니다. 다른 패키지에서 부르는 함수는 인자에 무엇이 들어오는지 모릅니다.
+- **실행해야 이어지는 코드.** 이름을 계산해서 고른 메서드, 설정 파일에서 읽어 온 처리기, `eval` 같은 것입니다.
+- **SQL 글 말고 다른 항목.** 비밀번호, TLS, 역할, 버전 같은 항목은 규칙에 맞는 줄에만 경고가 붙습니다. TypeScript 파일에서는 이름으로 알아볼 수 있는 호출과 설정만 봅니다. JSX가 든 JavaScript 파일(`.jsx`)은 SQL 목록만 읽고 다른 규칙은 적용하지 못하며, 보고서에 그렇게 적습니다.
 - **운영 중인 서버.** 파일에 적힌 설정만 봅니다. 실제 역할, 권한, 서버 설정은 서버에서 확인해야 합니다.
 
 얼마나 찾고 얼마나 놓치는지 잰 값은 [측정 결과](measurements.md)에 있습니다.
 
 ## 검사할 수 있는 패키지
 
-- `package.json`의 실행, 선택, 피어 의존성에 다음 가운데 하나가 있어야 합니다: `pg`, `postgres`, `pg-promise`, `slonik`, `@neondatabase/serverless`, `@prisma/adapter-pg`, `pg-native`, `@mikro-orm/postgresql`, `@sequelize/postgres`. 또는 Prisma 설정의 데이터소스가 PostgreSQL이어야 합니다.
-- 둘 다 아니면 `MISSING_PG_EVIDENCE` 오류로 멈춥니다. 여러 패키지로 나뉜 저장소에서는 SQL이 든 공용 패키지가 여기에 걸릴 수 있습니다. 그런 패키지는 아직 검사하지 못합니다.
+- `package.json`의 실행, 선택, 피어 의존성에 다음 가운데 하나가 있으면 PostgreSQL을 쓰는 패키지로 봅니다: `pg`, `postgres`, `pg-promise`, `slonik`, `@neondatabase/serverless`, `@prisma/adapter-pg`, `pg-native`, `@mikro-orm/postgresql`, `@sequelize/postgres`. Prisma 설정의 데이터소스가 PostgreSQL이어도 그렇습니다.
+- 드라이버가 없어도 SQL 글을 만드는 코드가 있으면 `check`는 검사합니다. 여러 패키지로 나뉜 저장소의 공용 패키지가 그렇습니다. 보고서 첫 줄에 `PostgreSQL not confirmed`라고 적고, 자동으로 고치지 않습니다. 고칠 수 있는 꼴이 있으면 고치지 않은 이유를 보고서 끝에 적습니다. 이런 패키지에 `apply`를 쓰면 `MISSING_PG_EVIDENCE` 오류로 멈춥니다.
+- 다른 데이터베이스의 드라이버(`mysql2` 등)만 있거나, 드라이버도 SQL 글도 없으면 `check`도 `MISSING_PG_EVIDENCE` 오류로 멈춥니다.
 - 자체 `package.json`이 있는 하위 폴더는 다른 패키지로 보고 읽지 않습니다. 보고서에 이름이 나오니 따로 검사하세요.
 - Git이 무시하는 폴더를 고르면 읽을 파일이 하나도 없어서 `NOTHING_TO_READ` 오류로 멈춥니다. 그 폴더에서 `git check-ignore -v package.json`을 실행하면 어느 규칙 때문인지 나옵니다.
 - 자동 수정은 `pg`의 출처가 확실할 때만 합니다. 상위 워크스페이스, `overrides`, 잠금 파일이 다른 패키지를 가리키면 고치지 않고 경고만 남깁니다.
@@ -26,6 +26,7 @@
 
 - JavaScript, TypeScript, SQL, Prisma 소스
 - `package.json`과 잠금 파일(`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`)
+- 경로 별칭이 든 `tsconfig.json`, `jsconfig.json`(`tsconfig.build.json` 같은 변형 포함)
 - 컨테이너 설정: `Dockerfile`, `Dockerfile.<이름>`, `<이름>.Dockerfile`, `compose.yml`과 `docker-compose.yml`(`docker-compose.prod.yml` 같은 변형과 `.yaml` 포함)
 - PostgreSQL과 풀러 설정: `postgresql.conf`, `postgresql.auto.conf`, `pg_hba.conf`, `pg_ident.conf`, `pgbouncer.ini`
 - 앞단 서버와 암호 설정: `nginx*.conf`, `haproxy*.cfg`, `envoy*.yaml`, `openssl*.cnf`, `fipsmodule.cnf`, `sshd_config`, `ssh_config`, `ipsec.conf`, `strongswan.conf`, `swanctl.conf`, `named.conf`, `unbound.conf`
@@ -81,9 +82,9 @@ Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다. �
 
 35번은 연결 문자열과 컨테이너 설정의 비밀번호, 패키지 루트나 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `.pgpass`와 `pg_service.conf`, `package.json` 스크립트의 `PGPASSWORD`를 봅니다. 36번은 `rejectUnauthorized: false`, 약한 `sslmode`, 그리고 node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값을 봅니다.
 
-## JavaScript를 읽는 한도
+## 코드를 읽는 한도
 
-JavaScript는 저장소에 든 Acorn 파서로 읽습니다([출처와 라이선스](../vendor/README.md)). 일부러 만든 거친 파일 때문에 검사가 끝없이 길어지지 않도록 한도를 둡니다.
+SQL 글을 만드는 자리는 저장소에 든 Babel 파서로 JavaScript와 TypeScript를 읽어 찾습니다. 한도는 [목록의 설명](sql-sites.md#한도에-닿으면)에 있습니다. 나머지 규칙과 자동 수정은 저장소에 든 Acorn 파서로 JavaScript만 읽습니다([두 파서의 출처와 라이선스](../vendor/README.md)). 일부러 만든 거친 파일 때문에 검사가 끝없이 길어지지 않도록 Acorn을 쓸 때도 한도를 둡니다.
 
 - 동시에 열린 함수나 블록이 128개, 동시에 열린 라벨·반복문·`switch`가 128개, 동시에 열린 클래스 본문이 32개를 넘는 파일은 읽지 않습니다.
 - 글자당 16단계를 넘게 쓰는 파일도 읽다가 멈춥니다. 보통 코드는 글자당 1단계가 되지 않습니다.

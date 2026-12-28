@@ -188,15 +188,13 @@ test('B3: covers modern Node.js PG drivers, ORM CVE sinks, and offline Control 3
   // pg-promise alone is now recognized as PostgreSQL evidence
   assert.equal(report.stack, 'pg-promise');
 
-  const f06 = report.findings.filter((f) => f.control === '06');
-  assert.ok(f06.some((f) => f.line === 3));
-  assert.ok(f06.some((f) => f.line === 4));
-  assert.ok(f06.some((f) => f.line === 5));
-  assert.ok(f06.some((f) => f.line === 7));
-  assert.ok(f06.some((f) => f.line === 10));
-
-  const f10 = report.findings.filter((f) => f.control === '10');
-  assert.ok(f10.some((f) => f.line === 6));
+  // The list of SQL places names the value and where it enters. The rules for one call stay where the list has
+  // not read the call: the objects of lines 4 and 6 come from a caller, and their library is not known.
+  const at = (line) => report.findings.filter((f) => f.file === 'src/queries.js' && f.line === line).map((f) => f.control);
+  assert.deepEqual([3, 4, 5, 6, 7, 8].map(at), [['01'], ['06'], ['10'], ['10'], ['01'], ['01']]);
+  // q7: the text is composed and the call that runs it was not seen. q8: quoting alone puts nothing into a text.
+  assert.deepEqual([9, 10].map(at), [[], []]);
+  assert.deepEqual(report.sqlSites.sites.filter((s) => s.line >= 9).map((s) => [s.line, s.level, s.origin]), [[9, 'check', 'request']]);
 
   // Offline CVE advisories on lockfile + compose images
   const f30 = report.findings.filter((f) => f.control === '30');

@@ -1,0 +1,21 @@
+Packages for which the list is wrong today, with the right places. The number in front groups the
+packages that share one cause. A package moves to one of the other files when the list is right.
+
+=== a || b in a variable: that it is empty says that both are
+--- a.js
+%app
+const OK = ['name', 'price'];
+app.get('/three', async (req, res) => {
+  const { a, b, c } = req.query;
+  const given = a || b || c;
+  if (given) for (const x of [a, b, c]) if (!OK.includes(x)) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${a}, ${b}, ${c}`)); //> low | a | ORDER BY ;; low | b | ORDER BY ;; low | c | ORDER BY
+});
+app.get('/errors', async (req, res) => {
+  const { sort } = req.query;
+  const errors = [];
+  if (!OK.includes(sort)) errors.push('sort');
+  const invalid = errors.length || req.fileValidationError;
+  if (invalid) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${sort}`)); //> low | sort | ORDER BY
+});

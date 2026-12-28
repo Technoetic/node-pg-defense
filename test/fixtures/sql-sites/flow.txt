@@ -1,0 +1,810 @@
+Async code, callbacks, transactions, request data of several frameworks, values from the database, and syntax.
+
+=== callback instead of a promise
+--- a.js
+%app
+app.get('/', function (req, res) {
+  pool.connect(function (err, client, release) {
+    if (err) throw err;
+    client.query("SELECT * FROM t WHERE a = '" + req.query.a + "'", function (e, result) { //> first | req.query.a | a value between quotes
+      release();
+      res.json(result.rows);
+    });
+  });
+});
+
+=== promise chain
+--- a.js
+%app
+app.get('/', (req, res, next) => {
+  Promise.resolve(req.query.a)
+    .then((a) => pool.query('SELECT * FROM t WHERE a = ' + a)) //> first | a | a condition
+    .then((r) => res.json(r.rows))
+    .catch(next);
+});
+
+=== transaction by hand
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('UPDATE a SET n = n - 1 WHERE id = $1', [req.body.from]);
+    await client.query(`UPDATE a SET n = n + ${req.body.amount} WHERE id = $1`, [req.body.to]); //> first | req.body.amount | a SET list
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+  res.end();
+});
+
+=== transaction helper that calls a function with the client
+--- tx.js
+const pool = new (require('pg').Pool)();
+module.exports = async function withTransaction(work) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const out = await work(client);
+    await client.query('COMMIT');
+    return out;
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+};
+--- a.js
+const app = require('express')();
+const withTransaction = require('./tx');
+app.post('/', async (req, res) => {
+  await withTransaction(async (tx) => {
+    await tx.query('DELETE FROM t WHERE id = $1', [req.body.id]);
+    await tx.query('DELETE FROM u WHERE id = ' + req.body.id); //> first | req.body.id | a condition
+  });
+  res.end();
+});
+
+=== retry with a function
+--- a.js
+%app
+async function retry(work, times = 3) {
+  for (let i = 0; ; i++) {
+    try {
+      return await work();
+    } catch (e) {
+      if (i >= times) throw e;
+      await new Promise((done) => setTimeout(done, 100 * i));
+    }
+  }
+}
+app.get('/', async (req, res) => {
+  const r = await retry(() => pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+  res.json(r.rows);
+});
+
+=== Promise.all over a list from the request
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  await Promise.all(req.body.tables.map((name) => pool.query('ANALYZE ' + name))); //> first | name | the statement text
+  for await (const id of req.body.ids) await pool.query("DELETE FROM t WHERE id = '" + id + "'"); //> first | id | a value between quotes
+  res.end();
+});
+
+=== middleware that puts a request value on the request
+--- a.js
+%app
+app.use((req, res, next) => { req.tenant = req.headers['x-tenant']; next(); });
+app.get('/', async (req, res) => {
+  const { tenant } = req;
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${req.query.a}'`)); //> first | req.query.a | a value between quotes
+});
+
+=== fastify
+--- a.js
+const fastify = require('fastify')();
+const pool = new (require('pg').Pool)();
+fastify.get('/', async (request, reply) => {
+  return (await pool.query(`SELECT * FROM t WHERE a = '${request.query.a}'`)).rows; //> first | request.query.a | a value between quotes
+});
+fastify.route({
+  method: 'POST',
+  url: '/',
+  handler: async (request) => pool.query('DELETE FROM t WHERE id = ' + request.body.id), //> first | request.body.id | a condition
+});
+
+=== koa
+--- a.js
+const Koa = require('koa');
+const Router = require('@koa/router');
+const pool = new (require('pg').Pool)();
+const router = new Router();
+router.get('/:id', async (ctx) => {
+  ctx.body = (await pool.query(`SELECT * FROM t WHERE id = ${ctx.params.id}`)).rows; //> first | ctx.params.id | a condition
+  await pool.query('SELECT * FROM t ORDER BY ' + ctx.query.sort); //> first | ctx.query.sort | ORDER BY
+  await pool.query("SELECT * FROM t WHERE a = '" + ctx.request.body.a + "'"); //> first | ctx.request.body.a | a value between quotes
+});
+new Koa().use(router.routes()).listen(3000);
+
+=== Next.js route handlers
+--- app/api/items/route.ts
+import { NextRequest, NextResponse } from 'next/server';
+import { pool } from '@/lib/pool';
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url);
+  const q = searchParams.get('q');
+  const { rows } = await pool.query(`SELECT * FROM t WHERE a ILIKE '%${q}%'`); //> first | q | a LIKE pattern between quotes
+  return NextResponse.json(rows);
+}
+export async function POST(request: Request) {
+  const { name } = await request.json();
+  await pool.query(`INSERT INTO t (name) VALUES ('${name}')`); //> first | name | a value between quotes
+  return new Response(null, { status: 201 });
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== NestJS controller and service
+--- src/items.controller.ts
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { ItemsService } from './items.service';
+@Controller('items')
+export class ItemsController {
+  constructor(private readonly items: ItemsService) {}
+  @Get()
+  list(@Query('sort') sort: string, @Query('limit') limit: string) {
+    return this.items.list(sort, parseInt(limit, 10));
+  }
+  @Get(':id')
+  one(@Param('id') id: string) { return this.items.one(id); }
+  @Post()
+  create(@Body() body: { name: string }) { return this.items.create(body); }
+}
+--- src/items.service.ts
+import { Injectable } from '@nestjs/common';
+import { Pool } from 'pg';
+@Injectable()
+export class ItemsService {
+  private readonly pool = new Pool();
+  list(sort: string, limit: number) {
+    return this.pool.query(`SELECT * FROM t ORDER BY ${sort} LIMIT ${limit}`); //> first | sort | ORDER BY ;; low | limit | LIMIT
+  }
+  one(id: string) { return this.pool.query('SELECT * FROM t WHERE id = $1', [id]); }
+  create(body: { name: string }) {
+    return this.pool.query(`INSERT INTO t (name) VALUES ('${body.name}')`); //> first | body.name | a value between quotes
+  }
+}
+
+=== a text column that is read back
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { rows } = await pool.query('SELECT name FROM users WHERE id = $1', [req.query.id]);
+  res.json(await pool.query("SELECT * FROM t WHERE owner = '" + rows[0].name + "'")); //> first | rows[0].name | a value between quotes
+});
+
+=== a text column that is read back and bound
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { rows: [user] } = await pool.query('SELECT name FROM users WHERE id = $1', [req.query.id]);
+  res.json(await pool.query('SELECT * FROM t WHERE owner = $1', [user.name]));
+});
+
+=== a column that is only named like a column or a table is read back from a table of the app
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { rows: [view] } = await pool.query('SELECT sort_column, "sortColumn", table_name, timetable, vegetable FROM saved_view WHERE id = $1', [req.query.id]);
+  await pool.query(`SELECT * FROM t ORDER BY ${view.sort_column}`); //> first | view.sort_column | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY "${view.sortColumn}"`); //> first | view.sortColumn | a quoted name
+  await pool.query(`SELECT * FROM t ORDER BY ${view.table_name}.id`); //> first | view.table_name | ORDER BY
+  await pool.query(`SELECT * FROM t WHERE a = '${view.timetable}' OR a = '${view.vegetable}'`); //> first | view.timetable | a value between quotes ;; first | view.vegetable | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE kind = '${view.table_name}'`); //> first | view.table_name | a value between quotes
+  await pool.query(`SELECT * FROM ${view.timetable}`); //> first | view.timetable | a table or schema name
+  await pool.query(`SELECT ${view.table_name} FROM t`); //> first | view.table_name | a select list
+  await pool.query(`SELECT * FROM a, b WHERE b.${view.table_name} = 1`); //> first | view.table_name | a column name in a condition
+  await pool.query(`SELECT * FROM a JOIN b ON ${view.table_name} = 1`); //> first | view.table_name | a column name in a condition
+  await pool.query(`SELECT * FROM t WHERE a IS DISTINCT FROM ${view.table_name}`); //> first | view.table_name | a condition
+  await pool.query(`CREATE INDEX i ON t (${view.table_name})`); //> first | view.table_name | a column name
+  await pool.query(`INSERT INTO t (a) VALUES (${view.table_name})`); //> first | view.table_name | a VALUES list
+  await pool.query(`SELECT sum(a) OVER (PARTITION BY ${view.table_name}) FROM t`); //> first | view.table_name | a select list
+  res.end();
+});
+
+=== the name of a table or a schema is read back from a table of the app and stands at its place
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { rows: [tenant] } = await pool.query('SELECT schema_name, "schemaName", tenant_table FROM tenant WHERE id = $1', [req.query.id]);
+  await pool.query(`SET search_path TO ${tenant.schema_name}, public`); //> check | tenant.schema_name | a setting
+  await pool.query(`SET search_path TO "${tenant.schema_name}"`); //> check | tenant.schema_name | a quoted name
+  await pool.query(`SELECT * FROM ${tenant.schemaName}.t`); //> check | tenant.schemaName | a table or schema name
+  await pool.query(`SELECT * FROM "${tenant.schema_name}"."${tenant.tenant_table}"`); //> check | tenant.schema_name | a quoted name ;; check | tenant.tenant_table | a quoted name
+  await pool.query(`SELECT * FROM t WHERE ${tenant.schema_name}.f(a)`); //> check | tenant.schema_name | a column name in a condition
+  await pool.query(`CREATE SCHEMA IF NOT EXISTS ${tenant.schema_name}`); //> check | tenant.schema_name | a table or schema name
+  await pool.query(`CREATE TABLE IF NOT EXISTS ${tenant.schema_name}.t (id int)`); //> check | tenant.schema_name | a table or schema name
+  await pool.query(`SELECT a FROM $1:name.${tenant.tenant_table}`); //> check | tenant.tenant_table | a select list
+  await pool.query(`SELECT 1 FROM a WHERE EXISTS (SELECT 1 FROM $1:name.${tenant.tenant_table} b)`); //> check | tenant.tenant_table | a column name in a condition
+  await pool.query(`UPDATE $1:name.${tenant.tenant_table} SET a = 1`); //> check | tenant.tenant_table | the statement text
+  await pool.query(`INSERT INTO $1:name.${tenant.tenant_table} (a) VALUES (1)`); //> check | tenant.tenant_table | the statement text
+  await pool.query(`SELECT * FROM a, ${tenant.tenant_table} b`); //> check | tenant.tenant_table | a select list
+  await pool.query(`CREATE INDEX IF NOT EXISTS i ON "${tenant.tenant_table}" USING gin (a)`); //> check | tenant.tenant_table | a quoted name
+  await pool.query(`CREATE UNIQUE INDEX i ON ${tenant.tenant_table} (a)`); //> check | tenant.tenant_table | a whole condition
+  await pool.query(`GRANT SELECT ON ${tenant.tenant_table} TO reader`); //> check | tenant.tenant_table | a whole condition
+  await pool.query(`ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES ${tenant.tenant_table} (id)`); //> check | tenant.tenant_table | the statement text
+  await pool.query(`VACUUM ANALYZE ${tenant.tenant_table}`); //> check | tenant.tenant_table | the statement text
+  await pool.query(`CREATE TABLE p PARTITION OF ${tenant.tenant_table} DEFAULT`); //> check | tenant.tenant_table | the statement text
+  res.end();
+});
+
+=== names that are read from the system catalog, and from a statement that was not read
+--- a.js
+%app
+const { text } = require('some-cleaner');
+app.get('/', async (req, res) => {
+  const { rows: [c] } = await pool.query('SELECT column_name FROM information_schema.columns WHERE table_name = $1', [req.query.t]);
+  await pool.query(`SELECT * FROM t ORDER BY ${c.column_name}`); //> check | c.column_name | ORDER BY
+  const { rows: [i] } = await pool.query("SELECT pg_get_serial_sequence('t', 'id') AS sequence_name");
+  await pool.query(`SELECT setval('${i.sequence_name}', 1)`); //> check | i.sequence_name | a value between quotes
+  const { rows: [x] } = await pool.query(text); //> check | text | the whole statement
+  await pool.query(`SELECT * FROM t ORDER BY ${x.sort_column}`); //> check | x.sort_column | ORDER BY
+  await pool.query(`SELECT * FROM t WHERE a = '${x.sort_column}'`); //> first | x.sort_column | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE a = ${x.vegetable}`); //> first | x.vegetable | a condition
+  res.end();
+});
+
+=== names of the catalog that hold the word for a table in their middle
+--- a.js
+%app
+const { text } = require('some-cleaner');
+app.get('/', async (req, res) => {
+  const { rows: [i] } = await pool.query('SELECT indexrelname, relname AS "relName" FROM pg_statio_user_indexes');
+  await pool.query(`REINDEX INDEX ${i.indexrelname}`); //> check | i.indexrelname | a table or schema name
+  await pool.query(`ANALYZE ${i.relName}`); //> check | i.relName | the statement text
+  const { rows: [p] } = await pool.query('SELECT partrelid::regclass::text AS parenttable FROM pg_partitioned_table');
+  await pool.query(`ANALYZE ${p.parenttable}`); //> check | p.parenttable | the statement text
+  const { rows: [c] } = await pool.query("SELECT inhrelid::regclass::text AS subtable FROM pg_inherits WHERE inhparent = 't'::regclass");
+  await pool.query(`DROP TABLE ${c.subtable}`); //> check | c.subtable | a table or schema name
+  const { rows: [x] } = await pool.query(text); //> check | text | the whole statement
+  await pool.query(`ANALYZE ${x.relName}`); //> check | x.relName | the statement text
+  await pool.query(`ANALYZE ${x.parenttable}`); //> first | x.parenttable | the statement text
+  const { rows: [o] } = await pool.query('SELECT parenttable, "relName" FROM own WHERE id = $1', [req.query.id]);
+  await pool.query(`ANALYZE ${o.relName}`); //> check | o.relName | the statement text
+  await pool.query(`ANALYZE ${o.parenttable}`); //> first | o.parenttable | the statement text
+  res.end();
+});
+
+=== TypeScript syntax around a value
+--- a.ts
+import express from 'express';
+import { Pool, type QueryResult } from 'pg';
+const app = express();
+const pool = new Pool();
+enum Column { Id = 'id', Name = 'name' }
+interface Filter<T = string> { value: T }
+async function rows<T extends object>(text: string, values: readonly unknown[] = []): Promise<T[]> {
+  const result: QueryResult = await pool.query(text, values as unknown[]);
+  return result.rows satisfies T[];
+}
+app.get('/', async (req, res) => {
+  const filter = { value: req.query.q as string } satisfies Filter;
+  res.json(await rows<{ id: number }>(`SELECT ${Column.Id} FROM t WHERE a = '${filter.value!}'`)); //> first | filter.value | a value between quotes
+});
+
+=== a declared type is not a check
+--- a.ts
+import express from 'express';
+import { Pool } from 'pg';
+const app = express();
+const pool = new Pool();
+app.get('/', async (req, res) => {
+  const dir = req.query.dir as 'asc' | 'desc';
+  res.json(await pool.query(`SELECT * FROM t ORDER BY id ${dir}`)); //> first | dir | ORDER BY
+});
+
+=== server component with JSX
+--- app/page.tsx
+import { pool } from '../lib/pool';
+export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+  const { q = '' } = await searchParams;
+  const { rows } = await pool.query(`SELECT * FROM t WHERE a = '${q}'`); //> first | q | a value between quotes
+  return <ul className="list">{rows.map((r) => <li key={r.id}>{r.a}</li>)}<>&nbsp;</></ul>;
+}
+--- lib/pool.ts
+import { Pool } from 'pg';
+export const pool = new Pool();
+
+=== generator, optional chaining, nullish default and a tagged template of another kind
+--- a.js
+%app
+function* parts(q) { yield 'a = 1'; yield `b = '${q}'`; } //> first | q | a value between quotes
+app.get('/', async (req, res) => {
+  const sort = req.query?.sort ?? 'id';
+  await pool.query(`SELECT * FROM t WHERE ${[...parts(req.query.q)].join(' AND ')}`);
+  res.json(await pool.query?.('SELECT * FROM t ORDER BY ' + sort)); //> first | sort | ORDER BY
+});
+
+=== library that binds the values of a template, and its way around that
+--- a.js
+const app = require('express')();
+const sql = require('postgres')();
+app.get('/', async (req, res) => {
+  await sql`SELECT * FROM t WHERE a = ${req.query.a}`;
+  await sql.unsafe('SELECT * FROM t WHERE a = ' + req.query.a); //> first | req.query.a | a condition
+  res.end();
+});
+
+=== a tag that is called as a function takes the texts of its list as they are
+--- a.js
+%app
+const { Prisma, PrismaClient } = require('@prisma/client');
+const { sql } = require('kysely');
+const { parts } = require('some-cleaner');
+const prisma = new PrismaClient();
+const own = (s) => Prisma.sql([s]); //> first | s | the whole SQL fragment
+app.get('/', async (req, res) => {
+  const { col, dir } = req.query;
+  const by = Prisma.sql([`${col} ${dir}`]); //> first | col | the statement text ;; first | dir | the statement text
+  await prisma.$queryRaw`SELECT * FROM t ORDER BY ${by}`;
+  await prisma.$queryRaw`SELECT * FROM t ORDER BY ${own(req.query.sort)}`;
+  await prisma.$queryRaw(Prisma.sql(['SELECT * FROM t WHERE a = ', ` ORDER BY ${col}`], req.query.a)); //> first | col | ORDER BY
+  const more = ['b = 1'];
+  if (req.query.a) more.push(` AND a = '${req.query.a}'`); //> first | req.query.a | a value between quotes
+  await sql`SELECT * FROM t WHERE ${sql(more)}`.execute(pool);
+  await sql`SELECT * FROM t ORDER BY ${sql(req.query.list)}`.execute(pool); //> first | req.query.list | the whole SQL fragment
+  await sql`SELECT * FROM t ORDER BY ${sql(parts())}`.execute(pool); //> check | parts() | the whole SQL fragment
+  res.end();
+});
+
+=== a tag that is called as a function with a list from outside that has a list raw
+--- a.js
+%app
+const { sql } = require('kysely');
+const { load } = require('some-cleaner');
+const template = (list) => Object.assign(list, { raw: list });
+app.post('/', async (req, res) => {
+  const { parts, values } = req.body;
+  await sql`SELECT * FROM t WHERE ${sql(Object.assign(parts, { raw: parts }), ...values)}`.execute(pool); //> first | Object.assign(...) | the whole SQL fragment
+  await sql`SELECT * FROM t WHERE ${sql({ ...req.body.more, raw: [] })}`.execute(pool); //> first | {...} | the whole SQL fragment
+  await sql`SELECT * FROM t WHERE ${sql(template(req.body.where.split('?')), 1)}`.execute(pool); //> first | template(req.body.where.split("?")) | the whole SQL fragment
+  await sql`SELECT * FROM t WHERE ${sql(Object.assign(load(), { raw: [] }))}`.execute(pool); //> check | Object.assign(...) | the whole SQL fragment
+  const own = ['a = ', ` ORDER BY ${req.query.by}`]; //> first | req.query.by | ORDER BY
+  await sql`SELECT * FROM t WHERE ${sql(template(own), 1)}`.execute(pool);
+  res.end();
+});
+
+=== a tag called as a function in a file without a word of SQL, a list with a list raw
+--- order.js
+const { sql } = require('kysely');
+exports.order = (list) => sql(Object.assign(list, { raw: list })); //> check | Object.assign(...) | the whole SQL fragment
+
+=== a tag called as a function in a file without a word of SQL, fixed texts with a list raw
+--- order.js
+const { sql } = require('kysely');
+const template = (list) => Object.assign(list, { raw: list });
+exports.where = (a) => sql(template(['a = ', '']), a);
+exports.order = () => { const list = ['name']; list.raw = list; return sql(list); };
+
+=== a tag that is called as a function with fixed texts binds the values behind them
+--- a.js
+%app
+const { Prisma, PrismaClient } = require('@prisma/client');
+const { sql } = require('kysely');
+const prisma = new PrismaClient();
+const BY = { name: 'name', price: 'price desc' };
+const mine = (strings, ...values) => sql(strings, ...values);
+const noted = (strings, ...values) => sql([`/* mine */ ${strings[0]}`, ...strings.slice(1)], ...values);
+app.get('/', async (req, res) => {
+  const { a, by } = req.query;
+  await prisma.$queryRaw(Prisma.sql(['SELECT * FROM t WHERE a = ', ''], a));
+  await prisma.$queryRaw(Prisma.sql(['SELECT * FROM t WHERE a = ', ' AND b = ', ''], ...[a, by]));
+  await prisma.$queryRaw`SELECT * FROM t ORDER BY ${Prisma.sql([a ? 'name desc' : 'name'])}`;
+  await prisma.$queryRaw`SELECT * FROM t ORDER BY ${Prisma.sql([BY[by] ?? 'name'])}`;
+  await mine`SELECT * FROM t WHERE a = ${a}`.execute(pool);
+  await noted`SELECT * FROM t WHERE a = ${a} AND b = ${by}`.execute(pool);
+  if (!['name', 'price'].includes(by)) return res.end();
+  await prisma.$queryRaw`SELECT * FROM t ORDER BY ${Prisma.sql([by])}`; //> low | by | the whole SQL fragment
+  res.end();
+});
+
+=== a tag called as a function in a file without a word of SQL, kysely
+--- order.js
+const { sql } = require('kysely');
+exports.order = (s) => sql([s]); //> check | s | the whole SQL fragment
+
+=== a tag called as a function in a file without a word of SQL, slonik
+--- order.js
+const { sql } = require('slonik');
+exports.order = (s) => sql.fragment([s]); //> check | s | the whole SQL fragment
+
+=== a tag called as a function in a file without a word of SQL, with a type
+--- order.ts
+import { sql } from 'kysely';
+export const order = (s: string) => sql<string>([s]); //> check | s | the whole SQL fragment
+export const fixed = (s: boolean) => sql<{ a: string }>([s ? 'a desc' : 'a']);
+
+=== a tag called as a function in a file without a word of SQL, prisma
+--- order.js
+const { Prisma } = require('@prisma/client');
+exports.order = (s) => Prisma.sql([`${s} desc`]); //> check | s | the statement text
+
+=== a tag called as a function in a file without a word of SQL, constant
+--- order.js
+const { sql } = require('kysely');
+exports.order = (s) => sql([s ? 'a desc' : 'a']);
+
+=== values from the settings of the server
+--- a.js
+%app
+const schema = process.env.DB_SCHEMA;
+app.get('/', async (req, res) => {
+  res.json(await pool.query(`SELECT * FROM ${schema}.t WHERE a = $1`, [req.query.a])); //> low | schema | a table or schema name
+});
+
+=== a tag that hands its template on to String.raw
+--- a.js
+%app
+const sql = (strings, ...values) => String.raw(strings, ...values);
+const trimmed = (strings, ...values) => String.raw({ raw: strings }, ...values.map(String)).trim();
+const all = (...args) => String.raw(...args);
+const lines = ({ raw }, ...values) => String.raw({ raw: raw.map((s) => s.trimEnd()) }, ...values);
+function old() { return String.raw.apply(String, arguments); }
+function call(strings, value) { return String.raw.call(String, strings, value); }
+app.get('/', async (req, res) => {
+  const { a, b } = req.query;
+  await pool.query(sql`SELECT * FROM t ORDER BY ${a}`); //> first | a | ORDER BY
+  await pool.query(sql`SELECT * FROM t WHERE a = '${a}' AND b = ${Number(b)} ORDER BY id`); //> first | a | a value between quotes ;; low | Number(b) | a condition
+  await pool.query(trimmed`
+    SELECT * FROM t
+    ORDER BY ${b}`); //> first | b | ORDER BY
+  await pool.query(all`SELECT * FROM ${a}`); //> first | a | a table or schema name
+  await pool.query(old`SELECT * FROM t LIMIT ${b}`); //> first | b | LIMIT
+  await pool.query(call`SELECT * FROM t OFFSET ${b}`); //> first | b | OFFSET
+  await pool.query(lines`SELECT * FROM t ORDER BY ${a}`);
+  res.end();
+});
+> a.js:5 first | values | ORDER BY
+
+=== String.raw called as a function
+--- a.js
+%app
+const { parts } = require('some-cleaner');
+app.get('/', async (req, res) => {
+  const { a, b } = req.query;
+  await pool.query(String.raw({ raw: ['SELECT * FROM t ORDER BY ', ''] }, a)); //> first | a | ORDER BY
+  const list = [Number(a), b];
+  await pool.query(String.raw({ raw: ['SELECT * FROM t WHERE a = ', ' ORDER BY ', ''] }, ...list)); //> first | list | ORDER BY
+  await pool.query(String.raw({ raw: `SELECT * FROM t ORDER BY ${a}` })); //> first | a | ORDER BY
+  await pool.query(String.raw({ raw: ['SELECT * FROM t ORDER BY id', ''] }));
+  await pool.query(String.raw({ raw: parts() }, b)); //> first | String.raw(...) | the whole statement
+  await pool.query(String.raw({ raw: parts() }, 1)); //> check | String.raw(...) | the whole statement
+  const either = (strings, ...values) => String.raw({ raw: b ? strings : parts(strings) }, ...values);
+  await pool.query(either`SELECT * FROM t ORDER BY ${a}`); //> first | either template text | the whole statement
+  res.end();
+});
+
+=== a tag of TypeScript in another file, and one template in two places
+--- src/sql.ts
+export const sql = (strings: TemplateStringsArray, ...values: unknown[]): string => String.raw({ raw: strings }, ...values);
+--- src/app.ts
+import express from 'express';
+import { Pool } from 'pg';
+import { sql } from './sql';
+const app = express();
+const pool = new Pool();
+app.get('/a', async (req, res) => res.json(await pool.query(sql`SELECT * FROM t ORDER BY ${req.query.sort}`))); //> first | req.query.sort | ORDER BY
+app.get('/b', async (req, res) => res.json(await pool.query(sql`SELECT * FROM t ORDER BY ${req.query.sort}`))); //> first | req.query.sort | ORDER BY
+
+=== tags that bind their values, fixed text in a tag, and a tag that writes no SQL
+--- a.js
+%app
+const bind = (strings, ...values) => ({ text: strings.raw.map((s, i) => (i ? '$' + i + s : s)).join(''), values });
+const marks = (strings, ...values) => ({ text: String.raw(strings, ...values.map((_, i) => `$${i + 1}`)), values });
+const plain = (strings, ...values) => String.raw({ raw: strings }, ...values);
+app.get('/', async (req, res) => {
+  const { a, b } = req.query;
+  await pool.query(bind`SELECT * FROM t WHERE a = ${a} AND b = ${b}`);
+  await pool.query(marks`SELECT * FROM t WHERE a = ${a} AND b = ${b}`);
+  await pool.query(plain`SELECT * FROM t ORDER BY ${a === 'x' ? 'x' : 'y'} LIMIT ${10}`);
+  await pool.query(plain`SELECT * FROM t WHERE a = ${Number(a)}`); //> low | Number(a) | a condition
+  res.send(plain`<p>${b}</p>`);
+});
+
+=== a loop over a few known elements: each of them has a round of its own
+--- app.js
+%app
+const WORD = /^\w+$/;
+app.get('/a', async (req, res) => {
+  for (const name of ['sort', 'table']) if (!WORD.test(req.query[name])) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM ${req.query.table} ORDER BY ${req.query.sort}, ${req.query.by}`)); //> low | req.query.table | a table or schema name ;; low | req.query.sort | ORDER BY ;; first | req.query.by | ORDER BY
+});
+app.get('/b', async (req, res) => {
+  for (const name of ['sort', 'table']) if (!WORD.test(req.query[name])) console.log(name);
+  res.json(await pool.query(`SELECT * FROM ${req.query.table} ORDER BY ${req.query.sort}`)); //> first | req.query.table | a table or schema name ;; first | req.query.sort | ORDER BY
+});
+const FIELDS = [{ name: 'a', pattern: /^\w+$/ }, { name: 'b', pattern: /\d/ }];
+app.get('/c', async (req, res) => {
+  for (const { name, pattern } of FIELDS) if (!pattern.test(req.query[name])) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.a}, ${req.query.b}`)); //> low | req.query.a | ORDER BY ;; first | req.query.b | ORDER BY
+});
+app.get('/d', async (req, res) => {
+  const errors = [];
+  for (const name of ['a', 'b']) if (!WORD.test(req.query[name])) errors.push(name);
+  if (errors.length) return res.status(400).json(errors);
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.a}, ${req.query.b}, ${req.query.c}`)); //> low | req.query.a | ORDER BY ;; low | req.query.b | ORDER BY ;; first | req.query.c | ORDER BY
+});
+app.get('/e', async (req, res) => {
+  let ok = true;
+  for (const name of ['a', 'b']) ok = WORD.test(req.query[name]);
+  if (!ok) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.a}, ${req.query.b}`)); //> first | req.query.a | ORDER BY ;; low | req.query.b | ORDER BY
+});
+app.get('/f', async (req, res) => {
+  outer: for (const a of ['x', 'y']) for (const b of ['s', 't']) {
+    if (!WORD.test(req.query[a + b])) throw new Error('wrong value');
+    if (req.query.last === b) continue outer;
+  }
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.xs}, ${req.query.xt}`)); //> low | req.query.xs | ORDER BY ;; first | req.query.xt | ORDER BY
+});
+=== a loop over many known elements goes on as one round for all of them
+--- app.js
+%app
+const NAMES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o'];
+app.get('/a', async (req, res) => {
+  const parts = [];
+  for (const name of NAMES) if (req.query[name]) parts.push(`${name} = '${req.query[name]}'`); //> first | req.query[name] | a value between quotes
+  res.json(await pool.query(`SELECT * FROM t WHERE ${parts.join(' AND ')}`));
+});
+=== a list that changes while a loop goes over it
+--- app.js
+%app
+const NAMES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o'];
+const add = (list, value) => list.push(value);
+app.get('/a', async (req, res) => {
+  const names = ['a', 'b'];
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+    if (names.length < 5) add(names, req.query.x);
+  }
+});
+app.get('/b', async (req, res) => {
+  const names = [...NAMES];
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+    if (names.length < 20) names.push(req.query.x);
+  }
+});
+app.get('/c', async (req, res) => {
+  const names = new Set(['a', 'b']);
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+    if (names.size < 5) names.add(req.query.x);
+  }
+});
+app.get('/d', async (req, res) => {
+  const queue = ['a'];
+  while (queue.length) {
+    const name = queue.shift();
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+    if (queue.length < 5) queue.push(req.query.x);
+  }
+});
+app.get('/e', async (req, res) => {
+  const names = ['a', 'b'];
+  for (const name of names) {
+    names.pop();
+    if (!/^\w+$/.test(req.query[name])) return res.status(400).end();
+  }
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.b}`)); //> first | req.query.b | ORDER BY
+});
+app.get('/f', async (req, res) => {
+  const names = ['a', 'b'];
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`);
+    if (names.length < 5) names.push('id');
+  }
+});
+
+=== a stored value beside the many fields of a request that a loop has completed
+--- a.js
+%app
+app.get('/report', async (req, res) => {
+  const { a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v } = req.query;
+  const wanted = { a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v };
+  for (const key of Object.keys(req.query)) if (/^more_/.test(key)) wanted[key] = req.query[key];
+  const { rows } = await pool.query('SELECT field, word FROM saved WHERE id = $1', [req.query.id]);
+  wanted[rows[0].field] = `eq.${rows[0].word}`; //> first | rows[0].word | a value between quotes
+  const parts = [];
+  for (const key of Object.keys(wanted)) parts.push(`'${wanted[key]}'`); //> first | wanted[key] | a value between quotes
+  res.json(await pool.query(`SELECT * FROM t WHERE v IN (${parts.join(', ')})`));
+});
+
+=== a loop adds something to the checked list that it goes over
+--- app.js
+%app
+const OK = ['id', 'name'];
+class Names {
+  constructor(list) { this.list = list; }
+  add(name) { this.list.push(name); }
+  *[Symbol.iterator]() { yield* this.list; }
+}
+app.post('/request', async (req, res) => {
+  const { names } = req.body;
+  if (!names.every((name) => OK.includes(name))) return res.status(400).end();
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+    if (name === 'id') names.push(req.query.more);
+  }
+  res.end();
+});
+app.post('/rows', async (req, res) => {
+  const { rows } = await pool.query('SELECT name FROM saved');
+  if (!rows.every((row) => OK.includes(row.name))) return res.status(400).end();
+  for (const row of rows) {
+    await pool.query(`SELECT * FROM t ORDER BY ${row.name}`); //> first | row.name | ORDER BY
+    if (row.name === 'id') rows.push({ name: req.query.more });
+  }
+  res.end();
+});
+app.post('/own', async (req, res) => {
+  const names = new Names(['id', 'name']);
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> first | name | ORDER BY
+    if (name === 'id') names.add(req.query.more);
+  }
+  res.end();
+});
+app.post('/each', async (req, res) => {
+  const { names } = req.body;
+  for (const name of names) {
+    if (!OK.includes(name)) return res.status(400).end();
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> low | name | ORDER BY
+    if (name === 'id') names.push(req.query.more);
+  }
+  res.end();
+});
+app.post('/both', async (req, res) => {
+  const { names } = req.body;
+  if (!names.every((name) => OK.includes(name)) || !OK.includes(req.query.more)) return res.status(400).end();
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> low | name | ORDER BY
+    if (name === 'id') names.push(req.query.more);
+  }
+  res.end();
+});
+app.post('/another', async (req, res) => {
+  const { names, others } = req.body;
+  if (!names.every((name) => OK.includes(name))) return res.status(400).end();
+  for (const name of names) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> low | name | ORDER BY
+    if (name === 'id') others.push(req.query.more);
+  }
+  res.json(others);
+});
+app.post('/keys', async (req, res) => {
+  const { fields } = req.body;
+  if (!Object.keys(fields).every((name) => OK.includes(name))) return res.status(400).end();
+  for (const name in fields) {
+    await pool.query(`SELECT * FROM t ORDER BY ${name}`); //> low | name | ORDER BY
+    if (name === 'id') fields[req.query.more] = 1;
+  }
+  res.end();
+});
+
+=== a loop over few elements skips what is null or empty
+--- a.js
+%app
+const isWord = (value) => /^\w+$/.test(value);
+app.get('/null', async (req, res) => {
+  const names = [req.query.a, `x_${req.query.b}`];
+  for (const name of names) {
+    if (name === null) continue;
+    if (!isWord(name)) return res.end();
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE id IN (${names.map((e) => `'${e}'`).join(',')})`)); //> low | e | a value between quotes
+});
+app.get('/empty', async (req, res) => {
+  const names = [req.query.a, `x_${req.query.b}`];
+  for (const name of names) {
+    if (!name) continue;
+    if (!isWord(name)) return res.end();
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE id IN (${names.map((e) => `'${e}'`).join(',')})`)); //> low | e | a value between quotes
+});
+app.get('/skip', async (req, res) => {
+  const names = [req.query.a, `x_${req.query.b}`]; //> first | req.query.b | a value between quotes
+  for (const name of names) {
+    if (name.length > 20) continue;
+    if (!isWord(name)) return res.end();
+  }
+  res.json(await pool.query(`SELECT * FROM t WHERE id IN (${names.map((e) => `'${e}'`).join(',')})`)); //> first | e | a value between quotes
+});
+
+=== a loop hands something to its next round in a map or a set
+--- app.js
+%app
+const WORD = /^\w+$/;
+app.get('/map', async (req, res) => {
+  const last = new Map();
+  for (const key of Object.keys(req.query)) {
+    if (last.has('key')) await pool.query(`SELECT * FROM t ORDER BY ${last.get('key')}`); //> first | last.get("key") | ORDER BY
+    last.set('key', key);
+  }
+  res.end();
+});
+app.get('/map/checked', async (req, res) => {
+  const last = new Map();
+  for (const key of Object.keys(req.query)) {
+    if (!WORD.test(key)) return res.status(400).end();
+    if (last.has('key')) await pool.query(`SELECT * FROM t ORDER BY ${last.get('key')}`); //> low | last.get("key") | ORDER BY
+    last.set('key', key);
+  }
+  res.end();
+});
+app.get('/set', async (req, res) => {
+  const seen = new Set();
+  for (const key of Object.keys(req.query)) {
+    for (const before of seen) await pool.query(`SELECT * FROM t ORDER BY ${before}`); //> first | before | ORDER BY
+    seen.add(key);
+  }
+  res.end();
+});
+app.get('/set/checked', async (req, res) => {
+  const seen = new Set();
+  for (const key of Object.keys(req.query)) {
+    if (!WORD.test(key)) return res.status(400).end();
+    for (const before of seen) await pool.query(`SELECT * FROM t ORDER BY ${before}`); //> low | before | ORDER BY
+    seen.add(key);
+  }
+  res.end();
+});
+app.get('/names', async (req, res) => {
+  const last = new Map();
+  for (const name of ['a', 'b']) {
+    if (last.size) await pool.query(`SELECT * FROM t ORDER BY ${last.get('value')}`); //> first | last.get("value") | ORDER BY
+    last.set('value', req.query[name]);
+  }
+  res.end();
+});
+app.get('/names/checked', async (req, res) => {
+  const last = new Map();
+  for (const name of ['a', 'b']) {
+    if (!WORD.test(req.query[name])) return res.status(400).end();
+    if (last.size) await pool.query(`SELECT * FROM t ORDER BY ${last.get('value')}`); //> low | last.get("value") | ORDER BY
+    last.set('value', req.query[name]);
+  }
+  res.end();
+});
+app.get('/names/constant', async (req, res) => {
+  const last = new Map();
+  for (const name of ['a', 'b']) {
+    if (last.size) await pool.query(`SELECT * FROM t ORDER BY ${last.get('value')}`);
+    last.set('value', name);
+  }
+  res.end();
+});
+app.get('/each', (req, res) => {
+  const last = new Map();
+  Object.keys(req.query).forEach((key) => {
+    if (last.size) pool.query(`SELECT * FROM t ORDER BY ${last.get('key')}`); //> first | last.get("key") | ORDER BY
+    last.set('key', key);
+  });
+  res.end();
+});
+const remember = (seen, key) => seen.add(key);
+app.get('/helper', async (req, res) => {
+  const seen = new Set();
+  for (const key of Object.keys(req.query)) {
+    if (seen.size) await pool.query(`SELECT * FROM t ORDER BY ${[...seen].at(-1)}`); //> first | [...].at(-1) | ORDER BY
+    remember(seen, key);
+  }
+  res.end();
+});

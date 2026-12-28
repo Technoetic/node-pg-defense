@@ -177,8 +177,8 @@ test('a PostgreSQL datasource and a package alias are still recognised around co
   assert.equal(stackOf('/* one */ // two\n' + datasource.replace('  provider', '  /* } */ // }\n  provider')), 'prisma:postgresql');
   // "/*" in a string opens nothing, so the text after it still counts.
   assert.equal(stackOf('model A {\n  glob String @default("/*")\n}\n' + datasource), 'prisma:postgresql');
-  assert.throws(() => stackOf('// ' + datasource.replace(/\n/g, ' ')), { code: 'MISSING_PG_EVIDENCE' });
-  assert.throws(() => stackOf('/* ' + datasource + ' */'), { code: 'MISSING_PG_EVIDENCE' });
+  assert.equal(stackOf('// ' + datasource.replace(/\n/g, ' ')), null);
+  assert.equal(stackOf('/* ' + datasource + ' */'), null);
 
   const canTransform = (lock) => scanProject(projectWith('yarn.lock', lock)).canTransformPg;
   assert.equal(canTransform('"pg@npm:^8.11.3, pg@npm:^8.23.1":\n  version: 8.23.1\n'), true);

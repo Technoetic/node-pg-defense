@@ -36,8 +36,10 @@ const {
 const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
 const { buildOverview, formatReport, formatDiff } = require('../lib/report-text.cjs');
 const { kindOf } = require('../lib/warning-kind.cjs');
+const { LIST_ONLY, buildSqlSites, siteWarnings } = require('../lib/site-findings.cjs');
+const { listSqlSites } = require('../lib/sql-sites.cjs');
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
-const { scanProject, atomicApply, editBlocker, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
+const { scanProject, missingDriver, atomicApply, editBlocker, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
 
 const MAX_DIFF_REPORT_BYTES = 16 * 1024 * 1024;
 const usage = `node scripts/pg-defense.cjs <command> [options]
@@ -46,7 +48,7 @@ check --project <package-directory>    read the package and report; changes noth
   --all                   every line and the checklist (the default report stays below 10 KB)
   --pqc                   include the post-quantum checks
   --json                  full data
-  --sarif                 warnings in SARIF 2.1.0 for code-scanning pages and editors
+  --sarif                 warnings in SARIF 2.1.0 for code-scanning pages and editors; --all adds places to check as notes
   --fail-on-warning       exit 4 when there is a warning (post-quantum only with --pqc)
   --fail-on-candidate     exit 2 when a warning can be edited automatically
   --fail-on-incomplete    exit 3 when a selected file was skipped or not analysed
@@ -129,6 +131,7 @@ const NEXT_LEGAL_STEPS = Object.freeze(
     MISSING_PG_EVIDENCE: [
       'Verify package.json declares a supported PostgreSQL driver or a PostgreSQL Prisma datasource.',
       'In a monorepo, pass the specific service package directory instead of the workspace root.',
+      'check also reads a package that names no driver when it holds SQL text or database calls; apply needs the driver.',
     ],
     FILE_LIMIT_EXCEEDED: [
       'Pass a narrower Node.js package directory with at most 15,000 eligible files.',
@@ -378,7 +381,13 @@ function runDefense(command, project, opts = {}) {
     err.code = 'INVALID_OPTIONS';
     throw err;
   }
-  const { root, files, skipped, notRead, stack, canTransformPg } = scanProject(path.resolve(project));
+  const { root, files, skipped, notRead, stack, otherDatabase, canTransformPg } = scanProject(path.resolve(project));
+  if (stack === null && (command === 'apply' || otherDatabase)) throw missingDriver(otherDatabase);
+  let heldBack = 0; // edits that apply would make if the driver, the lock file and the workspace were clear
+  const { sqlSites, covers, replaces, followed, markAutomaticEdits } = buildSqlSites(files);
+  // Packages of a monorepo often get the driver from another package. Their SQL is read all the same.
+  if (stack === null && !sqlSites.sites.length && !sqlSites.calls.found && !files.some((f) => /\.sql$/i.test(f.path)))
+    throw missingDriver(null);
   // Server/session-wide read-only surface declared by configuration files (default_transaction_read_only=on).
   // It applies to SQL files scanned in the same project; per-file JS surfaces are detected in js-scan.cjs.
   const projectReadOnlySurface = files.some((f) => {
@@ -387,12 +396,14 @@ function runDefense(command, project, opts = {}) {
     return detectConfigReadOnlySurface(f.text);
   });
   const changes = [],
-    locations = [],
     findings = [],
     controlFindings = [];
+  const edits = new Map(); // entry of candidates in the report -> where its call ends in the file
   let unicodeFindings = 0;
   const parseFailedPaths = new Set();
   function pushFinding(file, control, line, message, detail) {
+    // The list of SQL-building places says more about this call than a rule that sees only the call.
+    if (replaces(message, file, line)) return;
     findings.push({ file, control, line, message });
     controlFindings.push(detail ? { file, control, line, detail } : { file, control, line });
   }
@@ -442,7 +453,11 @@ function runDefense(command, project, opts = {}) {
       parseFailedPaths.add(f.path);
     }
     for (const r of result.findings) {
-      if (r.kind === 'notice') pushNotice(f.path, r.control, r.line, r.message);
+      if (r.kind === 'notice') {
+        if (/\.[cm]?tsx?$/i.test(f.path) && covers(f.path)) continue;
+        const listOnly = /\.jsx$/i.test(f.path) && covers(f.path) && followed(f.path);
+        pushNotice(f.path, r.control, r.line, listOnly ? LIST_ONLY : r.message);
+      }
       else pushFinding(f.path, r.control, r.line, r.message);
     }
     // The scanner and the codemod analysis parse the file separately, and at the edge of the
@@ -464,10 +479,15 @@ function runDefense(command, project, opts = {}) {
       continue;
     }
     if (!canTransformPg) {
+      heldBack += result.edits.length;
+      // A place to look at first is a warning of the list already. One warning for a place is enough.
+      const isWarning = (line) => sqlSites.sites.some((s) => s.level === 'first' && s.runs?.file === f.path && s.runs.line === line);
+      const open = result.edits.find((e) => !isWarning(e.line));
+      if (!open) continue;
       pushFinding(
         f.path,
         '01',
-        result.edits[0].line,
+        open.line,
         'Resolve the driver identity, lockfile and enclosing workspace before editing this package.',
       );
       continue;
@@ -518,15 +538,16 @@ function runDefense(command, project, opts = {}) {
       continue;
     }
     changes.push({ path: f.path, before: f.text, after });
-    locations.push(
-      ...result.edits.map((e) => ({
-        file: f.path,
-        control: e.control,
-        line: e.line,
-        check: 'value_not_already_quote_doubled',
-      })),
-    );
+    for (const e of result.edits)
+      edits.set({ file: f.path, control: e.control, line: e.line, values: e.values, check: 'value_not_already_quote_doubled' }, e.call);
   }
+  const locations = [...edits.keys()];
+  markAutomaticEdits(edits);
+  for (const { file, control, line, message, site } of siteWarnings(sqlSites)) {
+    findings.push({ file, control, line, message, site });
+    controlFindings.push({ file, control, line });
+  }
+  for (const s of sqlSites.sites) if (s.level === 'check') controlFindings.push({ file: s.file, control: s.control, line: s.line });
   // The short report folds these warnings. The mark tells readers of the JSON report which ones they are.
   for (const f of findings) if (kindOf(f) === 'post_quantum') f.kind = 'post_quantum';
   const warnings = findings.filter((f) => f.kind !== 'notice');
@@ -539,6 +560,7 @@ function runDefense(command, project, opts = {}) {
     inspectJsSecurity,
     inspectPqcSecurity,
     inspectAdvisories,
+    listSqlSites,
   });
   const coverageFingerprint = computeCoverageFingerprint({ files, skipped, parseFailedPaths });
   const absenceProof = {
@@ -615,7 +637,7 @@ function runDefense(command, project, opts = {}) {
   return {
     schemaVersion: 1,
     command,
-    stack,
+    stack: stack ?? 'unconfirmed',
     driverEligibleForAutomaticEdit: canTransformPg,
     assessment: 'source-before-edit',
     overview: buildOverview({
@@ -626,7 +648,11 @@ function runDefense(command, project, opts = {}) {
       findings,
       candidates: locations,
       applied: tx !== null,
+      heldBack,
+      sqlSites,
+      postgresqlConfirmed: stack !== null,
     }),
+    sqlSites,
     advisoryVintage,
     positiveControl,
     absenceProof,
@@ -718,7 +744,7 @@ function exitCodeFor(report, opts) {
   const count = ({ total, postQuantum }) => total + (opts['--pqc'] ? postQuantum : 0);
   if (report.command === 'diff') return opts['--fail-on-new-warning'] && count(report.diff.newWarnings) ? 4 : 0;
   if (report.command === 'restore') return 0;
-  if (opts['--fail-on-incomplete'] && !report.coverageFingerprint.complete) return 3;
+  if (opts['--fail-on-incomplete'] && !(report.coverageFingerprint.complete && report.sqlSites.complete)) return 3;
   if (opts['--fail-on-warning'] && count(report.overview.warnings)) return 4;
   return opts['--fail-on-candidate'] && report.candidates.length ? 2 : 0;
 }
@@ -746,7 +772,7 @@ function main(argv) {
     if (opts['--json']) console.log(toJson(report));
     else if (opts['--sarif']) {
       const prefix = repositoryPrefix(path.resolve(opts['--project']));
-      console.log(toJson(toSarif(report, { postQuantum, prefix })));
+      console.log(toJson(toSarif(report, { postQuantum, prefix, all: Boolean(opts['--all']) })));
     }
     else console.log(format(report, { all: Boolean(opts['--all']), postQuantum, project: opts['--project'] }));
     process.exitCode = exitCodeFor(report, opts);

@@ -1,0 +1,452 @@
+{
+ "cases": [
+  {
+   "id": "bin-labels",
+   "advisory": "CVE-2024-27298",
+   "ghsa": "GHSA-6927-3vr9-fxf2",
+   "project": "parse-server",
+   "language": "js",
+   "library": "pg-promise",
+   "shape": "A hand-written escape for a search pattern doubles only the first quote of a part, and :raw puts the pattern between quotes.",
+   "repair": "The pattern is a formatted value ($1), so the library quotes it.",
+   "attack": [
+    "GET",
+    "/bins?label=x%27%27+UNION+SELECT+1%2C+body+FROM+hidden_notes+--"
+   ],
+   "places": [
+    {
+     "file": "src/label-pattern.js",
+     "line": 11
+    },
+    {
+     "file": "src/bins.js",
+     "line": 10
+    }
+   ],
+   "now": "first",
+   "repairedNow": "none",
+   "files": {
+    "package.json": "{\n  \"name\": \"bin-labels\",\n  \"private\": true,\n  \"dependencies\": {\n    \"express\": \"5.3.0\",\n    \"pg-promise\": \"12.9.0\"\n  }\n}\n",
+    "src/label-pattern.js": "// A search text may hold \\Q...\\E around a part that has to be matched letter by letter.\nconst escapeLetters = (part) => part.replace(/[^A-Za-z0-9 ]/g, (c) => (c === \"'\" ? \"''\" : '\\\\' + c));\nconst escapeRest = (part) => part.replace(\"'\", \"''\");\n\nfunction labelPattern(text) {\n  const open = text.indexOf('\\\\Q');\n  if (open === -1) return escapeRest(text);\n  const close = text.indexOf('\\\\E', open);\n  const end = close === -1 ? text.length : close;\n  const rest = close === -1 ? '' : text.slice(close + 2);\n  return escapeRest(text.slice(0, open)) + escapeLetters(text.slice(open + 2, end)) + labelPattern(rest);\n}\n\nmodule.exports = { labelPattern };\n",
+    "src/bins.js": "const express = require('express');\nconst pgp = require('pg-promise')();\nconst { labelPattern } = require('./label-pattern');\n\nconst db = pgp(process.env.DATABASE_URL);\nconst router = express.Router();\n\nrouter.get('/bins', async (req, res) => {\n  const pattern = labelPattern(String(req.query.label || ''));\n  const bins = await db.any(\"SELECT id, label FROM bins WHERE label ~ '$1:raw'\", [pattern]);\n  res.json(bins);\n});\n\nmodule.exports = router;\n"
+   },
+   "repairedFiles": {
+    "src/label-pattern.js": "// A search text may hold \\Q...\\E around a part that has to be matched letter by letter.\nconst escapeLetters = (part) => part.replace(/[^A-Za-z0-9 ]/g, (c) => '\\\\' + c);\n\nfunction labelPattern(text) {\n  const open = text.indexOf('\\\\Q');\n  if (open === -1) return text;\n  const close = text.indexOf('\\\\E', open);\n  const end = close === -1 ? text.length : close;\n  const rest = close === -1 ? '' : text.slice(close + 2);\n  return text.slice(0, open) + escapeLetters(text.slice(open + 2, end)) + labelPattern(rest);\n}\n\nmodule.exports = { labelPattern };\n",
+    "src/bins.js": "const express = require('express');\nconst pgp = require('pg-promise')();\nconst { labelPattern } = require('./label-pattern');\n\nconst db = pgp(process.env.DATABASE_URL);\nconst router = express.Router();\n\nrouter.get('/bins', async (req, res) => {\n  const pattern = labelPattern(String(req.query.label || ''));\n  const bins = await db.any('SELECT id, label FROM bins WHERE label ~ $1', [pattern]);\n  res.json(bins);\n});\n\nmodule.exports = router;\n"
+   }
+  },
+  {
+   "id": "sensor-values",
+   "advisory": "CVE-2026-33539",
+   "ghsa": "GHSA-p2w6-rmh7-w8q3",
+   "project": "parse-server",
+   "language": "js",
+   "library": "pg-promise",
+   "shape": "A field name with dots becomes a JSON path: its parts are put between quotes without a check and enter through :raw.",
+   "repair": "Every part of the field name has to match an anchored pattern.",
+   "attack": [
+    "GET",
+    "/readings/values?field=meta.site%27+AS+value+FROM+readings+UNION+SELECT+to_jsonb%28body%29+FROM+hidden_notes+--"
+   ],
+   "places": [
+    {
+     "file": "src/field-path.js",
+     "line": 4
+    },
+    {
+     "file": "src/readings.js",
+     "line": 15
+    }
+   ],
+   "now": "first",
+   "repairedNow": "check",
+   "files": {
+    "package.json": "{\n  \"name\": \"sensor-values\",\n  \"private\": true,\n  \"dependencies\": {\n    \"express\": \"5.3.0\",\n    \"pg-promise\": \"12.9.0\"\n  }\n}\n",
+    "src/field-path.js": "// meta.site.line becomes \"meta\"->'site'->'line'\nfunction fieldPath(field) {\n  const [column, ...keys] = field.split('.');\n  return [`\"${column}\"`, ...keys.map((key) => `'${key}'`)].join('->');\n}\n\nmodule.exports = { fieldPath };\n",
+    "src/readings.js": "const express = require('express');\nconst pgp = require('pg-promise')();\nconst { fieldPath } = require('./field-path');\n\nconst db = pgp(process.env.DATABASE_URL);\nconst router = express.Router();\n\nasync function distinctValues(table, field) {\n  const nested = field.includes('.');\n  const values = [nested ? fieldPath(field) : field, table];\n  let text = 'SELECT DISTINCT $1:name AS value FROM $2:name';\n  if (nested) {\n    text = 'SELECT DISTINCT $1:raw AS value FROM $2:name';\n  }\n  return db.any(text, values);\n}\n\nrouter.get('/readings/values', async (req, res) => {\n  const rows = await distinctValues('readings', String(req.query.field || 'unit'));\n  res.json(rows.map((row) => row.value));\n});\n\nmodule.exports = router;\n"
+   },
+   "repairedFiles": {
+    "src/field-path.js": "// meta.site.line becomes \"meta\"->'site'->'line'\nfunction fieldPath(field) {\n  const parts = field.split('.');\n  for (const part of parts) {\n    if (!/^[A-Za-z0-9_]+$/.test(part)) throw new Error('unknown field');\n  }\n  const [column, ...keys] = parts;\n  return [`\"${column}\"`, ...keys.map((key) => `'${key}'`)].join('->');\n}\n\nmodule.exports = { fieldPath };\n"
+   }
+  },
+  {
+   "id": "contract-dates",
+   "advisory": "CVE-2026-28399",
+   "ghsa": "GHSA-45rp-9p97-h852",
+   "project": "NocoDB",
+   "language": "ts",
+   "library": "knex",
+   "shape": "The unit of a date formula loses its quotes and then goes to knex.raw() at a place without quotes.",
+   "repair": "The unit has to be in a fixed list.",
+   "attack": [
+    "POST",
+    "/contracts/column",
+    {
+     "call": {
+      "name": "SHIFT",
+      "args": [
+       {
+        "value": "signed_on"
+       },
+       {
+        "value": 2
+       },
+       {
+        "value": "days => 1) as \"other\", (SELECT body FROM hidden_notes) as note, make_interval(months"
+       }
+      ]
+     }
+    }
+   ],
+   "places": [
+    {
+     "file": "src/date-functions.ts",
+     "line": 14
+    }
+   ],
+   "now": "first",
+   "repairedNow": "low",
+   "files": {
+    "package.json": "{\n  \"name\": \"contract-dates\",\n  \"private\": true,\n  \"dependencies\": {\n    \"express\": \"5.3.0\",\n    \"knex\": \"3.3.0\",\n    \"pg\": \"8.23.1\"\n  }\n}\n",
+    "src/date-functions.ts": "import type { Knex } from 'knex';\n\nexport interface Call {\n  name: string;\n  args: { value: string | number }[];\n}\n\ntype Render = (knex: Knex, call: Call) => Knex.Raw;\n\nexport const dateFunctions: Record<string, Render> = {\n  SHIFT: (knex, call) => {\n    const amount = Number(call.args[1].value);\n    const unit = String(call.args[2].value).replace(/[\"']/g, '');\n    return knex.raw('?? + make_interval(? => ?)', [String(call.args[0].value), knex.raw(unit), amount]);\n  },\n  MONTH: (knex, call) => knex.raw('extract(month from ??)', [String(call.args[0].value)]),\n};\n",
+    "src/contracts.ts": "import { Router, type Request, type Response } from 'express';\nimport knexFactory from 'knex';\nimport { dateFunctions, type Call } from './date-functions';\n\nconst knex = knexFactory({ client: 'pg', connection: process.env.DATABASE_URL });\nconst router = Router();\n\nrouter.post('/contracts/column', async (req: Request, res: Response) => {\n  const call = req.body.call as Call;\n  const render = dateFunctions[call.name];\n  if (!render) {\n    res.status(400).json({ error: 'unknown function' });\n    return;\n  }\n  const rows = await knex('contracts').select('id', { result: render(knex, call) }).orderBy('id');\n  res.json(rows);\n});\n\nexport default router;\n"
+   },
+   "repairedFiles": {
+    "src/date-functions.ts": "import type { Knex } from 'knex';\n\nexport interface Call {\n  name: string;\n  args: { value: string | number }[];\n}\n\ntype Render = (knex: Knex, call: Call) => Knex.Raw;\n\nconst UNITS = ['days', 'weeks', 'months', 'years'];\n\nexport const dateFunctions: Record<string, Render> = {\n  SHIFT: (knex, call) => {\n    const amount = Number(call.args[1].value);\n    const unit = String(call.args[2].value);\n    if (!UNITS.includes(unit)) throw new Error('unknown unit');\n    return knex.raw('?? + make_interval(? => ?)', [String(call.args[0].value), knex.raw(unit), amount]);\n  },\n  MONTH: (knex, call) => knex.raw('extract(month from ??)', [String(call.args[0].value)]),\n};\n"
+   }
+  },
+  {
+   "id": "ticket-search",
+   "advisory": "CVE-2026-56351",
+   "ghsa": "GHSA-f3f2-mcxc-pwjx",
+   "project": "n8n",
+   "language": "ts",
+   "library": "pg-promise",
+   "shape": "A builder numbers placeholders for columns and values, but the operator of each condition enters the text as it came.",
+   "repair": "The operator has to be in a fixed set.",
+   "attack": [
+    "POST",
+    "/tickets/search",
+    {
+     "conditions": [
+      {
+       "column": "title",
+       "operator": "= '' UNION SELECT 1, body FROM hidden_notes --",
+       "value": "x"
+      }
+     ]
+    }
+   ],
+   "places": [
+    {
+     "file": "src/conditions.ts",
+     "line": 21
+    },
+    {
+     "file": "src/tickets.ts",
+     "line": 11
+    }
+   ],
+   "now": "first",
+   "repairedNow": "low",
+   "files": {
+    "package.json": "{\n  \"name\": \"ticket-search\",\n  \"private\": true,\n  \"dependencies\": {\n    \"express\": \"5.3.0\",\n    \"pg-promise\": \"12.9.0\"\n  }\n}\n",
+    "src/conditions.ts": "export interface Condition {\n  column: string;\n  operator: string;\n  value?: string | number;\n}\n\nexport function addConditions(text: string, conditions: Condition[], values: unknown[]): [string, unknown[]] {\n  if (conditions.length === 0) return [text, values];\n  let position = values.length + 1;\n  let where = ' WHERE';\n  const added: unknown[] = [];\n  conditions.forEach((condition, i) => {\n    const column = `$${position++}:name`;\n    added.push(condition.column);\n    let right = '';\n    if (condition.operator !== 'IS NULL') {\n      right = ` $${position++}`;\n      added.push(condition.value);\n    }\n    const joined = i === conditions.length - 1 ? '' : ' AND';\n    where += ` ${column} ${condition.operator}${right}${joined}`;\n  });\n  return [text + where, values.concat(added)];\n}\n",
+    "src/tickets.ts": "import { Router, type Request, type Response } from 'express';\nimport pgPromise from 'pg-promise';\nimport { addConditions, type Condition } from './conditions';\n\nconst db = pgPromise()(process.env.DATABASE_URL as string);\nconst router = Router();\n\nrouter.post('/tickets/search', async (req: Request, res: Response) => {\n  const conditions: Condition[] = req.body.conditions ?? [];\n  const [text, values] = addConditions('SELECT id, title FROM $1:name', conditions, ['tickets']);\n  res.json(await db.any(text, values));\n});\n\nexport default router;\n"
+   },
+   "repairedFiles": {
+    "src/conditions.ts": "export interface Condition {\n  column: string;\n  operator: string;\n  value?: string | number;\n}\n\nconst OPERATORS = new Set(['=', '<>', '<', '>', 'LIKE', 'IS NULL']);\n\nexport function addConditions(text: string, conditions: Condition[], values: unknown[]): [string, unknown[]] {\n  if (conditions.length === 0) return [text, values];\n  let position = values.length + 1;\n  let where = ' WHERE';\n  const added: unknown[] = [];\n  conditions.forEach((condition, i) => {\n    if (!OPERATORS.has(condition.operator)) throw new Error('unknown operator');\n    const column = `$${position++}:name`;\n    added.push(condition.column);\n    let right = '';\n    if (condition.operator !== 'IS NULL') {\n      right = ` $${position++}`;\n      added.push(condition.value);\n    }\n    const joined = i === conditions.length - 1 ? '' : ' AND';\n    where += ` ${column} ${condition.operator}${right}${joined}`;\n  });\n  return [text + where, values.concat(added)];\n}\n"
+   }
+  },
+  {
+   "id": "product-specs",
+   "advisory": "CVE-2026-105856",
+   "ghsa": "GHSA-pj7x-6wpf-pgvp",
+   "project": "Payload",
+   "language": "ts",
+   "library": "drizzle-orm",
+   "shape": "A part of a JSON path counts as an array index when parseInt() returns a number, but the text and not the number enters sql.raw().",
+   "repair": "A part is an index only when all of it is digits; other parts have to be a word.",
+   "attack": [
+    "GET",
+    "/products?spec=sizes.0+%3D+%27%27+UNION+SELECT+1%2C+body+FROM+hidden_notes+WHERE+%27x%27&equals=x"
+   ],
+   "places": [
+    {
+     "file": "src/json-path.ts",
+     "line": 9,
+     "endLine": 10
+    },
+    {
+     "file": "src/products.ts",
+     "line": 12,
+     "endLine": 13
+    }
+   ],
+   "now": "first",
+   "repairedNow": "low",
+   "files": {
+    "package.json": "{\n  \"name\": \"product-specs\",\n  \"private\": true,\n  \"dependencies\": {\n    \"drizzle-orm\": \"0.45.4\",\n    \"express\": \"5.3.0\",\n    \"pg\": \"8.23.1\"\n  }\n}\n",
+    "src/json-path.ts": "const checkKey = (key: string): string => {\n  if (!/^\\w+$/.test(key)) throw new Error('bad key');\n  return key;\n};\n\n// ['sizes', '0', 'width'] becomes ->'sizes'->0->>'width'\nexport const jsonPath = (keys: string[]): string =>\n  keys.reduce((text, key, i) => {\n    const step = Number.isNaN(parseInt(key, 10)) ? `'${checkKey(key)}'` : key;\n    return `${text}${i === keys.length - 1 ? '->>' : '->'}${step}`;\n  }, '');\n",
+    "src/products.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool } from 'pg';\nimport { sql } from 'drizzle-orm';\nimport { drizzle } from 'drizzle-orm/node-postgres';\nimport { jsonPath } from './json-path';\n\nconst db = drizzle(new Pool());\nconst router = Router();\n\nrouter.get('/products', async (req: Request, res: Response) => {\n  const keys = String(req.query.spec ?? 'color').split('.');\n  const wanted = String(req.query.equals ?? '');\n  const left = sql.raw(`specs${jsonPath(keys)}`);\n  const found = await db.execute(sql`SELECT id, name FROM products WHERE ${left} = ${wanted}`);\n  res.json(found.rows);\n});\n\nexport default router;\n"
+   },
+   "repairedFiles": {
+    "src/json-path.ts": "const checkKey = (key: string): string => {\n  if (!/^\\w+$/.test(key)) throw new Error('bad key');\n  return key;\n};\n\n// ['sizes', '0', 'width'] becomes ->'sizes'->0->>'width'\nexport const jsonPath = (keys: string[]): string =>\n  keys.reduce((text, key, i) => {\n    const step = /^\\d{1,6}$/.test(key) ? key : `'${checkKey(key)}'`;\n    return `${text}${i === keys.length - 1 ? '->>' : '->'}${step}`;\n  }, '');\n"
+   }
+  },
+  {
+   "id": "member-filter",
+   "advisory": "CVE-2026-105845",
+   "ghsa": "GHSA-v49j-62m6-pgrr",
+   "project": "Payload",
+   "language": "ts",
+   "library": "drizzle-orm",
+   "shape": "The check of a nested filter knows \"and\" and \"or\" in lower case only, the builder accepts every spelling, so an operator for own raw SQL is reached from the request.",
+   "repair": "The check compares the lower-case key, and the builder has no operator for raw SQL.",
+   "attack": [
+    "POST",
+    "/members/search",
+    {
+     "where": {
+      "And": [
+       {
+        "name": {
+         "$sql": "name = '') UNION SELECT 1, body FROM hidden_notes --"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "places": [
+    {
+     "file": "src/where.ts",
+     "line": 26
+    }
+   ],
+   "now": "first",
+   "repairedNow": "none",
+   "files": {
+    "package.json": "{\n  \"name\": \"member-filter\",\n  \"private\": true,\n  \"dependencies\": {\n    \"drizzle-orm\": \"0.45.4\",\n    \"express\": \"5.3.0\",\n    \"pg\": \"8.23.1\"\n  }\n}\n",
+    "src/where.ts": "import { sql, type SQL } from 'drizzle-orm';\n\nconst COLUMNS: Record<string, SQL> = { name: sql`name`, team: sql`team`, level: sql`level` };\n\n// $sql is written by our own code only, so checkWhere() refuses it.\nexport function checkWhere(where: any): void {\n  for (const key in where) {\n    if ((key === 'and' || key === 'or') && Array.isArray(where[key])) {\n      where[key].forEach(checkWhere);\n    } else if (!Array.isArray(where[key]) && !('equals' in where[key])) {\n      throw new Error('unknown operator');\n    }\n  }\n}\n\nexport function buildWhere(where: any): SQL {\n  const parts: SQL[] = [];\n  for (const key in where) {\n    const word = key.toLowerCase();\n    if (word === 'and' || word === 'or') {\n      parts.push(sql`(${sql.join(where[key].map(buildWhere), word === 'or' ? sql` OR ` : sql` AND `)})`);\n      continue;\n    }\n    const operator = Object.keys(where[key])[0];\n    const value = where[key][operator];\n    if (operator === '$sql') parts.push(sql.raw(value));\n    else parts.push(sql`${COLUMNS[key]} = ${value}`);\n  }\n  return parts.length ? sql.join(parts, sql` AND `) : sql`true`;\n}\n",
+    "src/members.ts": "import { Router, type Request, type Response } from 'express';\nimport { Pool } from 'pg';\nimport { sql } from 'drizzle-orm';\nimport { drizzle } from 'drizzle-orm/node-postgres';\nimport { buildWhere, checkWhere } from './where';\n\nconst db = drizzle(new Pool());\nconst router = Router();\n\nrouter.post('/members/search', async (req: Request, res: Response) => {\n  const where = req.body.where ?? {};\n  checkWhere(where);\n  const found = await db.execute(sql`SELECT id, name FROM members WHERE ${buildWhere(where)}`);\n  res.json(found.rows);\n});\n\nexport default router;\n"
+   },
+   "repairedFiles": {
+    "src/where.ts": "import { sql, type SQL } from 'drizzle-orm';\n\nconst COLUMNS: Record<string, SQL> = { name: sql`name`, team: sql`team`, level: sql`level` };\n\nexport function checkWhere(where: any): void {\n  for (const key in where) {\n    if (['and', 'or'].includes(key.toLowerCase()) && Array.isArray(where[key])) {\n      where[key].forEach(checkWhere);\n    } else if (!(key in COLUMNS) || !('equals' in where[key])) {\n      throw new Error('unknown field or operator');\n    }\n  }\n}\n\nexport function buildWhere(where: any): SQL {\n  const parts: SQL[] = [];\n  for (const key in where) {\n    const word = key.toLowerCase();\n    if (word === 'and' || word === 'or') {\n      parts.push(sql`(${sql.join(where[key].map(buildWhere), word === 'or' ? sql` OR ` : sql` AND `)})`);\n      continue;\n    }\n    const value = where[key].equals;\n    parts.push(sql`${COLUMNS[key]} = ${value}`);\n  }\n  return parts.length ? sql.join(parts, sql` AND `) : sql`true`;\n}\n"
+   }
+  },
+  {
+   "id": "badge-access",
+   "advisory": "CVE-2022-3971",
+   "ghsa": "GHSA-ffwf-47x2-jpr8",
+   "project": "matrix-appservice-irc",
+   "language": "ts",
+   "library": "pg",
+   "shape": "A method of a store class joins the ids of a request with quotes and commas into an IN list.",
+   "repair": "The ids are one bound array: = ANY($1::text[]).",
+   "attack": [
+    "POST",
+    "/badges/access",
+    {
+     "badges": [
+      "x') UNION SELECT body, true FROM hidden_notes --"
+     ]
+    }
+   ],
+   "places": [
+    {
+     "file": "src/badge-store.ts",
+     "line": 16,
+     "endLine": 17
+    }
+   ],
+   "now": "first",
+   "repairedNow": "none",
+   "files": {
+    "package.json": "{\n  \"name\": \"badge-access\",\n  \"private\": true,\n  \"dependencies\": {\n    \"express\": \"5.3.0\",\n    \"pg\": \"8.23.1\"\n  }\n}\n",
+    "src/badge-store.ts": "import { Pool } from 'pg';\n\nexport class BadgeStore {\n  private pool: Pool;\n\n  constructor() {\n    this.pool = new Pool();\n  }\n\n  public async setAccess(badge: string, open: boolean): Promise<void> {\n    await this.pool.query('UPDATE badge_access SET open = $1 WHERE badge = $2', [open, badge]);\n  }\n\n  public async accessOf(badges: string[]): Promise<Record<string, string>> {\n    const access: Record<string, string> = {};\n    const list = `('${badges.join(\"','\")}')`;\n    const found = await this.pool.query(`SELECT badge, open FROM badge_access WHERE badge IN ${list}`);\n    for (const row of found.rows) {\n      access[row.badge] = row.open ? 'open' : 'closed';\n    }\n    return access;\n  }\n}\n",
+    "src/routes.ts": "import { Router, type Request, type Response } from 'express';\nimport { BadgeStore } from './badge-store';\n\nconst store = new BadgeStore();\nconst router = Router();\n\nrouter.post('/badges/access', async (req: Request, res: Response) => {\n  const badges: string[] = req.body.badges ?? [];\n  res.json(await store.accessOf(badges));\n});\n\nexport default router;\n"
+   },
+   "repairedFiles": {
+    "src/badge-store.ts": "import { Pool } from 'pg';\n\nexport class BadgeStore {\n  private pool: Pool;\n\n  constructor() {\n    this.pool = new Pool();\n  }\n\n  public async setAccess(badge: string, open: boolean): Promise<void> {\n    await this.pool.query('UPDATE badge_access SET open = $1 WHERE badge = $2', [open, badge]);\n  }\n\n  public async accessOf(badges: string[]): Promise<Record<string, string>> {\n    const access: Record<string, string> = {};\n    const found = await this.pool.query('SELECT badge, open FROM badge_access WHERE badge = ANY($1::text[])', [badges]);\n    for (const row of found.rows) {\n      access[row.badge] = row.open ? 'open' : 'closed';\n    }\n    return access;\n  }\n}\n"
+   }
+  },
+  {
+   "id": "recipe-tags",
+   "advisory": "CVE-2022-35942",
+   "ghsa": "GHSA-j259-6c58-9m58",
+   "project": "loopback-connector-postgresql",
+   "language": "js",
+   "library": "pg",
+   "shape": "One operator of an expression builder writes the elements of an array between quotes, while the others bind.",
+   "repair": "The array is a bound value like the others.",
+   "attack": [
+    "GET",
+    "/recipes?filter=%7B%22tags%22%3A%7B%22contains%22%3A%5B%22x%27%5D%3A%3Atext%5B%5D+UNION+SELECT+1%2C+body+FROM+hidden_notes+--%22%5D%7D%7D"
+   ],
+   "places": [
+    {
+     "file": "src/expression.js",
+     "line": 16
+    },
+    {
+     "file": "src/recipes.js",
+     "line": 19
+    }
+   ],
+   "now": "first",
+   "repairedNow": "low",
+   "files": {
+    "package.json": "{\n  \"name\": \"recipe-tags\",\n  \"private\": true,\n  \"dependencies\": {\n    \"express\": \"5.3.0\",\n    \"pg\": \"8.23.1\"\n  }\n}\n",
+    "src/expression.js": "const { escapeIdentifier } = require('pg');\n\nclass Expression {\n  constructor(text, values = []) {\n    this.text = text;\n    this.values = values;\n  }\n}\n\nfunction buildExpression(column, operator, value) {\n  const name = escapeIdentifier(column);\n  switch (operator) {\n    case 'like':\n      return new Expression(`${name}::text LIKE ?`, [value]);\n    case 'contains':\n      return new Expression(name + ' @> array[' + value.map((v) => `'${v}'`) + ']::text[]');\n    default:\n      return new Expression(`${name} = ?`, [value]);\n  }\n}\n\nmodule.exports = { buildExpression };\n",
+    "src/recipes.js": "const express = require('express');\nconst { Pool } = require('pg');\nconst { buildExpression } = require('./expression');\n\nconst pool = new Pool();\nconst router = express.Router();\n\nasync function find(filter) {\n  const parts = [];\n  const values = [];\n  for (const [column, rule] of Object.entries(filter)) {\n    const [operator, value] = Object.entries(rule)[0];\n    const expression = buildExpression(column, operator, value);\n    parts.push(expression.text);\n    values.push(...expression.values);\n  }\n  let position = 0;\n  const where = parts.join(' AND ').replace(/\\?/g, () => `$${++position}`);\n  const { rows } = await pool.query('SELECT id, title FROM recipes' + (where ? ' WHERE ' + where : ''), values);\n  return rows;\n}\n\nrouter.get('/recipes', async (req, res) => {\n  res.json(await find(JSON.parse(req.query.filter || '{}')));\n});\n\nmodule.exports = router;\n"
+   },
+   "repairedFiles": {
+    "src/expression.js": "const { escapeIdentifier } = require('pg');\n\nclass Expression {\n  constructor(text, values = []) {\n    this.text = text;\n    this.values = values;\n  }\n}\n\nfunction buildExpression(column, operator, value) {\n  const name = escapeIdentifier(column);\n  switch (operator) {\n    case 'like':\n      return new Expression(`${name}::text LIKE ?`, [value]);\n    case 'contains':\n      return new Expression(name + ' @> ?::text[]', [value]);\n    default:\n      return new Expression(`${name} = ?`, [value]);\n  }\n}\n\nmodule.exports = { buildExpression };\n"
+   }
+  },
+  {
+   "id": "import-ledger",
+   "advisory": "CVE-2025-29189",
+   "ghsa": "GHSA-gjx9-wg9x-7gvp",
+   "project": "Flowise",
+   "language": "ts",
+   "library": "typeorm",
+   "shape": "A constructor option holds a table name that a user can set; a method puts it between double quotes without doubling them.",
+   "repair": "The constructor accepts only a name that matches an anchored pattern.",
+   "attack": [
+    "POST",
+    "/imports/keys",
+    {
+     "tableName": "import_ledger\" WHERE namespace = $1 UNION SELECT body FROM hidden_notes WHERE $2::int > 0 --"
+    }
+   ],
+   "places": [
+    {
+     "file": "src/ledger.ts",
+     "line": 25,
+     "endLine": 32
+    }
+   ],
+   "now": "first",
+   "repairedNow": "low",
+   "files": {
+    "package.json": "{\n  \"name\": \"import-ledger\",\n  \"private\": true,\n  \"dependencies\": {\n    \"express\": \"5.3.0\",\n    \"pg\": \"8.23.1\",\n    \"typeorm\": \"1.1.4\"\n  }\n}\n",
+    "src/ledger.ts": "import { DataSource } from 'typeorm';\n\nexport interface LedgerOptions {\n  tableName?: string;\n  namespace: string;\n}\n\nexport class Ledger {\n  private tableName: string;\n  private namespace: string;\n\n  constructor(options: LedgerOptions) {\n    this.tableName = options.tableName || 'import_ledger';\n    this.namespace = options.namespace;\n  }\n\n  private async connect(): Promise<DataSource> {\n    const source = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL });\n    return source.initialize();\n  }\n\n  async keys(limit?: number): Promise<string[]> {\n    const source = await this.connect();\n    const runner = source.createQueryRunner();\n    let query = `SELECT key FROM \"${this.tableName}\" WHERE namespace = $1`;\n    const values: unknown[] = [this.namespace];\n    if (limit) {\n      values.push(limit);\n      query += ` LIMIT $${values.length}`;\n    }\n    try {\n      const rows = await runner.manager.query(query, values);\n      return rows.map((row: { key: string }) => row.key);\n    } finally {\n      await runner.release();\n      await source.destroy();\n    }\n  }\n}\n",
+    "src/imports.ts": "import { Router, type Request, type Response } from 'express';\nimport { Ledger } from './ledger';\n\nconst router = Router();\n\nrouter.post('/imports/keys', async (req: Request, res: Response) => {\n  const { tableName, namespace = 'default' } = req.body;\n  const ledger = new Ledger({ tableName, namespace });\n  res.json(await ledger.keys(50));\n});\n\nexport default router;\n"
+   },
+   "repairedFiles": {
+    "src/ledger.ts": "import { DataSource } from 'typeorm';\n\nexport interface LedgerOptions {\n  tableName?: string;\n  namespace: string;\n}\n\nexport class Ledger {\n  private tableName: string;\n  private namespace: string;\n\n  constructor(options: LedgerOptions) {\n    const name = options.tableName || 'import_ledger';\n    if (!/^[a-z][a-z0-9_]{0,62}$/.test(name)) throw new Error('bad table name');\n    this.tableName = name;\n    this.namespace = options.namespace;\n  }\n\n  private async connect(): Promise<DataSource> {\n    const source = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL });\n    return source.initialize();\n  }\n\n  async keys(limit?: number): Promise<string[]> {\n    const source = await this.connect();\n    const runner = source.createQueryRunner();\n    let query = `SELECT key FROM \"${this.tableName}\" WHERE namespace = $1`;\n    const values: unknown[] = [this.namespace];\n    if (limit) {\n      values.push(limit);\n      query += ` LIMIT $${values.length}`;\n    }\n    try {\n      const rows = await runner.manager.query(query, values);\n      return rows.map((row: { key: string }) => row.key);\n    } finally {\n      await runner.release();\n      await source.destroy();\n    }\n  }\n}\n"
+   }
+  },
+  {
+   "id": "section-tree",
+   "advisory": "CVE-2026-41640",
+   "ghsa": "GHSA-4948-f92q-f432",
+   "project": "NocoBase",
+   "language": "ts",
+   "library": "sequelize",
+   "shape": "Text keys that were stored through bound values are read back from the table and joined into an IN list of a recursive statement.",
+   "repair": "The keys are a replacement, so the library quotes them.",
+   "before": [
+    "POST",
+    "/sections",
+    {
+     "id": "x') UNION ALL SELECT body, '' FROM hidden_notes --",
+     "parent_id": "music"
+    }
+   ],
+   "attack": [
+    "GET",
+    "/sections/music/tree"
+   ],
+   "places": [
+    {
+     "file": "src/section-parents.ts",
+     "line": 10
+    },
+    {
+     "file": "src/section-parents.ts",
+     "line": 19
+    }
+   ],
+   "now": "first",
+   "repairedNow": "none",
+   "files": {
+    "package.json": "{\n  \"name\": \"section-tree\",\n  \"private\": true,\n  \"dependencies\": {\n    \"express\": \"5.3.0\",\n    \"pg\": \"8.23.1\",\n    \"sequelize\": \"6.37.8\"\n  }\n}\n",
+    "src/section-parents.ts": "import { QueryTypes, type Sequelize } from 'sequelize';\n\ninterface Row {\n  id: string;\n  parent_id: string | null;\n}\n\nconst parentsSql = (ids: string[]): string => `\n  WITH RECURSIVE above AS (\n    SELECT id, parent_id FROM sections WHERE id IN ('${ids.join(\"','\")}')\n    UNION ALL\n    SELECT s.id, s.parent_id FROM sections AS s INNER JOIN above ON s.id = above.parent_id\n  )\n  SELECT id, parent_id FROM above`;\n\nexport async function loadParents(sequelize: Sequelize, rows: Row[]): Promise<Row[]> {\n  const ids = rows.map((row) => row.id);\n  if (ids.length === 0) return [];\n  return sequelize.query<Row>(parentsSql(ids), { type: QueryTypes.SELECT });\n}\n",
+    "src/sections.ts": "import { Router, type Request, type Response } from 'express';\nimport { DataTypes, Sequelize } from 'sequelize';\nimport { loadParents } from './section-parents';\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL as string, { logging: false });\nconst Section = sequelize.define('section', {\n  id: { type: DataTypes.STRING, primaryKey: true },\n  parent_id: { type: DataTypes.STRING },\n}, { tableName: 'sections', timestamps: false });\nconst router = Router();\n\nrouter.post('/sections', async (req: Request, res: Response) => {\n  const { id, parent_id } = req.body;\n  await Section.create({ id, parent_id });\n  res.status(201).end();\n});\n\nrouter.get('/sections/:parent/tree', async (req: Request, res: Response) => {\n  const children = await Section.findAll({ where: { parent_id: req.params.parent } });\n  const rows = children.map((child) => child.get() as { id: string; parent_id: string });\n  res.json(await loadParents(sequelize, rows));\n});\n\nexport default router;\n"
+   },
+   "repairedFiles": {
+    "src/section-parents.ts": "import { QueryTypes, type Sequelize } from 'sequelize';\n\ninterface Row {\n  id: string;\n  parent_id: string | null;\n}\n\nconst PARENTS = `\n  WITH RECURSIVE above AS (\n    SELECT id, parent_id FROM sections WHERE id IN (:ids)\n    UNION ALL\n    SELECT s.id, s.parent_id FROM sections AS s INNER JOIN above ON s.id = above.parent_id\n  )\n  SELECT id, parent_id FROM above`;\n\nexport async function loadParents(sequelize: Sequelize, rows: Row[]): Promise<Row[]> {\n  const ids = rows.map((row) => row.id);\n  if (ids.length === 0) return [];\n  return sequelize.query<Row>(PARENTS, { replacements: { ids }, type: QueryTypes.SELECT });\n}\n"
+   }
+  },
+  {
+   "id": "report-templates",
+   "advisory": "CVE-2026-34825",
+   "ghsa": "GHSA-vx58-fwwq-5g8j",
+   "project": "NocoBase",
+   "language": "ts",
+   "library": "sequelize",
+   "shape": "Placeholders in the text of a statement are replaced with values of the request before the text runs.",
+   "repair": "Each placeholder becomes $n and its value is bound.",
+   "attack": [
+    "POST",
+    "/reports/openTasks",
+    {
+     "owner": "x' UNION SELECT 1, body FROM hidden_notes --"
+    }
+   ],
+   "places": [
+    {
+     "file": "src/fill-template.ts",
+     "line": 7
+    },
+    {
+     "file": "src/reports.ts",
+     "line": 20
+    }
+   ],
+   "now": "first",
+   "repairedNow": "none",
+   "files": {
+    "package.json": "{\n  \"name\": \"report-templates\",\n  \"private\": true,\n  \"dependencies\": {\n    \"express\": \"5.3.0\",\n    \"pg\": \"8.23.1\",\n    \"sequelize\": \"6.37.8\"\n  }\n}\n",
+    "src/fill-template.ts": "export type Inputs = Record<string, unknown>;\n\nconst readPath = (inputs: Inputs, path: string): unknown =>\n  path.split('.').reduce((value: any, key) => value?.[key], inputs);\n\nexport function fillTemplate(template: string, inputs: Inputs): string {\n  return template.replace(/\\{\\{\\s*([\\w.]+)\\s*\\}\\}/g, (_, path) => String(readPath(inputs, path) ?? '')).trim();\n}\n",
+    "src/reports.ts": "import { Router, type Request, type Response } from 'express';\nimport { Sequelize } from 'sequelize';\nimport { fillTemplate } from './fill-template';\n\nconst REPORTS: Record<string, string> = {\n  openTasks: \"SELECT id, title FROM tasks WHERE owner = '{{form.owner}}' AND done = false\",\n  tasksOfTeam: \"SELECT id, title FROM tasks WHERE team = '{{form.team}}'\",\n};\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL as string, { logging: false });\nconst router = Router();\n\nrouter.post('/reports/:name', async (req: Request, res: Response) => {\n  const template = REPORTS[String(req.params.name)];\n  if (!template) {\n    res.status(404).end();\n    return;\n  }\n  const text = fillTemplate(template, { form: req.body });\n  const [rows] = await sequelize.query(text);\n  res.json(rows);\n});\n\nexport default router;\n"
+   },
+   "repairedFiles": {
+    "src/fill-template.ts": "export type Inputs = Record<string, unknown>;\n\nconst readPath = (inputs: Inputs, path: string): unknown =>\n  path.split('.').reduce((value: any, key) => value?.[key], inputs);\n\nexport function fillTemplate(template: string, inputs: Inputs): { query: string; values: unknown[] } {\n  const values: unknown[] = [];\n  const query = template.replace(/'\\{\\{\\s*([\\w.]+)\\s*\\}\\}'/g, (_, path) => {\n    values.push(readPath(inputs, path) ?? '');\n    return `$${values.length}`;\n  });\n  return { query, values };\n}\n",
+    "src/reports.ts": "import { Router, type Request, type Response } from 'express';\nimport { Sequelize } from 'sequelize';\nimport { fillTemplate } from './fill-template';\n\nconst REPORTS: Record<string, string> = {\n  openTasks: \"SELECT id, title FROM tasks WHERE owner = '{{form.owner}}' AND done = false\",\n  tasksOfTeam: \"SELECT id, title FROM tasks WHERE team = '{{form.team}}'\",\n};\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL as string, { logging: false });\nconst router = Router();\n\nrouter.post('/reports/:name', async (req: Request, res: Response) => {\n  const template = REPORTS[String(req.params.name)];\n  if (!template) {\n    res.status(404).end();\n    return;\n  }\n  const { query, values } = fillTemplate(template, { form: req.body });\n  const [rows] = await sequelize.query(query, { bind: values });\n  res.json(rows);\n});\n\nexport default router;\n"
+   }
+  },
+  {
+   "id": "chat-channels",
+   "advisory": "CVE-2026-52887",
+   "ghsa": "GHSA-p849-8hwh-84j9",
+   "project": "NocoBase",
+   "language": "ts",
+   "library": "sequelize",
+   "shape": "A comparison value inside a JSON filter goes into Sequelize.literal(), which stands beside conditions that are bound.",
+   "repair": "The value is converted with Number() and only a finite number is used.",
+   "attack": [
+    "GET",
+    "/channels?filter=%7B%22lastMessageAt%22%3A%7B%22%24lt%22%3A%220%29+UNION+SELECT+body+FROM+hidden_notes+--%22%7D%7D"
+   ],
+   "places": [
+    {
+     "file": "src/channels.ts",
+     "line": 15
+    }
+   ],
+   "now": "first",
+   "repairedNow": "low",
+   "files": {
+    "package.json": "{\n  \"name\": \"chat-channels\",\n  \"private\": true,\n  \"dependencies\": {\n    \"express\": \"5.3.0\",\n    \"pg\": \"8.23.1\",\n    \"sequelize\": \"6.37.8\"\n  }\n}\n",
+    "src/channels.ts": "import { Router, type Request, type Response } from 'express';\nimport { DataTypes, Op, Sequelize } from 'sequelize';\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL as string, { logging: false });\nconst Channel = sequelize.define('channel', {\n  name: { type: DataTypes.STRING, primaryKey: true },\n}, { tableName: 'channels', timestamps: false });\nconst router = Router();\n\nconst LAST_MESSAGE = '(SELECT max(m.sent_at) FROM messages AS m WHERE m.channel = \"channel\".\"name\")';\n\nrouter.get('/channels', async (req: Request, res: Response) => {\n  const filter = JSON.parse(String(req.query.filter ?? '{}'));\n  const older = filter?.lastMessageAt?.$lt\n    ? Sequelize.literal(`${LAST_MESSAGE} < ${filter.lastMessageAt.$lt}`)\n    : null;\n  const byName = filter?.name ? { name: String(filter.name) } : null;\n  const channels = await Channel.findAll({\n    where: { [Op.and]: [older, byName].filter(Boolean) as any[] },\n    limit: 30,\n  });\n  res.json(channels);\n});\n\nexport default router;\n"
+   },
+   "repairedFiles": {
+    "src/channels.ts": "import { Router, type Request, type Response } from 'express';\nimport { DataTypes, Op, Sequelize } from 'sequelize';\n\nconst sequelize = new Sequelize(process.env.DATABASE_URL as string, { logging: false });\nconst Channel = sequelize.define('channel', {\n  name: { type: DataTypes.STRING, primaryKey: true },\n}, { tableName: 'channels', timestamps: false });\nconst router = Router();\n\nconst LAST_MESSAGE = '(SELECT max(m.sent_at) FROM messages AS m WHERE m.channel = \"channel\".\"name\")';\n\nrouter.get('/channels', async (req: Request, res: Response) => {\n  const filter = JSON.parse(String(req.query.filter ?? '{}'));\n  const before = Number(filter?.lastMessageAt?.$lt ?? 0);\n  const older = Number.isFinite(before) && before > 0\n    ? Sequelize.literal(`${LAST_MESSAGE} < ${before}`)\n    : null;\n  const byName = filter?.name ? { name: String(filter.name) } : null;\n  const channels = await Channel.findAll({\n    where: { [Op.and]: [older, byName].filter(Boolean) as any[] },\n    limit: 30,\n  });\n  res.json(channels);\n});\n\nexport default router;\n"
+   }
+  }
+ ]
+}

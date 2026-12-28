@@ -423,10 +423,12 @@ test('an error in the application comes with the next steps of its code, as afte
   assert.match(locked, /^Plugin registered\. Application update did not complete: .*writer\.lock names process 1, host x\./);
   assert.ok(locked.endsWith('\nNext legal steps: ' + nextLegalStepsFor('LOCK_PRESENT').join(' ')), locked);
 
-  // The check before the registration can fail as well.
+  // The check before the registration can fail as well. Here check alone would do its work, but apply would not.
   fs.writeFileSync(path.join(app.dir, 'package.json'), '{}');
   const refused = await refusal(installAndApply(options, async () => assert.fail('the host was touched')));
   assert.ok(refused.endsWith('\nNext legal steps: ' + nextLegalStepsFor('MISSING_PG_EVIDENCE').join(' ')), refused);
+  const preview = await installAndApply({ ...options, apply: false }, async () => {});
+  assert.equal(preview.overview.postgresqlConfirmed, false);
 });
 
 // Pastes one printed line into a shell in which codex is a stand-in that shows the folder it is given.

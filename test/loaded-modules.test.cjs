@@ -36,7 +36,16 @@ const ALLOWED_BUILTINS = new Set([
   'node:fs',
   'node:os',
   'node:path',
+  // lib/sql-sites.cjs runs a constant one-line script of its own with a time limit around the analysis.
+  'node:vm',
 ]);
+
+// The modules that make the list of SQL places.
+const SITE_MODULES = [
+  'lib/sql-sites.cjs', 'lib/site-findings.cjs', 'lib/test-file.cjs',
+  'lib/sites/project.cjs', 'lib/sites/parse.cjs', 'lib/sites/values.cjs', 'lib/sites/interp.cjs',
+  'lib/sites/library.cjs', 'lib/sites/validators.cjs', 'lib/sites/guards.cjs', 'lib/sites/entries.cjs', 'lib/sites/events.cjs', 'lib/sites/graphql.cjs', 'lib/sites/lodash.cjs', 'lib/sites/replace.cjs', 'lib/sites/pg-promise.cjs', 'lib/sites/marks.cjs', 'lib/sites/text-safety.cjs', 'lib/sites/judge.cjs', 'lib/sites/plpgsql.cjs',
+];
 
 // Runs inside the child before the command. The tests write it to a temporary directory,
 // because node --test runs every .cjs file under test/ as a test.
@@ -172,18 +181,25 @@ test('check loads only this repository and the listed built-ins, and nothing fro
   assert.deepEqual(violations(run, project), []);
 
   const loaded = [...run.files].map(repoPath);
-  for (const expected of ['scripts/pg-defense.cjs', 'lib/controls.cjs', 'lib/workspace.cjs']) {
+  for (const expected of ['scripts/pg-defense.cjs', 'lib/controls.cjs', 'lib/workspace.cjs', ...SITE_MODULES]) {
     assert.ok(loaded.includes(expected), 'the record is missing ' + expected);
   }
+  // A reader of SECURITY.md has to find every module that reads the inspected files.
+  const policy = fs.readFileSync(path.join(root, 'SECURITY.md'), 'utf8');
+  assert.deepEqual(loaded.filter((file) => /^(?:lib|vendor)\//.test(file) && !policy.includes('`' + file + '`')), []);
+  assert.deepEqual(loaded.filter((file) => file.startsWith('lib/sites/')).sort(), SITE_MODULES.filter((file) => file.startsWith('lib/sites/')).sort());
 });
 
-test('the bundled parser is loaded by lib/js-parse.cjs and by nothing else', (t) => {
+test('each bundled parser is loaded by one module and by nothing else', (t) => {
   const project = inspectedProject(t);
   const run = runRecorded(t, [cli, 'check', '--project', project, '--json']);
   assert.equal(run.child.status, 0, run.child.stderr);
-  const acorn = path.join(root, 'vendor', 'acorn.cjs');
-  assert.ok(run.files.has(acorn), 'the parser was not loaded, so this run shows nothing about it');
-  assert.deepEqual([...run.parents.get(acorn)].map(repoPath), ['lib/js-parse.cjs']);
+  // The automatic edit rests on acorn alone, so the parser that repairs errors stays out of its way.
+  for (const [parser, loader] of [['acorn.cjs', 'lib/js-parse.cjs'], ['babel-parser.cjs', 'lib/sites/parse.cjs']]) {
+    const file = path.join(root, 'vendor', parser);
+    assert.ok(run.files.has(file), parser + ' was not loaded, so this run shows nothing about it');
+    assert.deepEqual([...run.parents.get(file)].map(repoPath), [loader]);
+  }
 });
 
 test('the record shows the loads and calls that reading package.json cannot', (t) => {

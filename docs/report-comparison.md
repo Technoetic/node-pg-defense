@@ -17,11 +17,11 @@ Windows PowerShell 5.1에서 `>`로 저장하면 파일이 UTF-16이 된다. v0.
 
 `warnings that the earlier report does not have` 줄(JSON에서는 `diff.newWarnings`)은 뒤 보고서에만 있는 경고의 수다. 파일, 항목, 문구가 같으면 같은 경고로 보므로 줄이 밀린 것은 새 경고가 아니다. 같은 경고가 한 파일에 두 번 있던 것이 세 번이 되면 1건으로 센다.
 
-- 자동으로 고칠 수 있는 곳도 01번 경고로 센다. v0.32.0부터는 아래 표의 모든 수에도 들어간다.
+- 자동으로 고칠 수 있는 곳도 01번 경고로 센다. 글에 들어가는 값이 상수이거나 이미 거른 값이어도 그렇다. v0.32.0부터는 아래 표의 모든 수에도 들어간다.
 - 양자내성암호로 접은 경고는 `postQuantum`에 따로 센다. 종료 코드에도 넣으려면 `--pqc`를 붙인다.
 - "TypeScript는 분석하지 않았다"처럼 도구의 한계를 알리는 문장은 세지 않는다.
 - 앞에서는 읽지 못했다가 뒤에서 읽게 된 파일의 경고도 새 경고다.
-- 두 보고서를 만든 이 도구의 버전이 다르면 그 사실을 알린다. 이때는 같은 파일의 같은 줄, 같은 항목에 남은 경고끼리는 문구가 달라도 같은 경고로 본다. 규칙이 바뀌었거나 문구와 줄이 함께 바뀐 경고는 새 경고로 나올 수 있으니, 코드 때문에 달라진 것만 보려면 앞 보고서를 새 버전으로 다시 만든다.
+- 두 보고서를 만든 이 도구의 버전이 다르면 그 사실을 알린다. 이때는 같은 파일의 같은 줄, 같은 항목에 남은 경고끼리는 문구가 달라도 같은 경고로 본다. 규칙이 바뀌었거나 문구와 줄이 함께 바뀐 경고는 새 경고로 나올 수 있으니, 코드 때문에 달라진 것만 보려면 앞 보고서를 새 버전으로 다시 만든다. v0.34.0은 SQL 글을 만드는 자리를 찾는 방법을 바꿨으므로, v0.33.0까지의 보고서와 견주면 전에 없던 자리가 새 경고로 나온다. 이때 01·06·10·11·16번은 같은 줄이면 번호가 달라도 같은 경고로 본다.
 
 ## 같은 경고가 사라진 두 경우
 
@@ -33,8 +33,8 @@ Windows PowerShell 5.1에서 `>`로 저장하면 파일이 UTF-16이 된다. v0.
 | `moved` | 일치하는 관찰을 먼저 제외하고 같은 파일·통제·문구로 전후에 한 건씩 남아 줄이 바뀐 쌍의 수. |
 | `ambiguous` | 전후 경고를 유일하게 연결할 수 없는 **묶음 수**. `multiple_candidates`는 같은 문구의 후보가 복수인 경우, `message_changed`는 같은 파일·통제에 서로 다른 문구만 남은 경우다. 각 묶음의 `before[]`, `after[]`에서 줄과 문구를 확인한다. |
 | `revealed` | 이전 통제 목록에 없던 통제에서 새로 관찰된 경고 수. |
-| `unassessed` | 상대 보고서에 비교 근거가 부족한 단독 경고 수. `side`는 근거가 부족한 쪽이다. 새 통제에서 발견한 항목은 `revealed`가 우선한다. |
-| `appeared` / `disappeared` | 상대편에 알려진 검사 제한이 없고 한쪽에서만 관찰된 경고 수. 실제 회귀나 수정은 코드 변경과 실행 증거를 함께 검토한다. |
+| `unassessed` | 상대 보고서에 비교 근거가 부족한 단독 경고 수. `side`는 근거가 부족한 쪽이다. 새 통제에서 발견한 항목은 `revealed`가 우선한다. SQL 목록이 이유이면 `reason`은 `sql_list:not_finished`(분석이 한도에 닿음), `sql_list:not_analysed`(그 파일을 끝까지 읽지 못함), `sql_list:test_file`(시험 파일로 보고 뺌) 가운데 하나다. |
+| `appeared` / `disappeared` | 상대편에 알려진 검사 제한이 없고 한쪽에서만 관찰된 경고 수. 실제 회귀나 수정은 코드 변경과 실행 증거를 함께 검토한다. 값을 `clean(x)`나 `Number(x)`로 감싸면 경고는 사라져도 자리는 SQL 목록에 남는다. 그래서 같은 파일·통제에서 출처가 같은 값의 자리가 `check`나 `low`에 앞 보고서보다 많으면 `stillListed`에 그 단계가 나온다. 매개변수로 넘겼거나 지운 자리에는 나오지 않는다. 다만 같은 값을 쓰는 다른 자리가 그 사이에 `check`나 `low`로 새로 들어왔으면, 두 보고서만으로는 구별할 수 없어 넘겼거나 지운 자리에도 나올 수 있다. |
 
 `diff.summary`의 건수와 같은 이름의 배열을 함께 읽는다. `unchanged`는 건수만 제공한다. `ambiguous`는 묶음 단위이므로 모든 건수를 더해 경고 총수를 계산할 수 없다. 경로는 구분자만 `/`로 통일하며 대소문자를 구분한다. 파일 이름 변경, 경로 이동, 문구의 의미상 동등성은 추정하지 않는다.
 
@@ -57,14 +57,14 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json --fail-
 | 종료 코드 | 조건 |
 | --- | --- |
 | `1` | 실행 또는 입력 오류. 명령이 쓰지 않는 옵션을 붙여도 변경 전에 거부한다. |
-| `3` | `check --fail-on-incomplete`가 켜져 있고 `coverageFingerprint.complete`가 거짓이다. `4`와 `2`보다 우선한다. |
+| `3` | `check --fail-on-incomplete`가 켜져 있고 `coverageFingerprint.complete`나 `sqlSites.complete`가 거짓이다. `4`와 `2`보다 우선한다. |
 | `4` | `check --fail-on-warning`이 켜져 있고 경고가 있다. 또는 `diff --fail-on-new-warning`이 켜져 있고 앞 보고서에 없던 경고가 있다. 양자내성암호로 접은 경고는 `--pqc`를 함께 붙였을 때만 센다. |
 | `2` | `check --fail-on-candidate`가 켜져 있고 자동으로 고칠 수 있는 곳이 있다. |
 | `0` | 위 조건에 해당하지 않는다. 경고가 남았을 수 있고, 안전하다는 뜻이 아니다. |
 
-종료 코드 `2`, `3`, `4`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`와 `skipped`를 확인한다. TypeScript를 포함한 패키지에서는 토큰 기반 검사 한계로 `3`이 발생할 수 있다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
+종료 코드 `2`, `3`, `4`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`, `skipped`, `sqlSites.files.notAnalysed`, `sqlSites.finished`를 확인한다. TypeScript를 포함한 패키지에서는 SQL 목록 밖의 규칙이 이름만 견주므로 늘 `3`이 나온다. `pnpm-lock.yaml`이나 `yarn.lock`이 있는 패키지도 그 안의 버전을 확인하지 않으므로 늘 `3`이다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
 
-`absenceProof.absentEverywhereIsProven`은 v0.32.0부터 늘 `false`다. 소스를 훑어 인젝션이 없다는 것을 증명할 수는 없다. 고른 파일을 모두 분석했는지는 `absenceProof.noKnownGapInSelectedFiles`가 알려 주며, 도우미 함수를 거친 호출은 여기에 들어 있지 않다.
+`absenceProof.absentEverywhereIsProven`은 v0.32.0부터 늘 `false`다. 소스를 훑어 인젝션이 없다는 것을 증명할 수는 없다. 고른 파일을 모두 분석했는지는 `absenceProof.noKnownGapInSelectedFiles`가 알려 준다. SQL 글을 끝까지 따라갔는지는 `sqlSites.finished`와 `sqlSites.complete`에 있다.
 
 ### 새 경고만 막는 GitHub Actions 예
 
@@ -86,7 +86,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Technoetic/node-pg-defense
-          ref: v0.32.0
+          ref: v0.34.0
           path: npd
       - run: |
           git -C app worktree add ../base "$BASE_SHA"
@@ -101,7 +101,7 @@ jobs:
 
 ### SARIF로 내보내기
 
-`--sarif`는 경고를 SARIF 2.1.0으로 쓴다. 규칙 번호는 `NPD01`처럼 항목 번호에서 온다. 양자내성암호 항목이 찾은 보통 암호화와 TLS의 실수에는 `NPD42/encryption`처럼 따로 된 규칙을 쓰고, 이미지 태그에서 버전을 알 수 없다는 경고에는 `NPD30/version-not-seen`을 쓴다. 파일 경로는 Git 저장소의 루트를 기준으로 적고, 이 PC의 절대 경로는 넣지 않는다.
+`--sarif`는 경고를 SARIF 2.1.0으로 쓴다. 규칙 번호는 `NPD01`처럼 항목 번호에서 온다. 양자내성암호 항목이 찾은 보통 암호화와 TLS의 실수에는 `NPD42/encryption`처럼 따로 된 규칙을 쓰고, 이미지 태그에서 버전을 알 수 없다는 경고에는 `NPD30/version-not-seen`을 쓴다. 파일 경로는 Git 저장소의 루트를 기준으로 적고, 이 PC의 절대 경로는 넣지 않는다. `--all`을 함께 붙이면 SQL 목록의 확인할 곳(`check`)도 수준이 `note`인 결과로 들어가고, 그 문구는 `To check:`로 시작한다.
 
 ```sh
 node scripts/pg-defense.cjs check --project "../my-service" --sarif > pg-defense.sarif

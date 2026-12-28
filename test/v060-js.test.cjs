@@ -604,13 +604,25 @@ test('v0.6.0 JS findings stay content-free from the analyzer through the check c
   assert.ok(at('src/db.js', 4, '36', SSL_NO_VERIFY));
   assert.ok(at('src/db.js', 5, '36', ENV_NO_VERIFY));
   assert.ok(at('src/db.js', 6, '36', SSL_FALSE));
-  assert.ok(at('src/queries.js', 2, '06', RAW_DYNAMIC));
-  assert.ok(at('src/queries.js', 3, '06', PGP_DYNAMIC));
-  assert.ok(at('src/queries.js', 6, '06', PGP_WITH_VALUES));
+  // The list of SQL places has read these calls: who calls q() and r() is not known, so they are places to check.
+  assert.deepEqual(
+    report.sqlSites.sites.map((s) => [s.file, s.line, s.level, s.value, s.place, s.control]),
+    [
+      ['src/queries.js', 2, 'check', 'n', 'a value between quotes', '01'],
+      ['src/queries.js', 3, 'check', 'n', 'a condition', '01'],
+      ['src/queries.js', 6, 'check', 'table', 'a table or schema name', '10'],
+    ],
+  );
+  assert.ok(!report.findings.some((f) => f.file === 'src/queries.js'));
   const c36 = report.controls.find((c) => c.id === '36');
   assert.ok(c36.evidence.length > 0 && c36.evidence.every((e) => e.detail === DETAIL_TLS));
-  const c06 = report.controls.find((c) => c.id === '06');
-  assert.ok(c06.evidence.some((e) => e.file === 'src/queries.js' && e.line === 3 && e.detail === DETAIL_RAW));
+  const c01 = report.controls.find((c) => c.id === '01');
+  // Line 6 binds its value; the other two lines are there because the list of SQL places names them.
+  assert.deepEqual(c01.evidence.filter((e) => e.file === 'src/queries.js').map((e) => [e.line, e.detail]), [
+    [2, '코드 분석기가 검토를 요청한 위치'],
+    [3, '코드 분석기가 검토를 요청한 위치'],
+    [6, '쿼리 또는 위치 매개변수 표식'],
+  ]);
 });
 
 testLinear('v0.6.0 JS rules stay linear on adversarial inputs of at least 64 KiB', 256 * 1024 + 512, (size, measure) => {
@@ -1014,12 +1026,12 @@ test('CLAIMS-3, FP-1: the check command reports no control 06 item for front-end
     report.findings.filter((f) => f.file === 'public/js/ui.js'),
     [],
   );
-  const c06 = report.controls.find((c) => c.id === '06');
-  assert.ok(c06.evidence.every((e) => e.file !== 'public/js/ui.js'));
-  for (const line of [2, 5]) {
-    assert.ok(report.findings.some((f) => f.file === 'src/queries.js' && f.line === line && f.control === '06'), line);
-    assert.ok(c06.evidence.some((e) => e.file === 'src/queries.js' && e.line === line && e.detail === DETAIL_RAW), line);
-  }
+  // An evidence rule of control 11 still points at a method named any(); no rule about SQL text does.
+  for (const c of report.controls.filter(({ id }) => ['01', '06', '10'].includes(id))) assert.ok(c.evidence.every((e) => e.file !== 'public/js/ui.js'), c.id);
+  assert.deepEqual(
+    report.sqlSites.sites.map((s) => [s.file, s.line, s.level, s.value]),
+    [['src/queries.js', 2, 'check', 'table'], ['src/queries.js', 5, 'check', 'col']],
+  );
 });
 
 const PGP_METHODS = ['any', 'one', 'none', 'many', 'oneOrNone', 'manyOrNone', 'multi', 'result'];
@@ -1262,8 +1274,8 @@ test('SEM-09: pg-promise formatting helper output stays exempt on a database han
   }
 });
 
-test('SEM-09: the check command reports keyword-free dynamic text on database handles and stays content-free', (t) => {
-  const handle = 'canarySem09Db';
+test('SEM-09: the check command reports keyword-free dynamic text on database handles and prints none of it', (t) => {
+  const handle = 'handleSem09Db';
   const column = 'canary_sem09_column';
   const queries = [
     'function list(' + handle + ', base, req, tenant) {',
@@ -1291,25 +1303,28 @@ test('SEM-09: the check command reports keyword-free dynamic text on database ha
   });
   const r = spawnSync(process.execPath, [cli, 'check', '--project', dir, '--json'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  for (const canary of [handle, column]) assert.ok(!r.stdout.includes(canary), canary);
+  // The list of SQL places names variables and fields, never the text of a statement.
+  assert.ok(!r.stdout.includes(column));
   const report = JSON.parse(r.stdout);
+  assert.equal(report.sqlSites.sites[0].runs.method, handle + '.any');
   assert.deepEqual(
     report.findings.filter((f) => f.file === 'public/js/ui.js'),
     [],
   );
-  const c06 = report.controls.find((c) => c.id === '06');
-  assert.ok(c06.evidence.every((e) => e.file !== 'public/js/ui.js'));
-  for (const [line, re] of [
-    [2, PGP_WITH_VALUES],
-    [5, RAW_DYNAMIC],
-    [8, PGP_DYNAMIC],
-  ]) {
-    assert.ok(
-      report.findings.some((f) => f.file === 'src/queries.js' && f.line === line && f.control === '06' && re.test(f.message)),
-      line,
-    );
-    assert.ok(c06.evidence.some((e) => e.file === 'src/queries.js' && e.line === line && e.detail === DETAIL_RAW), line);
-  }
+  for (const c of report.controls.filter(({ id }) => ['01', '06', '10'].includes(id))) assert.ok(c.evidence.every((e) => e.file !== 'public/js/ui.js'), c.id);
+  // Only the values from the request are warnings. Where the text begins is the caller's business.
+  assert.deepEqual(
+    report.sqlSites.sites.map((s) => [s.line, s.level, s.value, s.place]),
+    [
+      [2, 'first', 'req.query.name', 'a value between quotes'],
+      [5, 'first', 'req.query.sort', 'the statement text'],
+      [5, 'first', 'req.query.dir', 'the statement text'],
+      [8, 'first', 'req.query.value', 'a condition'],
+      [2, 'check', 'base', 'the start of the statement'],
+      [8, 'check', 'base', 'the start of the statement'],
+    ],
+  );
+  assert.deepEqual(report.findings.filter((f) => f.file === 'src/queries.js').map((f) => f.line), [2, 5, 5, 8]);
 });
 
 test('FP-2: pg-promise formatting helper output spliced into a query without a values argument is not reported', () => {

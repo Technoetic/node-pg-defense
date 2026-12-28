@@ -113,7 +113,7 @@ test('only affected paths lose absence evidence, including TypeScript, parsing a
   ]);
   const text = format(partial);
   assert.match(text, /^Not parsed: 1 JavaScript file \(another\.js\)\. Review them by hand\.$/m);
-  assert.match(text, /^Not followed: .*SQL text in TypeScript \(1 file\)/m);
+  assert.match(text, /^In 1 TypeScript file the rules outside the SQL list compare words only\.$/m);
   assert.match(text, /^Versions inside pnpm-lock\.yaml or yarn\.lock were not checked\.$/m);
   const names = ['app.js', 'another.js', 'typed.ts', 'yarn.lock'];
   const previous = { ...partial, findings: names.map((name) => row(7, 'Previous', name, '23')) };

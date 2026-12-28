@@ -1,0 +1,242 @@
+Places of a statement, conditions that are collected in lists, and objects whose keys become names.
+
+=== conditions in a list that is joined
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const where = ['deleted = false'];
+  const values = [];
+  if (req.query.status) where.push(`status = '${req.query.status}'`); //> first | req.query.status | a value between quotes
+  if (req.query.owner) {
+    values.push(req.query.owner);
+    where.push(`owner = $${values.length}`);
+  }
+  if (req.query.min) where.push('price >= ' + Number(req.query.min)); //> low | Number(req.query.min) | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE ${where.join(' AND ')}`, values));
+});
+
+=== conditions that are all bound
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const where = [];
+  const values = [];
+  for (const key of ['status', 'owner']) {
+    if (req.query[key]) {
+      values.push(req.query[key]);
+      where.push(`${key} = $${values.length}`);
+    }
+  }
+  const tail = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  res.json(await pool.query(`SELECT * FROM t ${tail}`, values));
+});
+
+=== keys of a request object become names of columns
+--- a.js
+%app
+app.patch('/:id', async (req, res) => {
+  const set = Object.keys(req.body).map((k, i) => `${k} = $${i + 2}`); //> first | k | a column name in a SET list
+  await pool.query(`UPDATE t SET ${set.join(', ')} WHERE id = $1`, [req.params.id, ...Object.values(req.body)]);
+  res.end();
+});
+
+=== entries of a request object become names and values
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  let sql = 'SELECT * FROM t WHERE true';
+  for (const [name, value] of Object.entries(req.query)) {
+    sql += ` AND ${name} = '${value}'`; //> first | name | a column name in a condition ;; first | value | a value between quotes
+  }
+  res.json(await pool.query(sql));
+});
+
+=== keys that were filtered by a fixed list
+--- a.js
+%app
+const COLUMNS = ['name', 'price'];
+app.patch('/:id', async (req, res) => {
+  const keys = Object.keys(req.body).filter((k) => COLUMNS.includes(k));
+  const set = keys.map((k, i) => `${k} = $${i + 2}`).join(', '); //> low | k | a column name in a SET list
+  await pool.query(`UPDATE t SET ${set} WHERE id = $1`, [req.params.id, ...keys.map((k) => req.body[k])]);
+  res.end();
+});
+
+=== names from a fixed object and values from the request
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const row = { name: req.body.name, price: req.body.price };
+  const names = Object.keys(row);
+  const marks = names.map((_, i) => `$${i + 1}`).join(', ');
+  await pool.query(`INSERT INTO t (${names.join(', ')}) VALUES (${marks})`, Object.values(row));
+  res.end();
+});
+
+=== VALUES list that is put together by hand
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  await pool.query(`INSERT INTO t (a) VALUES (${req.body.a})`); //> first | req.body.a | a VALUES list
+  await pool.query("INSERT INTO t (a, b) VALUES (1, '" + req.body.b + "')"); //> first | req.body.b | a value between quotes
+  res.end();
+});
+
+=== LIKE with the pattern in the text, and with the pattern bound
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  await pool.query("SELECT * FROM t WHERE a LIKE '" + req.query.q + "%'"); //> first | req.query.q | a LIKE pattern between quotes
+  await pool.query('SELECT * FROM t WHERE a LIKE $1', [`%${req.query.q}%`]);
+  await pool.query({ text: 'SELECT * FROM t WHERE a LIKE $1', values: ['%' + req.query.q + '%'] });
+  res.end();
+});
+
+=== IN list with values, with marks, and as one array
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const { ids } = req.body;
+  await pool.query(`SELECT * FROM t WHERE id IN (${ids.join(',')})`); //> first | ids | an IN list
+  const marks = ids.map((_, i) => '$' + (i + 1)).join(',');
+  await pool.query(`SELECT * FROM t WHERE id IN (${marks})`, ids);
+  await pool.query('SELECT * FROM t WHERE id = ANY($1)', [ids]);
+  const names = ids.map((x) => `'${x}'`).join(', '); //> first | x | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE name IN (${names})`);
+  const numbers = ids.map(Number).join(','); //> low | ids.map(Number) | an IN list
+  await pool.query(`SELECT * FROM t WHERE id IN (${numbers})`);
+  res.end();
+});
+
+=== ORDER BY, direction, LIMIT and OFFSET in one statement
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { sort = 'id', dir = 'asc', limit = 20, page = 1 } = req.query;
+  const offset = (page - 1) * 20;
+  const text = 'SELECT * FROM t ORDER BY ' + sort + ' ' + dir + ' LIMIT ' + limit + ' OFFSET ' + offset; //> first | sort | ORDER BY ;; first | dir | ORDER BY ;; first | limit | LIMIT ;; low | offset | OFFSET
+  res.json(await pool.query(text));
+});
+
+=== table, schema and quoted name
+--- a.js
+%app
+app.get('/:tenant/:table', async (req, res) => {
+  const { tenant, table } = req.params;
+  await pool.query(`SELECT * FROM ${tenant}.items`); //> first | tenant | a table or schema name
+  await pool.query(`SET search_path TO "${tenant}"`); //> first | tenant | a quoted name
+  await pool.query(`TRUNCATE ${table}`); //> first | table | a table or schema name
+  await pool.query(`SELECT count(*) FROM t GROUP BY ${table}`); //> first | table | GROUP BY
+  res.end();
+});
+
+=== an operator that a pattern limits to the signs of a comparison and to letters
+--- a.js
+%app
+const { z } = require('zod');
+const Op = z.string().regex(/^(<|>|=)$/);
+app.get('/', async (req, res) => {
+  const { a, b, c, d } = req.query;
+  if (!/^[=<>]$/.test(a) || !/^[=<>!]+$/.test(b) || !/^(=|<|>|<=|>=)$/.test(c) || !/^(=|<|>|like)$/i.test(d)) return res.end();
+  await pool.query(`SELECT * FROM t WHERE x ${a} $1 AND y ${b} $2`, [1, 2]); //> low | a | an operator in a condition ;; low | b | an operator in a condition
+  await pool.query(`SELECT * FROM t WHERE x ${c} $1 AND y ${d} $2`, [1, 2]); //> low | c | an operator in a condition ;; low | d | an operator in a condition
+  const op = Op.parse(req.query.op);
+  await pool.query(`SELECT * FROM t WHERE x ${op} $1`, [1]); //> low | op | an operator in a condition
+  res.end();
+});
+
+=== an operator that is refused when it holds more than the signs of a comparison
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { a, b, c, d } = req.query;
+  if (/[^<>=!]/.test(a) || /[^a-z<>=!]/i.test(b) || /[^<>=! ]/.test(c) || /[^<>=!-]/.test(d)) return res.end();
+  await pool.query(`SELECT * FROM t WHERE x ${a} $1 AND y ${b} $2`, [1, 2]); //> low | a | an operator in a condition ;; low | b | an operator in a condition
+  await pool.query(`SELECT * FROM t WHERE x ${c} $1 AND y ${d} $2`, [1, 2]); //> first | c | an operator in a condition ;; first | d | an operator in a condition
+  await pool.query(`SELECT * FROM t WHERE x = ${a}`); //> first | a | a condition
+  res.end();
+});
+
+=== an operator whose pattern lets other signs or a second word through, and the signs at another place
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { a, b, c, d, e } = req.query;
+  if (!/^[^a-z]+$/.test(a) || !/^[=<>-]+$/.test(b) || !/^[=<>\/*]+$/.test(c) || !/^[=<>a-z ]+$/.test(d) || !/^[=<>]+$/.test(e)) return res.end();
+  await pool.query(`SELECT * FROM t WHERE x ${a} $1 AND y ${b} $2`, [1, 2]); //> first | a | an operator in a condition ;; first | b | an operator in a condition
+  await pool.query(`SELECT * FROM t WHERE x ${c} $1 AND y ${d} $2`, [1, 2]); //> first | c | an operator in a condition ;; first | d | an operator in a condition
+  await pool.query(`SELECT * FROM t WHERE x = ${e}`); //> first | e | a condition
+  await pool.query(`SELECT * FROM t WHERE ${e}`); //> first | e | a whole condition
+  await pool.query(`SELECT * FROM t ORDER BY ${e}`); //> first | e | ORDER BY
+  res.end();
+});
+
+=== a schema and a table that are made when they are not there yet
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const { a, b } = req.body;
+  await pool.query(`CREATE SCHEMA IF NOT EXISTS ${a}`); //> first | a | a table or schema name
+  if (!/^\w+$/.test(b)) return res.end();
+  await pool.query(`CREATE SCHEMA IF NOT EXISTS ${b}`); //> low | b | a table or schema name
+  await pool.query(`CREATE TABLE IF NOT EXISTS ${b}.t (id int)`); //> low | b | a table or schema name
+  res.end();
+});
+
+=== JSON path
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  await pool.query(`SELECT * FROM t WHERE data->>'${req.query.key}' = $1`, [req.query.v]); //> first | req.query.key | a value between quotes
+  await pool.query('SELECT * FROM t WHERE data->>$1 = $2', [req.query.key, req.query.v]);
+  await pool.query(`SELECT * FROM t WHERE data @> '{"a": "${req.query.v}"}'`); //> first | req.query.v | a value between quotes
+  res.end();
+});
+
+=== INTERVAL in quotes and as a product with a bound value
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  await pool.query(`SELECT * FROM t WHERE at > now() - INTERVAL '${req.query.days} days'`); //> first | req.query.days | an interval between quotes
+  await pool.query("SELECT * FROM t WHERE at > now() - $1 * INTERVAL '1 day'", [req.query.days]);
+  await pool.query(`SELECT * FROM t WHERE at > now() - INTERVAL '${Number(req.query.days)} days'`); //> low | Number(req.query.days) | an interval between quotes
+  res.end();
+});
+
+=== a value in a comment, and a template over several lines
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  await pool.query(`/* ${req.headers['x-trace']} */ SELECT 1 FROM t`); //> first | req.headers["x-trace"] | a comment
+  await pool.query(`
+    SELECT *
+    FROM t
+    WHERE a = '${req.query.a}'
+      AND b = $1
+    ORDER BY ${req.query.sort}
+  `, [req.query.b]);
+  res.end();
+});
+> a.js:7 first | req.query.a | a value between quotes
+> a.js:9 first | req.query.sort | ORDER BY
+
+=== optional parts from conditional expressions
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { a, b } = req.query;
+  const text = 'SELECT * FROM t WHERE true'
+    + (a ? ` AND a = '${a}'` : '') //> first | a | a value between quotes
+    + (b ? ' AND b = $1' : '');
+  res.json(await pool.query(text, b ? [b] : []));
+});
+
+=== numbers and names from constants of the code
+--- a.js
+%app
+const TABLE = 'items';
+const LIMIT = 50;
+const config = { schema: 'app', fields: ['id', 'name'] };
+app.get('/', async (req, res) => {
+  res.json(await pool.query(`SELECT ${config.fields.join(', ')} FROM ${config.schema}.${TABLE} WHERE a = $1 LIMIT ${LIMIT * 2}`, [req.query.a]));
+});

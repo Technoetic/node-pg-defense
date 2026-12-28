@@ -1,0 +1,278 @@
+=== a helper gets req.query from a checked and later from an unchecked route
+--- a.js
+%app
+function list(q) {
+  const page = Number(q.page) || 1, size = Number(q.size) || 20, off = (page - 1) * size;
+  const names = ['a', 'b', 'c'].map((x) => x + '_name'), more = names.filter((x) => x.length > 2).join(', ');
+  return pool.query('SELECT ' + more + ' FROM t ORDER BY ' + q.sort + ' LIMIT ' + size + ' OFFSET ' + off); //> first | q.sort | ORDER BY ;; low | size | LIMIT ;; low | off | OFFSET
+}
+app.get('/a', async (req, res) => {
+  if (!['id', 'name'].includes(req.query.sort)) return res.end();
+  res.json(await list(req.query));
+});
+app.get('/b', async (req, res) => {
+  if (!['id', 'name'].includes(req.query.sort)) return res.end();
+  res.json(await list(req.query));
+});
+app.get('/c', async (req, res) => { res.json(await list(req.query)); });
+
+=== a function that writes a module variable is called in a closed branch first
+--- a.js
+%app
+let current = 'id';
+function remember(v) {
+  const names = ['a', 'b', 'c'].map((x) => x + '_name'), more = names.filter((x) => x.length > 2).join(', ');
+  console.log(more, names.length, 1 + 2, [1, 2, 3].map((x) => x * 2).join());
+  current = v;
+}
+app.get('/', async (req, res) => {
+  if (req.query.a) { remember(req.query.s); return res.end(); }
+  remember(req.query.s);
+  await pool.query('SELECT * FROM t ORDER BY ' + current); //> first | current | ORDER BY
+});
+
+=== a helper reads a module variable that the second route sets before the call
+--- a.js
+%app
+let current = 'id';
+function list(x) {
+  const names = ['a', 'b', 'c'].map((x) => x + '_name'), more = names.filter((x) => x.length > 2).join(', ');
+  console.log(more, names.length, 1 + 2, [1, 2, 3].map((x) => x * 2).join());
+  return pool.query('SELECT ' + more + ' FROM t ORDER BY ' + current); //> first | current | ORDER BY
+}
+app.get('/a', async (req, res) => { res.json(await list(1)); });
+app.get('/b', async (req, res) => { res.json(await list(1)); });
+app.get('/c', async (req, res) => { current = req.query.sort; res.json(await list(1)); });
+
+=== a method reads a field whose part was checked on one branch only
+--- a.js
+%app
+class List {
+  constructor(q) { this.q = q; }
+  run() {
+    const names = ['a', 'b', 'c'].map((x) => x + '_name'), more = names.filter((x) => x.length > 2).join(', ');
+    console.log(more, names.length, 1 + 2, [1, 2, 3].map((x) => x * 2).join());
+    return pool.query('SELECT ' + more + ' FROM t ORDER BY ' + this.q.sort); //> first | this.q.sort | ORDER BY
+  }
+}
+app.get('/', async (req, res) => {
+  const l = new List(req.query);
+  if (['id', 'name'].includes(req.query.sort)) { await l.run(); await l.run(); return res.end(); }
+  await l.run();
+});
+
+=== a write in a helper is lost when the call is remembered
+--- a.js
+%app
+let current = 'id';
+function remember(v) {
+  const names = ['a', 'b', 'c'].map((x) => x + '_name'), more = names.filter((x) => x.length > 2).join(', ');
+  console.log(more, names.length, 1 + 2, [1, 2, 3].map((x) => x * 2).join());
+  current = v;
+}
+app.get('/', async (req, res) => {
+  if (req.query.a) { remember(req.query.s); return res.end(); }
+  if (req.query.b) { remember(req.query.s); return res.end(); }
+  remember(req.query.s);
+  await pool.query('SELECT * FROM t ORDER BY ' + current); //> first | current | ORDER BY
+});
+
+=== a setter in another file (ES module, live binding)
+--- src/state.js
+export let schema = 'public';
+export function use(name) { schema = name; }
+--- src/app.js
+import express from 'express';
+import { Pool } from 'pg';
+import { schema, use } from './state.js';
+const app = express();
+const pool = new Pool();
+app.post('/schema', (req, res) => { use(req.body.name); res.end(); });
+app.get('/items', async (req, res) => {
+  res.json((await pool.query(`SELECT * FROM ${schema}.items`)).rows); //> first | schema | a table or schema name
+});
+
+=== the same names, but the setter is only called with constants
+--- src/state.js
+export let schema = 'public';
+export function use(name) { schema = name; }
+--- src/app.js
+import express from 'express';
+import { Pool } from 'pg';
+import { schema, use } from './state.js';
+const app = express();
+const pool = new Pool();
+app.post('/schema', (req, res) => { use(req.body.test ? 'test' : 'public'); res.end(); });
+app.get('/items', async (req, res) => {
+  res.json((await pool.query(`SELECT * FROM ${schema}.items`)).rows);
+});
+
+=== a class with a static field
+--- a.js
+%app
+class Config { static order = 'id'; }
+app.post('/o', (req, res) => { Config.order = req.body.order; res.end(); });
+app.get('/', async (req, res) => { res.json(await pool.query('SELECT * FROM t ORDER BY ' + Config.order)); }); //> first | Config.order | ORDER BY
+
+=== a cache with a key of the request, read by a service class
+--- svc.ts
+import { Pool } from 'pg';
+const pool = new Pool();
+const cache: Record<string, string> = {};
+export class Views {
+  remember(id: string, order: string) { cache[id] = order; }
+  async run(id: string) { return pool.query(`SELECT * FROM t ORDER BY ${cache[id]}`); } //> first | cache[id] | ORDER BY
+}
+--- a.js
+const app = require('express')();
+const { Views } = require('./svc');
+const views = new Views();
+app.post('/v', (req, res) => { views.remember(req.body.id, req.body.order); res.end(); });
+app.get('/v', async (req, res) => { res.json(await views.run(req.query.id)); });
+
+=== the value is checked before it is kept
+--- a.js
+%app
+let current = 'id';
+app.post('/s', (req, res) => { if (!['id', 'name'].includes(req.body.sort)) return res.end(); current = req.body.sort; res.end(); });
+app.get('/', async (req, res) => {
+  await pool.query('SELECT * FROM t ORDER BY ' + current); //> low | current | ORDER BY
+});
+
+=== a handler that writes and reads itself stays precise
+--- a.js
+%app
+let current = 'id';
+app.post('/s', async (req, res) => { current = req.body.sort; res.end(); });
+app.get('/', async (req, res) => {
+  current = ['id', 'name'].includes(req.query.sort) ? req.query.sort : 'id';
+  await pool.query('SELECT * FROM t ORDER BY ' + current); //> low | current | ORDER BY
+});
+
+=== a Set of names that a request makes longer
+--- a.js
+%app
+const names = new Set(['id']);
+app.post('/n', (req, res) => { names.add(req.body.n); res.end(); });
+app.get('/', async (req, res) => {
+  if (!names.has(req.query.s)) return res.end();
+  await pool.query('SELECT * FROM t ORDER BY ' + req.query.s); //> first | req.query.s | ORDER BY
+});
+
+=== a counter and a constant are no news
+--- a.js
+%app
+let n = 0; let table = 'a';
+app.post('/n', (req, res) => { n++; table = 'b'; res.end(); });
+app.get('/', async (req, res) => { await pool.query('SELECT * FROM ' + table + ' LIMIT ' + n); });
+
+=== a function without known callers sets the table
+--- a.js
+const pool = new (require('pg').Pool)();
+let table = 'items';
+exports.setTable = (t) => { table = t; };
+exports.list = () => pool.query('SELECT * FROM ' + table); //> check | table | a table or schema name
+
+=== the last filter is kept as an object and spread
+--- a.js
+%app
+let state = { sort: 'id', dir: 'asc' };
+app.post('/s', (req, res) => { state = { ...state, sort: req.body.sort }; res.end(); });
+app.get('/', async (req, res) => {
+  const { sort } = state;
+  await pool.query('SELECT * FROM t ORDER BY ' + sort); //> first | sort | ORDER BY
+});
+
+=== a job list in a class, emptied by its own timer
+--- a.js
+%app
+class Writer {
+  constructor() { this.rows = []; setInterval(() => this.flush(), 1000); }
+  add(row) { this.rows.push(row); }
+  async flush() {
+    for (const r of this.rows.splice(0)) await pool.query(`INSERT INTO log VALUES ('${r.text}')`); //> first | r.text | a value between quotes
+  }
+}
+const writer = new Writer();
+app.post('/', (req, res) => { writer.add({ text: req.body.text }); res.end(); });
+
+=== an event handler keeps the message for the next request
+--- a.js
+%app
+const last = {};
+const { WebSocketServer } = require('ws');
+const wss = new WebSocketServer({ port: 1 });
+wss.on('connection', (socket) => { socket.on('message', (m) => { last.text = String(m); }); });
+app.get('/', async (req, res) => { res.json(await pool.query(`SELECT * FROM t WHERE a = '${last.text}'`)); }); //> first | last.text | a value between quotes
+
+=== a value of the database is kept
+--- a.js
+%app
+let motd;
+async function refresh() { motd = (await pool.query('SELECT text FROM motd')).rows[0].text; }
+app.post('/r', async (req, res) => { await refresh(); res.end(); });
+app.get('/', async (req, res) => { res.json(await pool.query(`INSERT INTO seen VALUES ('${motd}')`)); }); //> first | motd | a value between quotes
+
+=== a variable of the module that a request writes
+--- a.js
+%app
+let current = 'id';
+app.post('/s', (req, res) => { current = req.body.sort; res.end(); });
+app.get('/', async (req, res) => {
+  await pool.query('SELECT * FROM t ORDER BY ' + current); //> first | current | ORDER BY
+});
+
+=== an object of the module that a request writes
+--- a.js
+%app
+const cache = {};
+app.post('/s', (req, res) => { cache.sort = req.body.sort; res.end(); });
+app.get('/', async (req, res) => {
+  await pool.query('SELECT * FROM t ORDER BY ' + cache.sort); //> first | cache.sort | ORDER BY
+});
+
+=== a Map of the module that a request fills
+--- a.js
+%app
+const names = new Map();
+app.post('/', (req, res) => { names.set(req.body.id, req.body.name); res.end(); });
+app.get('/', async (req, res) => {
+  await pool.query("SELECT * FROM t WHERE a = '" + names.get(req.query.id) + "'"); //> first | names.get(req.query.id) | a value between quotes
+});
+
+=== a list of the module that a request fills
+--- a.js
+%app
+const names = [];
+app.post('/', (req, res) => { names.push(req.body.name); res.end(); });
+app.get('/', async (req, res) => {
+  for (const n of names) await pool.query("SELECT * FROM t WHERE a = '" + n + "'"); //> first | n | a value between quotes
+});
+
+=== a field of an object that a request writes
+--- a.js
+%app
+class R { setSort(s) { this.sort = s; } list() { return pool.query('SELECT * FROM t ORDER BY ' + this.sort); } } //> first | this.sort | ORDER BY
+const r = new R();
+app.post('/', (req, res) => { r.setSort(req.body.s); res.end(); });
+app.get('/', async (req, res) => { res.json(await r.list()); });
+
+=== a queue that a request fills and a timer empties
+--- a.js
+%app
+let queue = [];
+app.post('/', (req, res) => { queue.push({ name: req.body.name }); res.end(); });
+setInterval(async () => {
+  const batch = queue; queue = [];
+  for (const b of batch) await pool.query(`INSERT INTO log VALUES ('${b.name}')`); //> first | b.name | a value between quotes
+}, 1000);
+
+=== a list of allowed names that a request makes longer
+--- a.js
+%app
+const COLUMNS = ['id', 'name'];
+app.post('/add', (req, res) => { COLUMNS.push(req.body.column); res.end(); });
+app.get('/', async (req, res) => {
+  if (!COLUMNS.includes(req.query.a)) return res.end();
+  res.json(await pool.query('SELECT * FROM t ORDER BY ' + req.query.a)); //> first | req.query.a | ORDER BY
+});

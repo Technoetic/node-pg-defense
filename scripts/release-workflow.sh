@@ -2,6 +2,16 @@
 # This is only called from the reviewed main workflow, not from the release ZIP.
 set -euo pipefail
 die() { printf '%s\n' "$*" >&2; exit 1; }
+# The address of a new release by its tag can answer 404 for some seconds after publishing, and curl does not
+# try again after a 404.
+public_release() {
+  local n
+  for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    curl --retry 2 -fsSL "$1" && return
+    sleep 5
+  done
+  return 1
+}
 repo=Technoetic/node-pg-defense
 [[ ${GITHUB_REPOSITORY:-} == "$repo" && ${GITHUB_REF:-} == refs/heads/main ]] || die 'main workflow required'
 [[ ${SOURCE_COMMIT:-} =~ ^[0-9a-f]{40}$ && ${BUNDLE_RUN:-} =~ ^[1-9][0-9]{0,15}$ ]] || die 'invalid source commit or run ID'
@@ -121,7 +131,7 @@ case ${1:-} in
       "$gh" api --method PATCH "$api/$id" -F draft=false -f make_latest=true |
         jq -e --arg tag "$tag" --argjson id "$id" '.id==$id and .tag_name==$tag and .draft==false and .prerelease==false' >/dev/null
     fi
-    curl --retry 2 -fsSL "$public_url" |
+    public_release "$public_url" |
       jq -e --arg tag "$tag" --argjson id "$id" '.id==$id and .tag_name==$tag and .draft==false and .prerelease==false' >/dev/null
     mkdir "$tmp/public"
     for file in "${files[@]}"; do

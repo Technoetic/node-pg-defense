@@ -189,6 +189,15 @@ native('DSSE accepts a URL-safe signature without keyid and still pins the actua
   assert.throws(() => f.check(doc), { code: 'EVIDENCE_AUTH_FAILED' });
 });
 
+native('a receipt that another key signed is refused together with the public key file of that key', async t => {
+  const f = fixture(t, spki(pair().publicKey));
+  const other = pair();
+  const doc = await signEvidenceReceipt(json(receipt), other.privateKey);
+  delete doc.signatures[0].keyid;
+  fs.writeFileSync(f.issuerSpkiFile, spki(other.publicKey));
+  assert.throws(() => f.check(doc), { code: 'EVIDENCE_AUTH_FAILED' });
+});
+
 native('ML-DSA signing and verification work with the KEM API disabled', async t => {
   const { privateKey, publicKey } = pair();
   const f = fixture(t, spki(publicKey));

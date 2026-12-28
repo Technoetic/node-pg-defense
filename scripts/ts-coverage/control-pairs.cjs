@@ -29,7 +29,8 @@ module.exports = [
   fixture('04', 'local-record', 'none', 'records.find(row => row.id === id)', 'id', 'number'),
 
   fixture('06', 'fixed-fragment', 'finding', 'Prisma.raw("id")'),
-  fixture('06', 'knex-bound', 'finding', 'knex.raw("SELECT ?", [value])', 'value'),
+  // v0.34.0: the list of SQL places reads that this text is fixed and its value bound, so there is no finding.
+  fixture('06', 'knex-bound', 'evidence', 'knex.raw("SELECT ?", [value])', 'value'),
   fixture('06', 'fixed-projection', 'none', 'db.query("SELECT id FROM invoices")'),
   fixture('06', 'bound-selection', 'none', 'db.query("SELECT id FROM invoices WHERE id = $1", [id])', 'id'),
 
