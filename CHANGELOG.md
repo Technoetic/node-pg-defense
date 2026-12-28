@@ -10,7 +10,7 @@
 
 "경고가 늘 수 있습니다"는 코드를 바꾸지 않아도 새 판이 더 많은 곳을 알려 줄 수 있다는 뜻입니다. `check`는 `--fail-on-`으로 시작하는 옵션을 붙이지 않는 한 경고가 늘어도 종료 코드를 바꾸지 않습니다.
 
-## [0.34.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.0) · 2026-12-27
+## [0.34.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.0) · 2026-12-29
 
 `check`가 SQL 글에 값이 들어가는 자리를 찾아 먼저 볼 순서로 늘어놓습니다. 요청이나 데이터베이스에서 온 값을 함수와 파일을 넘어 따라가고 TypeScript도 읽습니다. 먼저 볼 곳만 경고이고, 끝까지 알지 못한 곳은 "확인할 곳"으로 따로 적습니다. `--json`에 `sqlSites`가 생겼습니다. PostgreSQL 드라이버가 `package.json`에 없어도 SQL 글이 있으면 검사하고 첫 줄에 `PostgreSQL not confirmed`라고 적습니다. 드라이버 버전을 pnpm 카탈로그로 적은 패키지를 알아봅니다. 자동 수정 범위는 그대로입니다.
 
