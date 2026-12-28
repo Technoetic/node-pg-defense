@@ -784,3 +784,40 @@ app.get('/two', async (req, res) => {
   await pool.query(`SELECT ${f.join(', ')} FROM t`); //> low | f | a select list
   await pool.query(`SELECT ${a.join(', ')} FROM t`); //> first | a | a select list
 });
+=== a || b is empty when both are
+--- a.js
+%app
+const OK = ['name', 'price'];
+app.get('/both', async (req, res) => {
+  const { s, d } = req.query;
+  if (s || d) { if (!OK.includes(s) || !OK.includes(d)) return res.status(400).end(); }
+  await pool.query(`SELECT * FROM t ORDER BY ${s}, ${d}`); //> low | s | ORDER BY ;; low | d | ORDER BY
+});
+app.get('/three', async (req, res) => {
+  const { a, b, c } = req.query;
+  const given = a || b || c;
+  if (given) for (const x of [a, b, c]) if (!OK.includes(x)) return res.status(400).end();
+  await pool.query(`SELECT * FROM t ORDER BY ${a}, ${b}, ${c}`); //> low | a | ORDER BY ;; low | b | ORDER BY ;; low | c | ORDER BY
+});
+app.get('/one-checked', async (req, res) => {
+  const { s, d } = req.query;
+  if (s || d) { if (!OK.includes(s)) return res.status(400).end(); }
+  await pool.query(`SELECT * FROM t ORDER BY ${s}, ${d}`); //> low | s | ORDER BY ;; first | d | ORDER BY
+});
+app.get('/nullish', async (req, res) => {
+  const { s, d } = req.query;
+  if (s ?? d) { if (!OK.includes(s) || !OK.includes(d)) return res.status(400).end(); }
+  await pool.query(`SELECT * FROM t ORDER BY ${s}, ${d}`); //> low | s | ORDER BY ;; first | d | ORDER BY
+});
+app.get('/one-of-two', async (req, res) => {
+  const { s, d, m } = req.query;
+  if (m ? s : d) { if (!OK.includes(s) || !OK.includes(d)) return res.status(400).end(); }
+  await pool.query(`SELECT * FROM t ORDER BY ${s}, ${d}`); //> first | s | ORDER BY ;; first | d | ORDER BY
+});
+app.get('/emptied', async (req, res) => {
+  const { s, d, m } = req.query;
+  let given = s || d;
+  if (m) given = '';
+  if (given) { if (!OK.includes(s) || !OK.includes(d)) return res.status(400).end(); }
+  await pool.query(`SELECT * FROM t ORDER BY ${s}, ${d}`); //> first | s | ORDER BY ;; first | d | ORDER BY
+});
