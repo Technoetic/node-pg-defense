@@ -425,6 +425,12 @@ exports.order = (s) => sql([s]); //> check | s | the whole SQL fragment
 const { sql } = require('slonik');
 exports.order = (s) => sql.fragment([s]); //> check | s | the whole SQL fragment
 
+=== a tag called as a function in a file without a word of SQL, with a type
+--- order.ts
+import { sql } from 'kysely';
+export const order = (s: string) => sql<string>([s]); //> check | s | the whole SQL fragment
+export const fixed = (s: boolean) => sql<{ a: string }>([s ? 'a desc' : 'a']);
+
 === a tag called as a function in a file without a word of SQL, prisma
 --- order.js
 const { Prisma } = require('@prisma/client');
