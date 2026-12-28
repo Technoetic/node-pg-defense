@@ -1613,6 +1613,52 @@ app.put('/', async (req, res) => {
   await pool.query(`SELECT ${names} FROM t`);
 });
 
+=== the values of a map and of an object from pairs keep what is known of each of them
+--- a.js
+%app
+const OK = ['a', 'b'];
+app.post('/', async (req, res) => {
+  const clean = new Map(Object.entries(req.query).map(([k, v]) => [k, String(v).replace(/\W/g, '')]));
+  for (const [, c] of clean) await pool.query(`SELECT * FROM t ORDER BY ${c}`); //> low | c | ORDER BY
+  for (const c of clean.values()) await pool.query(`SELECT * FROM t ORDER BY ${c}`); //> low | c | ORDER BY
+  clean.forEach((c) => pool.query(`SELECT * FROM t ORDER BY ${c}`)); //> low | c | ORDER BY
+  await pool.query(`SELECT ${[...clean.values()].join(', ')} FROM t`); //> low | [...] | a select list
+  const one = { [req.query.k]: String(req.query.v).replace(/\W/g, '') };
+  for (const c of Object.values(one)) await pool.query(`SELECT * FROM t ORDER BY ${c}`); //> low | c | ORDER BY
+  for (const [, c] of Object.entries(one)) await pool.query(`SELECT * FROM t ORDER BY ${c}`); //> low | c | ORDER BY
+  for (const c of Object.values(req.query.x ? one : {})) await pool.query(`SELECT * FROM t ORDER BY ${c}`); //> low | c | ORDER BY
+  const { rows } = await pool.query('SELECT id, name, parent_id FROM t');
+  const ids = new Map(rows.map((r) => [r.name, r.id]));
+  for (const id of ids.values()) await pool.query(`UPDATE t SET a = 1 WHERE id = ${id}`); //> check | id | a condition
+  const parents = rows.reduce((all, r) => ({ ...all, [r.id]: r.parent_id }), {});
+  await pool.query(`SELECT * FROM t WHERE id = ${parents[Number(req.query.n)]}`); //> check | parents[Number(req.query.n)] | a condition
+  for (const x of req.body.items) if (!OK.includes(x.col)) return res.sendStatus(400);
+  const items = new Map(req.body.items.map((x) => [x.id, x]));
+  for (const x of items.values()) await pool.query(`UPDATE t SET ${x.col} = $1`, [x.v]); //> low | x.col | a column name in a SET list
+  res.end();
+});
+
+=== the values of a map and of an object from pairs that nobody checked
+--- a.js
+%app
+app.post('/', async (req, res) => {
+  const all = new Map(Object.entries(req.query));
+  for (const [k, c] of all) await pool.query(`SELECT ${k} FROM t ORDER BY ${c}`); //> first | k | a select list ;; first | c | ORDER BY
+  for (const c of all.values()) await pool.query(`SELECT * FROM t ORDER BY ${c}`); //> first | c | ORDER BY
+  all.forEach((c) => pool.query(`SELECT * FROM t ORDER BY ${c}`)); //> first | c | ORDER BY
+  const one = { [req.query.k]: req.query.v };
+  for (const c of Object.values(one)) await pool.query(`SELECT * FROM t ORDER BY ${c}`); //> first | c | ORDER BY
+  const both = { ...req.query, [req.query.k]: 'a' };
+  for (const [, c] of Object.entries(both)) await pool.query(`SELECT * FROM t ORDER BY ${c}`); //> first | c | ORDER BY
+  for (const c of Object.values(req.query.x ? both : {})) await pool.query(`SELECT * FROM t ORDER BY ${c}`); //> first | c | ORDER BY
+  const box = new Map([[req.query.k, req.body]]);
+  for (const b of box.values()) await pool.query(`SELECT * FROM t ORDER BY ${b.sort}`); //> first | b.sort | ORDER BY
+  const { rows } = await pool.query('SELECT id, sort_column FROM t');
+  const by = new Map(rows.map((r) => [r.id, r.sort_column]));
+  for (const c of by.values()) await pool.query(`SELECT * FROM t ORDER BY ${c}`); //> first | c | ORDER BY
+  res.end();
+});
+
 === a map and an object from the pairs of defaults and of a request
 --- a.js
 %app
