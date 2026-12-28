@@ -72,6 +72,11 @@ const NAMED_TABLE = [
   'CREATE TABLE a AS SELECT * FROM b ORDER BY c; ANALYZE §',
   'SELECT * FROM a ORDER BY b LIMIT 1; SET search_path TO §',
   'SELECT f(§.a)',
+  'CREATE INDEX ON § (a)',
+  'ALTER SEQUENCE §_id_seq RESTART WITH 1',
+  'ALTER TABLE a ADD CONSTRAINT §_key UNIQUE (b)',
+  'CREATE TRIGGER §_audit AFTER INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()',
+  'DROP POLICY IF EXISTS §_own ON a',
 ];
 const NAMED_OTHERWISE = [
   'SELECT a, § FROM t',
@@ -384,13 +389,13 @@ test('the note of a value that a chain of express-validator has not checked says
     "app.post('/', async (req, res) => {", ...lines, '});')).sites.map((s) => [s.level, s.note]);
   const behind = ['if (!validationResult(req).isEmpty()) return res.status(400).end();', 'await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`);'];
   const waits = 'the promise of run() is not awaited, so its check has not looked at the value yet';
-  const partly = 'run() stands under a condition, so this value can get here without the check';
+  const partly = 'run() stands under a condition, and the analysis does not know whether this value can get here without the check';
   assert.deepEqual(notes('sort.run(req);', ...behind), [['first', waits]]);
   assert.deepEqual(notes('if (req.query.view) sort.run(req);', ...behind), [['first', waits]]);
   for (const line of ['if (req.query.view) await sort.run(req);', 'req.query.view && await sort.run(req);', "await (req.query.view ? sort : query('id').isInt()).run(req);",
-    'const list = []; if (req.query.view) list.push(sort); await Promise.all(list.map((c) => c.run(req)));']) assert.deepEqual(notes(line, ...behind), [['first', partly]], line);
+    'const list = []; if (req.query.view) list.push(sort); await Promise.all(list.map((c) => c.run(req)));']) assert.deepEqual(notes(line, ...behind), [['check', partly]], line);
   assert.deepEqual(notes("if (req.query.view) await body('id').toInt().run(req);", 'await pool.query(`SELECT * FROM t WHERE id = ${req.body.id}`);'),
-    [['first', 'run() stands under a condition, so this value can get here without the conversion']]);
+    [['check', 'run() stands under a condition, and the analysis does not know whether this value can get here without the conversion']]);
   // Another check decides as before, and its reason is the one that is shown.
   assert.deepEqual(notes('if (req.query.view) await sort.run(req);', "if (!/^[a-z]+$/.test(req.query.sort)) return res.end();", ...behind).map(([level]) => level), ['low']);
 });
