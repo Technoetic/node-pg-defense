@@ -478,6 +478,9 @@ test('files of tests are left out unless other code loads them', () => {
 test('calls with fixed text are counted and their lines are known as read', () => {
   const out = run(js('a.js', APP, "app.get('/', async (req) => {", "  await pool.query('SELECT * FROM t WHERE a = $1', [req.query.a]);", '  await pool.query(', '    `SELECT * FROM t ORDER BY ${req.query.b}`', '  );', '});'));
   assert.deepEqual([out.stats.calls, out.stats.fixedCalls], [2, 1]);
+  // Of the texts in the list of a tag that is called as a function none may come from somewhere else.
+  const tags = run(js('a.js', APP, "const { sql } = require('kysely');", "app.post('/', async (req) => {", '  const { parts, a } = req.body;', '  await sql(Object.assign(parts, { raw: parts }), 1).execute(pool);', "  await sql(['SELECT * FROM t ORDER BY ', a]).execute(pool);", "  await sql(['SELECT * FROM t WHERE a = ', ''], a).execute(pool);", '});'));
+  assert.deepEqual([tags.stats.calls, tags.stats.fixedCalls], [3, 1]);
   assert.deepEqual([1, 2, 3, 4, 5, 6, 7].filter((line) => out.wasRead('a.js', line)), [3, 4, 5, 6]);
   assert.equal(out.wasRead('b.js', 3), false);
 });
