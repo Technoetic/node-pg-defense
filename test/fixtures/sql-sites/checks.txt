@@ -1524,22 +1524,22 @@ app.get('/length', async (req, res) => {
   res.json(await pool.query(`SELECT * FROM t ORDER BY ${name}`));
 });
 
-=== a statement that was searched for a mark and is changed then: the values in it keep their places
+=== a statement that was searched for a mark and is changed then: its values are named where they stood, and the change is left to be looked at
 --- db.js
 const { Pool } = require('pg');
 const pool = new Pool();
 exports.query = (sql, params) => {
   if (/;|--/.test(sql)) throw new Error('one statement without comments');
   let i = 0;
-  return pool.query(sql.replace(/\?/g, () => `$${++i}`), params);
+  return pool.query(sql.replace(/\?/g, () => `$${++i}`), params); //> check | sql.replace(...) | the whole statement
 };
 exports.update = (sql, params) => {
   if (sql.indexOf('--') !== -1) throw new Error('no comments');
-  return pool.query(sql.slice(0, -2) + ' WHERE id = $1', params);
+  return pool.query(sql.slice(0, -2) + ' WHERE id = $1', params); //> check | sql.slice(...) | the start of the statement
 };
 exports.each = async (sql) => {
   if (/--|\/\*/.test(sql)) throw new Error('no comments');
-  for (const one of sql.split(';')) await pool.query(one);
+  for (const one of sql.split(';')) await pool.query(one); //> check | one | the whole statement
 };
 --- a.js
 %app
@@ -1566,9 +1566,9 @@ app.get('/a', async (req, res) => {
   res.json(await pool.query(`SELECT * FROM t WHERE a = '${label.split('-')[0]}'`)); //> low | label.split("-")[0] | a value between quotes
 });
 app.get('/b', async (req, res) => {
-  const label = `${req.query.a}-${req.query.b}`; //> first | req.query.a | a value between quotes ;; first | req.query.b | an operator in a condition
+  const label = `${req.query.a}-${req.query.b}`; //> first | req.query.a | a whole condition ;; first | req.query.b | a condition
   if (label.includes("'")) return res.sendStatus(400);
-  res.json(await pool.query(`SELECT * FROM t WHERE a = '${label.replace(/-/g, "'")}'`));
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${label.replace(/-/g, "'")}'`)); //> low | label | a value between quotes
 });
 app.get('/c', async (req, res) => {
   const label = `${req.query.a}-${req.query.b}`; //> first | req.query.a | a condition ;; first | req.query.b | a condition
@@ -1660,17 +1660,26 @@ app.get('/', async (req, res) => {
     FROM t ORDER BY ${sort}`))); //> low | sort | ORDER BY
 });
 
-=== a pattern that finds nothing in a checked value, and one that finds the places between its characters
+=== a request value that takes the place of a mark in a checked value or in a number
 --- a.js
 %app
 app.get('/', async (req, res) => {
   const { n, by } = req.query;
   if (!/^\d+$/.test(n)) return res.sendStatus(400);
-  await pool.query(`SELECT * FROM t WHERE a = ${n.replace('x', by)}`); //> low | n.replace(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE a = ${n.replace(/[a-z]+/g, by)}`); //> low | n.replace(...) | a condition
+  await pool.query(`SELECT * FROM t WHERE a = ${n.replace('x', by)}`); //> low | n | a condition ;; first | by | a whole condition
+  await pool.query(`SELECT * FROM t WHERE a = ${n.replace(/[a-z]+/g, by)}`); //> low | n | a condition ;; first | by | a whole condition
+  await pool.query(`SELECT * FROM t WHERE a = ${n.replace('x', '_')}`); //> low | n.replace(...) | a condition
   await pool.query(`SELECT * FROM t WHERE a = ${n.replace(/0/g, by)}`); //> low | n | a condition ;; first | by | a whole condition
   await pool.query(`SELECT * FROM t WHERE a = ${n.replace(/x*/g, by)}`); //> low | n | a condition ;; first | by | a whole condition
   res.json(await pool.query(`SELECT * FROM t WHERE a = ${n.replace(/\b/g, by)}`)); //> low | n | a condition ;; first | by | a whole condition
+});
+const NAMES = new Set((process.env.NAMES ?? 'ab_cd,id').split(','));
+app.get('/others', async (req, res) => {
+  const { n, by, s } = req.query;
+  await pool.query(`SELECT * FROM t LIMIT ${Number(n).toLocaleString('en').replace(/,/g, by)}`); //> low | Number(n).toLocaleString("en") | LIMIT ;; first | by | a select list
+  await pool.query(`SELECT * FROM t LIMIT ${Number(n).toString(36).replace('z', by)}`); //> low | Number(n).toString(36) | LIMIT ;; first | by | a select list
+  if (!NAMES.has(s)) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${s.replace('_', by)}`)); //> low | s | ORDER BY ;; first | by | ORDER BY
 });
 
 === a part that was cut out of a checked text, in front of a minus sign
@@ -1683,4 +1692,125 @@ app.get('/', async (req, res) => {
   await pool.query(`SELECT * FROM t WHERE year = ${month.slice(0, 4)} - 1 AND a = 1`); //> low | month.slice(...) | a condition
   await pool.query(`SELECT * FROM t WHERE year = ${month.slice(5)}-1 AND a = 1`); //> low | month.slice(5) | a condition
   res.json(await pool.query(`SELECT * FROM t WHERE year = ${code.slice(0, 4)}-1 AND a = 1`)); //> first | code.slice(...) | a condition
+});
+
+=== a text that was put together and searched is cut or changed then: nobody follows where its values stand now
+--- a.js
+%app
+app.get('/cut', async (req, res) => {
+  const name = String(req.query.name);
+  if (name.includes("'")) return res.sendStatus(400);
+  const part = `'${name}'`;
+  const cond = `a = '${name}'`;
+  if (part.includes(';') || cond.includes(';')) return res.sendStatus(400);
+  await pool.query(`SELECT * FROM t ORDER BY ${part.slice(1, -1)}`); //> check | part.slice(...) | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${part.split("'")[1]}`); //> check | part.split("'")[1] | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${part.replace(/^'(.*)'$/, '$1')}`); //> check | part.replace(...) | ORDER BY
+  res.json(await pool.query(`SELECT * FROM t WHERE ${cond.slice(0, 40)} AND b = 1`)); //> check | cond.slice(...) | a whole condition
+});
+app.get('/mark', async (req, res) => {
+  const s = String(req.query.s);
+  if (s.includes("'")) return res.sendStatus(400);
+  const text = `u ${s}`;
+  if (text.includes(';')) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${text.replaceAll('%27', "'")}'`)); //> check | text.replaceAll(...) | a value between quotes
+});
+app.get('/open', async (req, res) => {
+  const text = `u_${req.query.s}`; //> first | req.query.s | a value between quotes
+  if (text.includes(';')) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${text.replace(/'/g, "''").slice(0, 4)}' AND b = 1`));
+});
+app.get('/minus', async (req, res) => {
+  const text = `a_${req.query.s}`;
+  if (!/^\w[\w-]*\w$/.test(text) || text.includes('--')) return res.sendStatus(400);
+  await pool.query(`SELECT * FROM t ORDER BY ${text.slice(0, 5)}-1, x`); //> check | text.slice(...) | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${text.split('_')[1]}-1, x`); //> check | text.split("_")[1] | ORDER BY
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${text.slice(2)}-1, x`)); //> low | text.slice(2) | ORDER BY
+});
+
+=== a check of every part of a split text says nothing about the mark between the parts
+--- a.js
+%app
+app.get('/every', async (req, res) => {
+  const text = `a ${req.query.s}`; //> first | req.query.s | a value between quotes
+  if (text.includes(';')) return res.sendStatus(400);
+  if (!text.split("'").every((part) => /^[\w ]+$/.test(part))) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${text}'`));
+});
+app.get('/loop', async (req, res) => {
+  const order = `id, ${req.query.s}`; //> first | req.query.s | ORDER BY
+  if (order.includes('--')) return res.sendStatus(400);
+  for (const word of order.split(/[ ,()]+/)) if (/\W/.test(word)) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${order}`));
+});
+
+=== a composed text that passed a strict check is cut, or gets its quotes from replace()
+--- a.js
+%app
+app.get('/key/:type/:id', async (req, res) => {
+  const key = `${req.params.type}/${req.params.id}`;
+  if (!/^(?:orders|items)\/\d{1,9}$/.test(key)) return res.sendStatus(404);
+  const [table, id] = key.split('/');
+  res.json(await pool.query(`SELECT * FROM ${table} WHERE id = ${id}`)); //> low | table | a table or schema name ;; low | id | a condition
+});
+app.get('/name/:schema/:table', async (req, res) => {
+  const name = `${req.params.schema}.${req.params.table}`;
+  if (!/^\w+\.\w+$/.test(name)) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM "${name.replace('.', '"."')}" LIMIT 10`)); //> low | name | a quoted name
+});
+app.post('/columns', async (req, res) => {
+  const columns = req.body.columns.map((c) => c.trim()).join(',');
+  if (!/^\w+(,\w+)*$/.test(columns)) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT "${columns.replace(/,/g, '", "')}" FROM t`)); //> low | columns | a quoted name
+});
+app.get('/later', async (req, res) => {
+  const name = `rep_${req.query.name}`;
+  if (name.includes(';')) return res.sendStatus(400);
+  const table = name.replace(/-/g, '_');
+  if (!/^\w+$/.test(table)) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM ${table}`)); //> low | table | a table or schema name
+});
+app.get('/quotes', async (req, res) => {
+  const label = `user ${req.query.name}`;
+  if (label.includes(';')) return res.sendStatus(400);
+  await pool.query(`SELECT * FROM t WHERE a = '${label.split("'").join("''")}'`); //> low | label.split("'").join("''") | a value between quotes
+  await pool.query(`SELECT * FROM t WHERE a = '${label.split("'").join('')}'`); //> low | label.split("'").join("") | a value between quotes
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${label.split("'")[0]}'`)); //> low | label.split("'")[0] | a value between quotes
+});
+
+=== one of several texts was cut, another one is open: the open one is named
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { a, b, short } = req.query;
+  if (!/^\w+$/.test(a)) return res.sendStatus(400);
+  const text = `x_${a}`;
+  if (text.length > 60 || text.includes(';')) return res.sendStatus(400);
+  const sort = short ? text.slice(0, 9) : b;
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${sort}`)); //> first | sort | ORDER BY
+});
+
+=== a part of a value up to a place, and the place is set again
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const s = String(req.query.s);
+  if (s.includes(';')) return res.sendStatus(400);
+  let at = s.indexOf(':');
+  if (!/^\w*$/.test(s.slice(0, at))) return res.sendStatus(400);
+  await pool.query(`SELECT * FROM t ORDER BY a${s.slice(0, at)}`); //> low | s.slice(...) | ORDER BY
+  at = s.length;
+  res.json(await pool.query(`SELECT * FROM t ORDER BY a${s.slice(0, at)}`)); //> first | s.slice(...) | ORDER BY
+});
+
+=== a value that a list holds under the name raw is one of its values
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const filters = [];
+  if (req.query.raw) filters['raw'] = req.query.raw;
+  await pool.query('SELECT * FROM t WHERE ' + Object.values(filters).join(' AND ')); //> first | Object.values(filters) | a whole condition
+  let sql = 'SELECT * FROM t WHERE true';
+  for (const k in filters) sql += ` AND ${filters[k]}`; //> first | filters[k] | a whole condition
+  res.json(await pool.query(sql));
 });
