@@ -642,6 +642,372 @@ import express from 'express';
 import { check, list } from './handlers.js';
 express().get('/', check, list);
 
+=== an import that was not found, and fixed words that are read by their number
+--- src/lost.js
+import { x } from '@db';
+x();
+--- src/orders.js
+import { Pool } from 'pg';
+const pool = new Pool();
+const MONTHS = { 1: 'jan', 2: 'feb' };
+const month = (n) => MONTHS[Number(n)];
+export const totals = (n) => pool.query(`SELECT sum(total) FROM ${month(n)}_orders`);
+export const months = MONTHS;
+export const sorted = (sort) => pool.query(`SELECT * FROM jan_orders ORDER BY ${sort}`); //> check | sort | ORDER BY
+export const warm = () => sorted('id');
+
+=== Koa: what the context of the application holds can be called with anything
+--- src/db.js
+const pool = new (require('pg').Pool)();
+exports.byName = (name) => pool.query("SELECT * FROM users WHERE name = '" + name + "'"); //> check | name | a value between quotes
+exports.sorted = (sort) => pool.query(`SELECT * FROM users ORDER BY ${sort}`); //> check | sort | ORDER BY
+exports.byCity = (city) => pool.query(`SELECT * FROM users WHERE city = '${city}'`); //> check | city | a value between quotes
+--- src/orders.js
+const pool = new (require('pg').Pool)();
+class Orders {
+  constructor(table) { this.table = table; }
+  list(sort) { return pool.query(`SELECT * FROM ${this.table} ORDER BY ${sort}`); } //> check | sort | ORDER BY ;; low | this.table | a table or schema name
+}
+module.exports = { orders: new Orders('orders') };
+--- src/app.js
+const Koa = require('koa');
+const db = require('./db');
+const { orders } = require('./orders');
+const app = new Koa();
+app.context.db = { byName: db.byName, sorted: db.sorted };
+app.context.byCity = db.byCity;
+Object.assign(app.context, { orders });
+app.use(async (ctx) => {
+  ctx.body = [await ctx.db.byName(ctx.query.name), await ctx.db.sorted(ctx.query.sort), await ctx.byCity(ctx.query.city), await ctx.orders.list(ctx.query.sort)];
+});
+db.byName('admin').then((r) => { if (!r.rows.length) throw new Error('run the seed first'); });
+--- src/jobs/warm.js
+const db = require('../db');
+const { orders } = require('../orders');
+exports.warm = () => Promise.all([db.sorted('name'), db.byCity('Seoul'), orders.list('id')]);
+
+=== the global object holds the queries
+--- src/db.js
+const pool = new (require('pg').Pool)();
+exports.byName = (name) => pool.query("SELECT * FROM users WHERE name = '" + name + "'"); //> check | name | a value between quotes
+exports.byCity = (city) => pool.query(`SELECT * FROM users WHERE city = '${city}'`); //> check | city | a value between quotes
+--- src/items.js
+const pool = new (require('pg').Pool)();
+exports.sorted = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort}`); //> check | sort | ORDER BY
+--- src/app.js
+const app = require('express')();
+const db = require('./db');
+global.db = db;
+globalThis.items = require('./items');
+global.byCity = db.byCity;
+app.get('/a', async (req, res) => { res.json(await global.db.byName(req.query.name)); });
+require('./routes')(app);
+db.byName('admin');
+db.byCity('Seoul');
+--- src/routes.js
+module.exports = (app) => app.get('/b', async (req, res) => { res.json([await items.sorted(req.query.sort), await byCity(req.query.city)]); });
+--- src/warm.js
+exports.warm = () => require('./items').sorted('name');
+
+=== a function on the request, the response or the application
+--- src/db.js
+const pool = new (require('pg').Pool)();
+exports.byName = (name) => pool.query("SELECT * FROM users WHERE name = '" + name + "'"); //> check | name | a value between quotes
+exports.byCity = (city) => pool.query("SELECT * FROM users WHERE city = '" + city + "'"); //> check | city | a value between quotes
+exports.sorted = (sort) => pool.query(`SELECT * FROM users ORDER BY ${sort}`); //> check | sort | ORDER BY
+--- src/app.js
+const app = require('express')();
+const db = require('./db');
+app.locals.sorted = db.sorted;
+app.use((req, res, next) => { req.byName = db.byName; res.locals.byCity = db.byCity; next(); });
+app.get('/', async (req, res) => { res.json([await req.byName(req.query.name), await res.locals.byCity(req.query.city), await req.app.locals.sorted(req.query.sort)]); });
+exports.warm = () => Promise.all([db.byName('admin'), db.byCity('Seoul'), db.sorted('name')]);
+
+=== the request, the response and the application give back the object that they got
+--- src/db.js
+const pool = new (require('pg').Pool)();
+exports.byName = (name) => pool.query("SELECT * FROM users WHERE name = '" + name + "'"); //> first | name | a value between quotes
+exports.byCity = (city) => pool.query("SELECT * FROM users WHERE city = '" + city + "'"); //> first | city | a value between quotes
+exports.byMail = (mail) => pool.query("SELECT * FROM users WHERE mail = '" + mail + "'"); //> first | mail | a value between quotes
+exports.sorted = (sort) => pool.query(`SELECT * FROM users ORDER BY ${sort}`); //> first | sort | ORDER BY
+exports.newest = (column) => pool.query(`SELECT * FROM users ORDER BY ${column} DESC`);
+--- src/app.js
+const app = require('express')();
+const db = require('./db');
+app.locals.db = db;
+app.set('queries', db);
+app.use((req, res, next) => { req.db = db; res.locals.db = db; next(); });
+app.get('/a', async (req, res) => { res.json([await req.db.byName(req.query.name), await req.db.newest('id')]); });
+app.get('/b', async (req, res) => { res.json(await res.locals.db.byCity(req.query.city)); });
+app.get('/c', async (req, res) => { res.json(await req.app.locals.db.byMail(req.query.mail)); });
+app.get('/d', async (req, res) => { res.json(await req.app.get('queries').sorted(req.query.sort)); });
+exports.warm = () => Promise.all([db.byName('admin'), db.byCity('Seoul'), db.byMail('a@b'), db.sorted('name')]);
+--- src/orders.js
+const pool = new (require('pg').Pool)();
+exports.of = (name) => pool.query("SELECT * FROM orders WHERE name = '" + name + "'"); //> first | name | a value between quotes
+exports.newest = (column) => pool.query(`SELECT * FROM orders ORDER BY ${column} DESC`);
+--- src/koa.js
+const Koa = require('koa');
+const orders = require('./orders');
+const app = new Koa();
+app.use(async (ctx, next) => { ctx.orders = orders; await next(); });
+app.use(async (ctx) => { ctx.body = [await ctx.orders.of(ctx.query.name), await ctx.orders.newest('id')]; });
+orders.of('admin');
+
+=== a socket holds the queries
+--- package.json
+{ "name": "app", "dependencies": { "pg": "8.23.1", "socket.io": "4.8.1" } }
+--- src/db.js
+const pool = new (require('pg').Pool)();
+exports.byName = (name) => pool.query("SELECT * FROM users WHERE name = '" + name + "'"); //> check | name | a value between quotes
+--- src/app.js
+const { Server } = require('socket.io');
+const db = require('./db');
+const io = new Server(3000);
+io.use((socket, next) => { socket.db = db; next(); });
+io.on('connection', (socket) => { socket.on('find', async (name, reply) => { reply(await socket.db.byName(name)); }); });
+db.byName('admin');
+
+=== Apollo: the context of the resolvers
+--- package.json
+{ "name": "app", "dependencies": { "pg": "8.23.1", "@apollo/server": "5.2.0", "graphql": "16.12.0" } }
+--- src/users.js
+const pool = new (require('pg').Pool)();
+exports.byName = (name) => pool.query("SELECT * FROM users WHERE name = '" + name + "'"); //> check | name | a value between quotes
+--- src/orders.js
+const pool = new (require('pg').Pool)();
+class Orders {
+  list(sort) { return pool.query(`SELECT * FROM orders ORDER BY ${sort}`); } //> check | sort | ORDER BY
+}
+class Items {
+  constructor(user) { this.user = user; }
+  find(name) { return pool.query("SELECT * FROM items WHERE name = '" + name + "'"); } //> check | name | a value between quotes
+}
+module.exports = { orders: new Orders(), Items };
+--- src/app.js
+const { ApolloServer } = require('@apollo/server');
+const { startStandaloneServer } = require('@apollo/server/standalone');
+const users = require('./users');
+const { orders, Items } = require('./orders');
+const typeDefs = 'type Row { id: ID } type Query { user(name: String): Row orders(sort: String): [Row] items(name: String): [Row] }';
+const resolvers = { Query: {
+  user: (parent, args, context) => context.users.byName(args.name),
+  orders: (parent, args, context) => context.orders.list(args.sort),
+  items: (parent, args, context) => context.items.find(args.name),
+} };
+const server = new ApolloServer({ typeDefs, resolvers });
+startStandaloneServer(server, { context: async ({ req }) => ({ users, orders, items: new Items(req.headers.user) }) });
+--- src/jobs/warm.js
+const users = require('../users');
+const { orders, Items } = require('../orders');
+exports.warm = () => Promise.all([users.byName('admin'), orders.list('id'), new Items('admin').find('a')]);
+
+=== functions in an object, a list or an object of a class that goes to code of a package
+--- package.json
+{ "name": "app", "type": "module", "dependencies": { "pg": "8.23.1", "some-server": "1.0.0" } }
+--- src/pool.js
+import { Pool } from 'pg';
+export const pool = new Pool();
+--- src/users.js
+import { pool } from './pool.js';
+export const byName = (name) => pool.query("SELECT * FROM users WHERE name = '" + name + "'"); //> check | name | a value between quotes
+--- src/orders.js
+import { pool } from './pool.js';
+const run = (where) => pool.query(`SELECT * FROM orders WHERE ${where}`); //> check | where | a whole condition
+export const find = (where) => run(where);
+export const sorted = (sort) => pool.query(`SELECT * FROM orders ORDER BY ${sort}`); //> check | sort | ORDER BY
+export const newest = (column) => pool.query(`SELECT * FROM orders ORDER BY ${column} DESC`); //> check | column | ORDER BY
+--- src/items.js
+import { pool } from './pool.js';
+class Table {
+  constructor(name) { this.name = name; }
+  rows(where) { return pool.query(`SELECT * FROM ${this.name} WHERE ${where}`); } //> check | where | a whole condition ;; low | this.name | a table or schema name
+}
+export class Items extends Table {
+  #last = (sort) => pool.query(`SELECT * FROM items ORDER BY ${sort} LIMIT 1`); //> low | sort | ORDER BY
+  constructor() { super('items'); this.page = (limit) => pool.query(`SELECT * FROM items LIMIT ${limit}`); } //> check | limit | LIMIT
+  last() { return this.#last('id'); }
+}
+--- src/app.js
+import start, { Server } from 'some-server';
+import * as users from './users.js';
+import { find, sorted, newest } from './orders.js';
+import { Items } from './items.js';
+new Server({ users });
+start({ routes: { orders: { find } } });
+start('orders', [{ name: 'sorted', run: [sorted] }]);
+const tools = {};
+start({ tools });
+tools.newest = newest;
+export const open = () => start({ items: new Items() });
+--- src/jobs/warm.js
+import { byName } from '../users.js';
+import { find, sorted, newest } from '../orders.js';
+import { Items } from '../items.js';
+export const warm = () => Promise.all([byName('admin'), find('id > 0'), sorted('id'), newest('id'), new Items().rows('id > 0'), new Items().page('10'), new Items().last()]);
+
+=== what an object keeps to itself does not go to the package that gets the object
+--- package.json
+{ "name": "app", "type": "module", "dependencies": { "pg": "8.23.1", "some-server": "1.0.0" } }
+--- src/items.ts
+import { Pool } from 'pg';
+const pool = new Pool();
+export class Items {
+  find(name: string) { return pool.query(`SELECT * FROM items WHERE name = '${name}'`); } //> low | name | a value between quotes
+}
+export class Orders {
+  sorted(sort: string) { return pool.query(`SELECT * FROM orders ORDER BY ${sort}`); } //> check | sort | ORDER BY
+}
+--- src/desk.ts
+import start from 'some-server';
+import { Items, Orders } from './items.js';
+class Desk {
+  #first = new Items();
+  constructor(private readonly items: Items, readonly orders: Orders) {}
+  open() { return Promise.all([this.#first.find('a'), this.items.find('b'), this.orders.sorted('id')]); }
+}
+export const open = () => start({ desk: new Desk(new Items(), new Orders()) });
+
+=== what goes to code of a package and brings nothing to look at
+--- package.json
+{ "name": "app", "type": "module", "dependencies": { "pg": "8.23.1", "express": "5.3.0", "some-server": "1.0.0", "some-logger": "1.0.0" } }
+--- src/pool.js
+import { Pool } from 'pg';
+export const pool = new Pool();
+--- src/users.js
+import { pool } from './pool.js';
+export const byName = (name) => pool.query('SELECT * FROM users WHERE name = $1', [name]);
+export const byId = (id) => pool.query(`SELECT * FROM users WHERE id = ${Number(id)}`); //> low | Number(id) | a condition
+const COLUMNS = { id: 'id', name: 'name' };
+export const sorted = (sort) => pool.query(`SELECT * FROM users ORDER BY ${COLUMNS[sort] ?? 'id'}`);
+export const title = (name) => `User ${name}`;
+--- src/orders.js
+import { pool } from './pool.js';
+export const sorted = (sort) => pool.query(`SELECT * FROM orders ORDER BY ${sort}`);
+export class Order {
+  constructor(id) { this.id = id; }
+  items(sort) { return pool.query(`SELECT * FROM items WHERE order_id = $1 ORDER BY ${sort}`, [this.id]); }
+}
+export class Missing extends Error {
+  constructor(name) { super(name); Error.captureStackTrace(this, Missing); }
+  static last(sort) { return pool.query(`SELECT * FROM missing ORDER BY ${sort}`); }
+}
+--- src/app.js
+import util from 'node:util';
+import express from 'express';
+import start from 'some-server';
+import { logger } from 'some-logger';
+import * as users from './users.js';
+import * as orders from './orders.js';
+const app = express();
+start({ users });
+logger.info({ orders }, 'started');
+console.log(orders, util.inspect(orders), util.format('%o', orders), JSON.stringify(orders));
+app.get('/', async (req, res) => {
+  const order = new orders.Order(req.query.id);
+  await orders.sorted('id');
+  await order.items('name');
+  await orders.Missing.last('id');
+  if (!order.id) throw new orders.Missing('order');
+  if (req.query.all) return res.status(200).send(order);
+  res.json(order);
+});
+
+=== an ORM calls nothing that the package added to a model
+--- package.json
+{ "name": "app", "type": "module", "dependencies": { "sequelize": "6.37.7", "@mikro-orm/postgresql": "6.6.1", "koa": "3.1.1" } }
+--- src/models.js
+import { Sequelize, Model, DataTypes } from 'sequelize';
+export const orm = new Sequelize(process.env.DATABASE_URL);
+export class User extends Model {
+  static sorted(by) { return orm.query(`SELECT * FROM users ORDER BY ${by}`); }
+}
+export class Post extends Model {
+  static sorted(by) { return orm.query(`SELECT * FROM posts ORDER BY ${by}`); } //> check | by | ORDER BY
+}
+User.init({ name: DataTypes.STRING }, { sequelize: orm });
+Post.init({ title: DataTypes.STRING }, { sequelize: orm });
+User.hasMany(Post, { as: 'posts' });
+Post.belongsTo(User);
+orm.addModels([User, Post]);
+--- src/items.js
+import { MikroORM } from '@mikro-orm/postgresql';
+export class Item {
+  static sorted(em, by) { return em.getConnection().execute(`SELECT * FROM items ORDER BY ${by}`); }
+}
+export const open = () => MikroORM.init({ entities: [Item] });
+--- src/app.js
+import Koa from 'koa';
+import { User, Post } from './models.js';
+import { Item, open } from './items.js';
+const app = new Koa();
+app.context.Post = Post;
+app.use(async (ctx) => {
+  const orm = await open();
+  ctx.body = [await User.sorted('name'), await Post.sorted('id'), await Item.sorted(orm.em, 'id')];
+});
+
+=== a component that stands as an element gets its values from there
+--- src/app/items/page.jsx
+import { Pool } from 'pg';
+import * as parts from './parts.jsx';
+const pool = new Pool();
+export async function Items({ q }) {
+  const { rows } = await pool.query("SELECT id, name FROM items WHERE name = '" + q + "'"); //> check | q | a value between quotes
+  return <ul>{rows.map((r) => <li key={r.id}>{r.name}</li>)}</ul>;
+}
+async function Total({ of }) {
+  const { rows } = await pool.query(`SELECT count(*) AS n FROM ${of}`);
+  return <b>{rows[0].n}</b>;
+}
+export default async function Page({ searchParams }) {
+  const { q, sort } = await searchParams;
+  if (!q) return Items({ q: 'new' });
+  return <section title={await Total({ of: 'items' })}><Items q={q} /><parts.List sort={sort} /></section>;
+}
+--- src/app/items/parts.jsx
+import { Pool } from 'pg';
+const pool = new Pool();
+export async function List({ sort }) {
+  const { rows } = await pool.query(`SELECT id FROM parts ORDER BY ${sort}`); //> check | sort | ORDER BY
+  return <ol>{rows.map((r) => <li key={r.id} />)}</ol>;
+}
+export const warm = () => List({ sort: 'id' });
+--- src/queries.js
+import { Pool } from 'pg';
+const pool = new Pool();
+export const byName = (name) => pool.query("SELECT id FROM parts WHERE name = '" + name + "'"); //> check | name | a value between quotes
+export const byCity = (city) => pool.query("SELECT id FROM parts WHERE city = '" + city + "'"); //> check | city | a value between quotes
+export const newest = (column) => pool.query(`SELECT id FROM parts ORDER BY ${column} DESC`);
+export const warm = () => [byName('a'), byCity('Seoul')];
+--- src/app/admin/page.jsx
+import { Table, Search } from 'some-table';
+import { byName, byCity, newest } from '../../queries.js';
+export default async function Page() {
+  const { rows } = await newest('id');
+  return <Table rows={rows} load={byName}><Search>{byCity}</Search>{rows.map((r) => <b key={r.id}>{r.id}</b>)}</Table>;
+}
+
+=== AsyncLocalStorage: the queries come from whoever calls run()
+--- src/db.js
+const pool = new (require('pg').Pool)();
+exports.byName = (name) => pool.query("SELECT * FROM users WHERE name = '" + name + "'"); //> check | name | a value between quotes
+exports.newest = (column) => pool.query(`SELECT * FROM users ORDER BY ${column} DESC`); //> low | column | ORDER BY
+--- src/context.js
+const { AsyncLocalStorage } = require('node:async_hooks');
+const { byName } = require('./db');
+const store = new AsyncLocalStorage();
+exports.find = (name) => store.getStore().byName(name);
+exports.open = (next) => store.run({ byName }, next);
+--- src/user.js
+const { AsyncLocalStorage } = require('node:async_hooks');
+const { newest } = require('./db');
+const store = new AsyncLocalStorage();
+exports.open = () => store.run({ newest }, () => store.getStore().newest('id'));
+--- src/warm.js
+const { byName } = require('./db');
+exports.warm = () => byName('admin');
+
 === words that look like an import in a text, a comment or a type
 --- src/items.ts
 import { Pool } from 'pg';
