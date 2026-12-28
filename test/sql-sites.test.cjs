@@ -30,6 +30,113 @@ test('packages whose places are not right yet', async (t) => {
   for (const one of OPEN) await t.test(one.name, { todo: true }, () => hasPlaces(one));
 });
 
+// § is the name of a table that was read back from a table of the app. Where a table or a schema is named it is to be
+// checked, everywhere else to be looked at first.
+const NAMED_TABLE = [
+  'SELECT * FROM § WHERE a = 1',
+  'SELECT * FROM a, § b',
+  'SELECT * FROM a x JOIN b y ON x.id = y.id, § z',
+  'SELECT * FROM a AS x (id), §',
+  'SELECT * FROM (§ a CROSS JOIN b)',
+  'SELECT * FROM (SELECT * FROM a ORDER BY b) x JOIN § y ON true',
+  'DELETE FROM a t USING § s WHERE t.id = s.id',
+  'DELETE FROM ONLY a USING b, § c WHERE a.id = c.id',
+  'MERGE INTO a t USING § s ON t.id = s.id WHEN MATCHED THEN DELETE',
+  'CREATE TABLE p (LIKE § INCLUDING ALL)',
+  'CREATE TABLE p (id int, LIKE §)',
+  'CREATE TABLE p (id int) INHERITS (a, §)',
+  'ALTER TABLE p ATTACH PARTITION § DEFAULT',
+  'ALTER TABLE p DETACH PARTITION § CONCURRENTLY',
+  'ALTER TABLE p NO INHERIT §',
+  'ALTER TABLE p RENAME TO §',
+  'ALTER TABLE p RENAME TO old_§',
+  'ALTER TABLE p SET SCHEMA §',
+  'VACUUM FULL §',
+  'VACUUM (FULL, ANALYZE) a, §',
+  'ANALYZE VERBOSE §',
+  'LOCK § IN EXCLUSIVE MODE',
+  'CLUSTER VERBOSE §',
+  'REINDEX TABLE CONCURRENTLY §',
+  'REFRESH MATERIALIZED VIEW CONCURRENTLY §',
+  'CREATE OR REPLACE TRIGGER t BEFORE INSERT OR UPDATE OF a, b ON § FOR EACH ROW EXECUTE FUNCTION f()',
+  'CREATE CONSTRAINT TRIGGER t AFTER INSERT ON § FOR EACH ROW EXECUTE FUNCTION f()',
+  'DROP POLICY p ON §',
+  'GRANT SELECT ON a, § TO reader',
+  'DROP TABLE IF EXISTS a, § CASCADE',
+  'DROP SCHEMA IF EXISTS a, § CASCADE',
+  'TRUNCATE ONLY a, §',
+  'COPY § (a, b) FROM STDIN',
+  'SET LOCAL search_path = a, §',
+  'ALTER ROLE r SET search_path TO §',
+  'ALTER DATABASE d SET search_path = §, public',
+  'CREATE TABLE a AS SELECT * FROM b ORDER BY c; ANALYZE §',
+  'SELECT * FROM a ORDER BY b LIMIT 1; SET search_path TO §',
+  'SELECT f(§.a)',
+];
+const NAMED_OTHERWISE = [
+  'SELECT a, § FROM t',
+  'SELECT DISTINCT ON (a) b, § FROM t',
+  'SELECT * FROM f(a, §)',
+  'SELECT * FROM t WHERE a LIKE §',
+  'SELECT * FROM t WHERE a = \'§\'',
+  'SELECT * FROM t WHERE a IS NOT DISTINCT FROM §',
+  'SELECT * FROM a JOIN b USING (§)',
+  'SELECT * FROM a, b GROUP BY a, §',
+  'SELECT * FROM a ORDER BY b, §',
+  'SELECT * FROM a ORDER BY b; SELECT * FROM a ORDER BY §',
+  'DELETE FROM a USING b JOIN c USING (§) WHERE true',
+  'DELETE FROM a USING b WHERE a.id = §',
+  'INSERT INTO t (a, §) VALUES (1, 2)',
+  'INSERT INTO t SELECT a FROM b ON CONFLICT (a) DO UPDATE SET c = 1, d = §',
+  'UPDATE tenant SET search_path = §',
+  'UPDATE tenant SET a = 1, search_path = §',
+  'CREATE TABLE t (a int, § text)',
+  'CREATE INDEX i ON t USING § (a)',
+  'CREATE INDEX i ON t (a, §)',
+  'CREATE POLICY p ON t TO §',
+  'ALTER TABLE t RENAME COLUMN a TO §',
+  'ALTER TABLE t ALTER COLUMN a TYPE int USING §',
+  'ALTER ROLE r SET role TO §',
+  'GRANT SELECT (a, §) ON t TO reader',
+  'GRANT SELECT ON t TO §',
+  'COPY t (a, §) FROM STDIN',
+  'VACUUM t (a, §)',
+  'CLUSTER t USING §',
+  'LOCK TABLE a IN § MODE',
+];
+
+test('the name of a table that was read back is known where a table or a schema is named', () => {
+  const levels = (list) => {
+    const { sites } = run(js('a.js', APP, "app.get('/', async (req) => {", "  const { rows: [r] } = await pool.query('SELECT table_name FROM source WHERE id = $1', [req.query.id]);", ...list.map((sql) => `  await pool.query(\`${sql.replace('§', '${r.table_name}')}\`);`), '});'));
+    return list.map((sql, i) => `${sites.filter((s) => s.line === i + 4).map((s) => s.level)} ${sql}`);
+  };
+  assert.deepEqual(levels(NAMED_TABLE), NAMED_TABLE.map((sql) => `check ${sql}`));
+  assert.deepEqual(levels(NAMED_OTHERWISE), NAMED_OTHERWISE.map((sql) => `first ${sql}`));
+});
+
+test('the name of a table that a database function gets stays to be checked when the function names a table with it everywhere', () => {
+  const make = (name, ...lines) => `CREATE FUNCTION ${name}(n text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN ${lines.join('; ')}; END $$;`;
+  const functions = {
+    path: 'functions.sql',
+    text: [
+      make('clear_it', "EXECUTE 'TRUNCATE ' || n"),
+      make('clear_later', 'PERFORM clear_it(n)'),
+      make('sort_by', "EXECUTE 'SELECT * FROM t ORDER BY ' || n"),
+      make('do_both', "EXECUTE 'TRUNCATE ' || n", "EXECUTE 'SELECT * FROM t ORDER BY ' || n"),
+      make('do_both_later', 'PERFORM clear_it(n)', 'PERFORM sort_by(n)'),
+      make('clear_and_sort', "EXECUTE 'TRUNCATE ' || n", 'PERFORM sort_by(n)'),
+      make('last', 'PERFORM clear_and_sort(n)'),
+    ].join('\n'),
+  };
+  const names = [...functions.text.matchAll(/FUNCTION (\w+)/g)].map((m) => m[1]);
+  const call = (value) => {
+    const { sites } = run(functions, js('a.js', APP, "app.get('/', async (req) => {", "  const { rows: [r] } = await pool.query('SELECT table_name FROM source WHERE id = $1', [req.query.id]);", ...names.map((name) => `  await pool.query('SELECT ${name}($1)', [${value}]);`), '});'));
+    return names.map((name, i) => `${sites.filter((s) => s.file === 'a.js' && s.line === i + 4).map((s) => s.level)} ${name}`);
+  };
+  assert.deepEqual(call('r.table_name'), ['check clear_it', 'check clear_later', 'first sort_by', 'first do_both', 'first do_both_later', 'first clear_and_sort', 'first last']);
+  assert.deepEqual(call('req.query.n'), names.map((name) => `first ${name}`));
+});
+
 // § is the place, ¤ another value that the text was put together with.
 const PLACES = {
   'a condition': [

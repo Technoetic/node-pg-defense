@@ -261,6 +261,27 @@ app.get('/', async (req, res) => {
   res.end();
 });
 
+=== names of the catalog that hold the word for a table in their middle
+--- a.js
+%app
+const { text } = require('some-cleaner');
+app.get('/', async (req, res) => {
+  const { rows: [i] } = await pool.query('SELECT indexrelname, relname AS "relName" FROM pg_statio_user_indexes');
+  await pool.query(`REINDEX INDEX ${i.indexrelname}`); //> check | i.indexrelname | a table or schema name
+  await pool.query(`ANALYZE ${i.relName}`); //> check | i.relName | the statement text
+  const { rows: [p] } = await pool.query('SELECT partrelid::regclass::text AS parenttable FROM pg_partitioned_table');
+  await pool.query(`ANALYZE ${p.parenttable}`); //> check | p.parenttable | the statement text
+  const { rows: [c] } = await pool.query("SELECT inhrelid::regclass::text AS subtable FROM pg_inherits WHERE inhparent = 't'::regclass");
+  await pool.query(`DROP TABLE ${c.subtable}`); //> check | c.subtable | a table or schema name
+  const { rows: [x] } = await pool.query(text); //> check | text | the whole statement
+  await pool.query(`ANALYZE ${x.relName}`); //> check | x.relName | the statement text
+  await pool.query(`ANALYZE ${x.parenttable}`); //> first | x.parenttable | the statement text
+  const { rows: [o] } = await pool.query('SELECT parenttable, "relName" FROM own WHERE id = $1', [req.query.id]);
+  await pool.query(`ANALYZE ${o.relName}`); //> check | o.relName | the statement text
+  await pool.query(`ANALYZE ${o.parenttable}`); //> first | o.parenttable | the statement text
+  res.end();
+});
+
 === TypeScript syntax around a value
 --- a.ts
 import express from 'express';
