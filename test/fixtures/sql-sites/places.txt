@@ -145,6 +145,18 @@ app.get('/', async (req, res) => {
   res.end();
 });
 
+=== an operator that is refused when it holds more than the signs of a comparison
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const { a, b, c, d } = req.query;
+  if (/[^<>=!]/.test(a) || /[^a-z<>=!]/i.test(b) || /[^<>=! ]/.test(c) || /[^<>=!-]/.test(d)) return res.end();
+  await pool.query(`SELECT * FROM t WHERE x ${a} $1 AND y ${b} $2`, [1, 2]); //> low | a | an operator in a condition ;; low | b | an operator in a condition
+  await pool.query(`SELECT * FROM t WHERE x ${c} $1 AND y ${d} $2`, [1, 2]); //> first | c | an operator in a condition ;; first | d | an operator in a condition
+  await pool.query(`SELECT * FROM t WHERE x = ${a}`); //> first | a | a condition
+  res.end();
+});
+
 === an operator whose pattern lets other signs or a second word through, and the signs at another place
 --- a.js
 %app
