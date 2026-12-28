@@ -1097,6 +1097,12 @@ app.get('/all', async (req, res) => {
   if (refused(req)) return res.status(400).end();
   res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort}`)); //> first | req.query.id | a condition ;; first | req.query.sort | ORDER BY
 });
+app.get('/one-of-both', async (req, res) => {
+  if (req.query.sort || req.query.dir) await query('sort').isIn(NAMES).run(req);
+  if (req.query.id ?? req.query.n) await Promise.all([query('id').isInt().run(req), query('n').isInt().run(req)]);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY ${req.query.sort} ${req.query.dir} LIMIT ${req.query.n}`)); //> low | req.query.id | a condition ;; low | req.query.sort | ORDER BY ;; first | req.query.dir | ORDER BY ;; first | req.query.n | LIMIT
+});
 app.get('/loop', async (req, res) => {
   for (const chain of [query('sort').isIn(NAMES), query('id').isInt()]) if (req.query.view) await chain.run(req);
   if (refused(req)) return res.status(400).end();
@@ -1199,6 +1205,24 @@ app.get('/optional', async (req, res) => {
   if (refused(req)) return res.status(400).end();
   res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
 });
+app.get('/no-check', async (req, res) => {
+  const check = req.query.view ? checkSort : async () => {};
+  await check(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+app.get('/own-check', async (req, res) => {
+  const check = app.locals.check || checkSort;
+  await check(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
+app.get('/no-check-in-one-of-three', async (req, res) => {
+  const check = !req.query.sort ? async () => {} : req.query.view ? async () => {} : checkSort;
+  await check(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> first | req.query.sort | ORDER BY
+});
 const checkList = async (req, chains) => {
   if (!chains.length) return;
   await Promise.all(chains.map((chain) => chain.run(req)));
@@ -1293,6 +1317,11 @@ app.get('/list', async (req, res) => {
   for (const chain of chains) await chain.run(req);
   if (refused(req)) return res.status(400).end();
   res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+app.get('/both', async (req, res) => {
+  if (req.query.sort || req.query.dir) await Promise.all([query('sort').isIn(NAMES).run(req), query('dir').isIn(['asc', 'desc']).run(req)]);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort} ${req.query.dir}`)); //> low | req.query.sort | ORDER BY ;; low | req.query.dir | ORDER BY
 });
 app.get('/loop', async (req, res) => {
   for (const name of ['sort', 'dir']) if (req.query[name]) await query(name).isAlpha().run(req);
@@ -1414,6 +1443,24 @@ app.get('/all-of-a-table', async (req, res) => {
 app.get('/optional', async (req, res) => {
   const check = req.query.sort ? checkSort : undefined;
   await check?.(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+app.get('/no-check', async (req, res) => {
+  const check = req.query.sort ? checkSort : async () => {};
+  await check(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+app.get('/a-check-or-nothing', async (req, res) => {
+  const check = req.query.sort && checkSort;
+  if (check) await check(req);
+  if (refused(req)) return res.status(400).end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
+});
+app.get('/no-check-in-one-of-three', async (req, res) => {
+  const check = !req.query.sort ? async () => {} : req.query.old ? checkOld : checkSort;
+  await check(req);
   if (refused(req)) return res.status(400).end();
   res.json(await pool.query(`SELECT * FROM t ORDER BY ${req.query.sort}`)); //> low | req.query.sort | ORDER BY
 });
