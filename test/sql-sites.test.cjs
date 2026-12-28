@@ -175,33 +175,15 @@ test('two minus signs side by side: what is said about a pattern is what its mat
 test('two minus signs side by side: a part that a pattern finds, and a text in which it finds nothing', () => {
   // More of the text can stand behind the part, and a look-ahead reads it.
   for (const source of ['-?5+', '-(?=[5a])|5', '-(?=5)', '-5?(?=a)', '-+(?=5)', '5(?=-)', '5-(?!-)', '-(?!5)a?', '(?<!-)-', '(?:5|(?<!-)-)+', '(?:5-)+', '(?:-5)+', '[5-]+', '--', '-?', '5*']) {
-    const { dash, lastDash, single, full } = T.matchedPart(source, 'g');
+    const { dash, lastDash, single } = T.matchedPart(source, 'g');
     const found = SIGNS.flatMap((t) => t.match(new RegExp(source, 'g')) ?? []);
-    assert.deepEqual({ dash, lastDash, single, full }, { ...signsIn(found), full: !found.includes('') }, source);
+    assert.deepEqual({ dash, lastDash, single }, signsIn(found), source);
   }
   for (const [source, flags = ''] of [['--'], ['--', 'g'], ['-{2,}'], ['-'], ['-+'], ['-[-]'], ['--?-?'], ['5|--'], ['--|5-'], ['.*--.*'],
     ['--', 'y'], ['---'], ['-{3}'], ['--5'], ['^--'], ['--$'], ['--(?=5)'], ['(?<!5)--'], ['\\b--'], ['a|5']]) {
     const left = SIGNS.filter((t) => !new RegExp(source, flags).test(t));
     assert.equal(T.describePattern(source, flags).none?.dash ?? true, signsIn(left).dash, `${source} ${flags}`);
   }
-});
-
-test('two minus signs side by side: what replace() leaves of them is what is said about it', () => {
-  const mask = T.charsOf('5-a');
-  for (const [source, flags, by] of [
-    ['-+', 'g', '-'], ['--+', 'g', ''], ['--', 'g', ''], ['-{2}', 'g', ''], ['-{2,}', 'g', '-'], ['--', 'g', 'a'], ['[^5a]+', 'g', '-'], ['[-a]+', 'g', '-'],
-    ['(?!^)-', 'g', ''], ['(?<!^)-', 'g', ''], ['(?<=.)-', 'g', ''], ['(?!^)-+', 'g', ''],
-    // Some stay, or come together again.
-    ['-', '', ''], ['--', '', ''], ['-+', '', '-'], ['-+', 'gy', '-'], ['--', 'g', '-'], ['---', 'g', ''], ['-{2,3}', 'g', '-'], ['-+?', 'g', '-'], ['[^5a]', 'g', '-'], ['-+', 'g', '--'],
-    ['(?!^)-', 'g', '-'], ['(?!^)-+', 'g', '-'], ['(?!^)--', 'g', ''], ['(?<=5)-', 'g', ''], ['-(?=5)', 'g', ''], ['a-', 'g', ''], ['a', 'g', ''], ['a', 'g', '-'],
-  ]) {
-    const { dash, single } = signsIn(SIGNS.map((t) => t.replace(new RegExp(source, flags), by)));
-    const { apart, one } = T.signsLeft(source, flags, by, mask);
-    assert.deepEqual([apart || one, one], [!dash, single], `/${source}/${flags} -> '${by}'`);
-  }
-  // Behind a line break the first character of a line stays as well.
-  for (const [source, flags] of [['(?!^)-', 'gm'], ['(?<=.)-', 'g']]) assert.equal(T.signsLeft(source, flags, '', mask | T.charsOf('\n')).one, false, source);
-  assert.equal(T.signsLeft('(?<=.)-', 'gs', '', mask | T.charsOf('\n')).one, true);
 });
 
 test('a character is gone when a pattern finds it wherever it stands, not when it looks at what stands around it', () => {

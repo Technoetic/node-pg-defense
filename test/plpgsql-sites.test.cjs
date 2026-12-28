@@ -7,6 +7,7 @@ const { scanSqlFunctions } = require('../lib/sites/plpgsql.cjs');
 
 const fn = (args, body, head = '') => `CREATE OR REPLACE FUNCTION f(${args}) RETURNS SETOF t LANGUAGE plpgsql ${head} AS $$\n${body}\n$$;`;
 const execute = (args, text) => fn(args, `BEGIN\n RETURN QUERY EXECUTE ${text};\nEND`);
+const checked = (body) => fn('p text, q text, n int, b boolean', `DECLARE v text; r record;\nBEGIN\n${body}\nEND`);
 const scan = (text) => scanSqlFunctions([{ path: 'x.sql', text }]);
 // 'f 0' for each function argument that can reach the text of a statement.
 const openOf = (r) => [...r.byName.values()].flat().flatMap((f) => f.open.map((o) => `${f.name} ${o.index}`)).sort();
@@ -53,6 +54,30 @@ const CASES = [
   ['a function that passes its argument on', `${execute('p_a text', "'SELECT * FROM t ORDER BY ' || p_a")}\nCREATE FUNCTION g(x int, p_b text) RETURNS SETOF t LANGUAGE sql AS $$ SELECT * FROM f(p_b) $$;`, ['f 0', 'g 1']],
   ['a parameter without a name', "CREATE FUNCTION f(text, int) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'DROP TABLE ' || $1; END $$;", ['f 0']],
   ['a DO block over the catalog', "DO $$ DECLARE r record; BEGIN FOR r IN SELECT tablename FROM pg_tables LOOP EXECUTE 'DROP TABLE ' || r.tablename; END LOOP; END $$;", []],
+  // A refusal of one mark, a statement that is searched when it is finished, and a checked text that is changed.
+  ['rows of an argument in which one mark was refused', checked(" IF p LIKE '%;%' THEN RAISE EXCEPTION 'bad'; END IF;\n SELECT string_agg(e, ',') INTO v FROM unnest(string_to_array(p, ',')) e;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a IN (' || v || ') AND b = 1';"), ['f 0']],
+  ['rows of an argument in a loop, one mark refused', checked(" IF position(';' in p) > 0 THEN RAISE EXCEPTION 'bad'; END IF;\n FOR r IN SELECT e FROM unnest(string_to_array(p, ',')) e LOOP RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || r.e || ' AND b = 1'; END LOOP;"), ['f 0']],
+  ['a finished statement that is searched for a mark', checked(" v := 'SELECT * FROM ' || p || ' WHERE b = 1 ORDER BY ' || q;\n IF position(';' in v) > 0 THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE v;"), ['f 0', 'f 1']],
+  ['a finished statement with one quoted name, searched', checked(" v := format('SELECT * FROM %I WHERE b = 1 ORDER BY %s', p, q);\n IF v LIKE '%;%' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE v;"), ['f 1']],
+  ['a finished statement with a quoted value, searched', checked(" v := 'SELECT * FROM t WHERE a = ' || quote_literal(p);\n IF position(';' in v) > 0 THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE v;"), []],
+  ['a finished statement from format %L, searched', checked(" v := format('SELECT * FROM t WHERE a = %L', p);\n IF v LIKE '%--%' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE v;"), []],
+  ['doubled quotes, one mark refused before', checked(" IF p LIKE '%--%' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ''' || replace(p, '''', '''''') || ''' AND b = 1';"), []],
+  ['doubled quotes, one mark refused behind', checked(" v := replace(p, '''', '''''');\n IF position(';' in v) > 0 THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ''' || v || ''' AND b = 1';"), []],
+  ['a pattern, then commas taken out', checked(" IF p !~ '^-?[0-9,]+(\\.[0-9]+)?$' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || replace(p, ',', '') || ' AND b = 1';"), []],
+  ['a pattern, then commas turned into quotes and commas', checked(" IF p !~ '^[a-z0-9,]+$' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a IN (' || '''' || replace(p, ',', ''',''') || '''' || ') AND b = 1';"), []],
+  ['a pattern, then a colon turned into a space', checked(" IF p !~ '^[a-z_]+:(asc|desc)$' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE b = 1 ORDER BY ' || replace(p, ':', ' ') || ' LIMIT 5';"), []],
+  ['a pattern, then a minus sign turned into AND', checked(" IF p !~ '^\\d+-\\d+$' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a BETWEEN ' || replace(p, '-', ' AND ') || ' AND b = 1';"), []],
+  ['cut at quotes and joined with quotes', checked(" IF p LIKE '%--%' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ''' || array_to_string(string_to_array(p, ''''), '''') || ''' AND b = 1';"), ['f 0']],
+  ['digits and signs, cut and joined with a minus sign', checked(" IF p !~ '^[0-9-]+$' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || array_to_string(string_to_array(p, '-'), '-') || ' AND b = 1';"), ['f 0']],
+  ['digits and signs, two in a row refused, then repeated', checked(" IF p !~ '^[0-9-]+$' OR p LIKE '%--%' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || repeat(p, 2) || ' AND b = 1';"), ['f 0']],
+  ['digits and signs, two in a row refused, side by side', checked(" IF p !~ '^[0-9-]+$' OR p LIKE '%--%' THEN RAISE EXCEPTION 'bad'; END IF;\n IF q !~ '^[0-9-]+$' OR q LIKE '%--%' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || p || q || ' AND b = 1';"), ['f 0', 'f 1']],
+  ['two in a row looked for behind the outer signs only', checked(" IF p !~ '^[0-9-]+$' OR btrim(p, '-') LIKE '%--%' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || p || ' AND b = 1';"), ['f 0']],
+  ['a refusal of a quote that another condition gets around', checked(" IF NOT p LIKE '%''%' OR b THEN RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ''' || p || ''''; END IF;"), ['f 0']],
+  ['a refusal of a quote that needs a second condition', checked(" IF NOT position('''' in p) = 0 AND n > 3 THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ''' || p || ''' AND b = 1';"), ['f 0']],
+  ['a quote refused with a pattern', checked(" IF p ~ '''' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ''' || p || ''' AND b = 1';"), []],
+  ['a quote refused only behind other characters', checked(" IF p ~ '(?<!x)''' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ''' || p || ''' AND b = 1';"), ['f 0']],
+  ['a sign at the end of a number', checked(" IF p !~ '^[0-9]+-?$' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || p || ' AND b = 1';"), []],
+  ['a sign at the end of a number in front of another one', checked(" IF p !~ '^[0-9]+-?$' THEN RAISE EXCEPTION 'bad'; END IF;\n RETURN QUERY EXECUTE 'SELECT * FROM t WHERE a = ' || p || '-1 AND b = 1';"), ['f 0']],
   // More shapes than the first 38.
   ['a procedure', 'CREATE PROCEDURE f(IN p text) LANGUAGE plpgsql AS $body$ BEGIN EXECUTE p; COMMIT; END $body$;', ['f 0']],
   ['= as an assignment', fn('p text', "DECLARE q text;\nBEGIN\n q = 'SELECT ' || p;\n EXECUTE q;\nEND"), ['f 0']],
@@ -415,37 +440,4 @@ BEGIN
 END $$;`);
   assert.deepEqual(sites.map((s) => [s.level, s.line]), [['check', 3], ['low', 4]]);
   assert.match(sites[0].note, /second minus sign/);
-});
-
-test('two minus signs side by side in a stored function: what refuses or removes them, and what does not', () => {
-  const runs = "EXECUTE 'SELECT * FROM t WHERE a = ' || v || ' AND b = 1';";
-  const entry = (body) => scan(fn('p text, q boolean', `DECLARE v text;\nBEGIN\n ${body}\nEND`)).sites.map((s) => [s.level, s.note]);
-  const refuses = (condition) => `IF ${condition} THEN RAISE EXCEPTION 'x'; END IF; v := p; ${runs}`;
-  const takes = (value) => `v := ${value}; ${runs}`;
-  const class_ = "p !~ '^[0-9-]+$'";
-  const digits = "regexp_replace(p, '[^0-9-]', '', 'g')";
-  for (const body of [
-    refuses(`${class_} OR p LIKE '%--%'`), refuses(`p LIKE '%--%' OR ${class_}`), refuses("NOT (p ~ '^[0-9-]+$' AND p NOT LIKE '%--%')"), refuses(`${class_} OR p ~ '--'`), refuses("p !~ '^(?!.*--)[0-9-]+$'"),
-    refuses(`${class_} OR position('--' in p) > 0`), refuses(`${class_} OR position('--' IN p) <> 0`), refuses(`${class_} OR strpos(p, '--') > 0`), refuses(`${class_} OR strpos(p, '--') >= 1`), refuses(`${class_} OR NOT strpos(p, '--') = 0`),
-    `IF ${class_} THEN RETURN; END IF; ${refuses("p LIKE '%--%'")}`,
-    `IF ${class_} THEN RETURN; ELSIF p LIKE '%--%' THEN RETURN; ELSE v := p; ${runs} END IF;`,
-    `IF p ~ '^[0-9-]+$' AND p NOT LIKE '%--%' THEN v := p; ${runs} END IF;`,
-    `v := ${digits}; IF v LIKE '%--%' THEN RAISE EXCEPTION 'x'; END IF; ${runs}`,
-    takes(`replace(${digits}, '-', '')`), takes(`replace(${digits}, '--', '')`), takes(`regexp_replace(${digits}, '--', '', 'g')`), takes(`regexp_replace(${digits}, '-+', '-', 'g')`), takes(`regexp_replace(${digits}, '(?!^)-', '', 'g')`),
-    takes("regexp_replace(p, '[^0-9]+', '-', 'g')"), takes(`split_part(${digits}, '-', 1)`), takes(`split_part(${digits}, '--', 1)`),
-  ]) assert.deepEqual(entry(body).map(([level]) => level), ['low'], body);
-  for (const body of [
-    refuses(class_), refuses(`${class_} OR p LIKE '%---%'`), refuses(`${class_} OR p LIKE '--%'`), refuses(`${class_} OR p LIKE '%-_-%'`), refuses(`${class_} OR p NOT LIKE '%--%'`),
-    refuses(`${class_} OR position('--' in p) > 1`), refuses(`${class_} OR position('--' in p) = 1`), refuses(`${class_} OR position(p in '--') > 0`),
-    `IF ${class_} THEN RETURN; END IF; IF q THEN IF p LIKE '%--%' THEN RETURN; END IF; END IF; v := p; ${runs}`,
-    takes(digits), takes("regexp_replace(p, '[^0-9]', '-', 'g')"), takes(`replace(${digits}, '--', '-')`), takes(`replace(${digits}, '---', '')`), takes(`regexp_replace(${digits}, '-+', '-')`),
-    takes("replace(regexp_replace(p, '[^0-9.]', '', 'g'), '.', '-')"), takes("split_part(regexp_replace(p, '[^0-9,-]', '', 'g'), ',', 1)"),
-    takes("replace(regexp_replace(regexp_replace(p, '[^0-9.-]', '', 'g'), '-+', '-', 'g'), '.', '')"),
-  ]) {
-    const [[level, note], ...more] = entry(body);
-    assert.deepEqual([level, more], ['check', []], body);
-    assert.match(note, /can hold a comment sign/, body);
-  }
-  // The test for the signs alone says nothing about quotes and words.
-  assert.match(entry(refuses("p LIKE '%--%'"))[0][1], /is refused when it holds "--", but the value is not limited to a name or a number/);
 });

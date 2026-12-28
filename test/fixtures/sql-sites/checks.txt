@@ -501,66 +501,136 @@ app.get('/e', async (req, res) => {
   res.end();
 });
 
-=== a text that is cut at its minus signs has none in its parts
---- a.js
-%app
-app.get('/price', async (req, res) => {
-  const [min, max] = String(req.query.price).replace(/[^\d-]/g, '').split('-');
-  res.json(await pool.query(`SELECT * FROM t WHERE a BETWEEN ${min} AND ${max} ORDER BY id`)); //> low | min | a condition ;; low | max | a condition
-});
-app.get('/pages', async (req, res) => {
-  const range = String(req.query.range);
-  if (!/^[\d-]+$/.test(range)) return res.sendStatus(400);
-  const [from, to] = range.split('-');
-  await pool.query(`SELECT * FROM t WHERE a BETWEEN ${from} AND ${to || from} ORDER BY id`); //> low | from | a condition ;; low | to || from | a condition
-  res.json(await pool.query(`SELECT * FROM t
-    WHERE a >= ${from} //> low | from | a condition
-      AND a <= ${range.split(/-+/)[1]} //> low | range.split(...)[1] | a condition
-    ORDER BY id`));
-});
-app.get('/month', async (req, res) => {
-  const { month } = req.query;
-  if (!/^[\d-]{7}$/.test(month)) return res.sendStatus(400);
-  const [y, m] = month.split('-');
-  res.json(await pool.query(`SELECT * FROM t WHERE a = ${y} AND b = ${m} ORDER BY id`)); //> low | y | a condition ;; low | m | a condition
-});
-app.get('/list', async (req, res) => {
-  if (!/^[\d,-]+$/.test(req.query.pages)) return res.sendStatus(400);
-  const parts = req.query.pages.split(',').map((p) => {
-    const [a, b] = p.split('-');
-    return `n BETWEEN ${a} AND ${b}`; //> low | a | a condition ;; low | b | a condition
-  });
-  res.json(await pool.query(`SELECT * FROM t WHERE ${parts.join(' OR ')} ORDER BY n`));
-});
-app.get('/first', async (req, res) => {
-  const day = String(req.query.day).replace(/[^\d-]/g, '');
-  await pool.query(`SELECT * FROM t WHERE a = ${day.split('-')[0]} AND owner = 7`); //> low | day.split("-")[0] | a condition
-  await pool.query(`SELECT * FROM t WHERE a = ${day.split('--')[0]} AND owner = 7`); //> low | day.split("--")[0] | a condition
-  await pool.query(`SELECT * FROM t WHERE a = ${day.split('')[0]} AND owner = 7`); //> low | day.split("")[0] | a condition
-  await pool.query(`SELECT * FROM t WHERE a = ${day.split('-').join('')} AND owner = 7`); //> low | day.split("-").join("") | a condition
-  res.json(await pool.query(`SELECT * FROM t WHERE a = ${day.split('-').filter(Boolean).join('-')} AND owner = 7`)); //> low | day.split("-").filter(Boolean) | a condition
-});
-
-=== a text that is cut at other places keeps its minus signs, and join('-') brings them back
+=== the parts of a checked text, joined again or followed by a minus sign
 --- a.js
 %app
 app.get('/a', async (req, res) => {
-  const [min, max] = String(req.query.price).replace(/[^\d,-]/g, '').split(',');
-  res.json(await pool.query(`SELECT * FROM t WHERE a BETWEEN ${min} AND ${max} ORDER BY id`)); //> first | min | a condition ;; first | max | a condition
+  const n = String(req.query.n);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(n)) return res.end();
+  const [y, m, d] = n.split('-');
+  await pool.query(`SELECT * FROM t WHERE a BETWEEN ${y} AND ${m} AND owner = 7`); //> low | y | a condition ;; low | m | a condition
+  await pool.query(`SELECT * FROM t WHERE a = ${y}-${m}-${d} AND owner = 7`); //> low | y | a condition ;; low | m | a condition ;; low | d | a condition
+  await pool.query(`SELECT * FROM t WHERE a = '${d}-${m}-${y}' AND owner = 7`); //> low | d | a value between quotes ;; low | m | a value between quotes ;; low | y | a value between quotes
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n.split('-').reverse().join('-')} AND owner = 7`)); //> low | n.split("-").reverse() | a condition
 });
 app.get('/b', async (req, res) => {
-  const day = String(req.query.day).replace(/[^\d-]/g, '');
-  await pool.query(`SELECT * FROM t WHERE a = ${day.split('-').join('-')} AND owner = 7`); //> first | day.split("-") | a condition
-  await pool.query(`SELECT * FROM t WHERE a = ${day.split('-').map((x) => x.trim()).join('-')} AND owner = 7`); //> first | day.split("-").map(function) | a condition
-  await pool.query(`SELECT * FROM t WHERE a = ${day.split(/(-)/)[1]} AND owner = 7`); //> first | day.split(...)[1] | a condition
-  await pool.query(`SELECT * FROM t WHERE a = ${day.split('---')[0]} AND owner = 7`); //> first | day.split("---")[0] | a condition
-  res.json(await pool.query(`SELECT * FROM t WHERE a = ${day.split('-', 1)[0]}-${Number(req.query.n)} AND owner = 7`)); //> low | day.split(...)[0] | a condition ;; check | Number(req.query.n) | a condition
+  const n = String(req.query.n);
+  if (!/^\d{1,4}-\d{0,2}$/.test(n)) return res.end();
+  // 5- becomes 5--05
+  const day = [...n.split('-'), '05'].join('-'); //> check | [...] | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${day} AND owner = 7`));
 });
 app.get('/c', async (req, res) => {
-  const { n } = req.query;
-  if (!/^-?\d+$/.test(n)) return res.sendStatus(400);
-  await pool.query(`SELECT * FROM t WHERE a = ${n.split('').join('')} AND owner = 7`); //> low | n.split("").join("") | a condition
-  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n.split('').join('-')} AND owner = 7`)); //> first | n.split("") | a condition
+  const n = String(req.query.n);
+  if (!/^\d+-?$/.test(n)) return res.end();
+  await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`); //> low | n | a condition
+  await pool.query(`SELECT * FROM t WHERE a = ${n} - 1 AND owner = 7`); //> low | n | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n}-1 AND owner = 7`)); //> first | n | a condition
+});
+app.get('/d', async (req, res) => {
+  const n = String(req.query.n);
+  if (!/^\d+-\d+$/.test(n)) return res.end();
+  await pool.query(`SELECT * FROM t WHERE a = ${n}-1 AND owner = 7`); //> low | n | a condition
+  await pool.query(`SELECT * FROM t WHERE a = ${n.slice(0, 3)} AND owner = 7`); //> low | n.slice(...) | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n.slice(0, 3)}-1 AND owner = 7`)); //> first | n.slice(...) | a condition
+});
+app.get('/e', async (req, res) => {
+  const n = String(req.query.n);
+  if (!/^\d+-?,\d+$/.test(n)) return res.end();
+  const [a] = n.split(',');
+  await pool.query(`SELECT * FROM t WHERE a = ${a} AND owner = 7`); //> low | a | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${a}-1 AND owner = 7`)); //> first | a | a condition
+});
+
+=== a text of digits and signs that is refused when it holds two minus signs
+--- a.js
+%app
+app.get('/a', async (req, res) => {
+  const n = String(req.query.n).replace(/[^\d-]/g, '');
+  if (n.includes('--')) return res.end();
+  await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`); //> low | n | a condition
+  await pool.query(`SELECT * FROM t WHERE a = b-${n} AND owner = 7`); //> check | n | a condition
+  await pool.query(`SELECT * FROM t WHERE a = ${n}-1 AND owner = 7`); //> first | n | a condition
+  await pool.query(`SELECT * FROM t WHERE a = ${n.repeat(2)} AND owner = 7`); //> first | n.repeat(2) | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n}${n} AND owner = 7`)); //> first | n | a whole condition
+});
+app.get('/b', async (req, res) => {
+  const n = String(req.query.n).replace(/[^\w-]/g, '');
+  if (/--/.test(n)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t ORDER BY ${n} LIMIT 5`)); //> low | n | ORDER BY
+});
+app.get('/c', async (req, res) => {
+  const n = String(req.query.n).replace(/[^\w-]/g, '');
+  if (!n.startsWith('log_')) return res.end();
+  res.json(await pool.query(`SELECT * FROM ${n} WHERE owner = 7`)); //> first | n | a table or schema name
+});
+app.get('/d', async (req, res) => {
+  const n = String(req.query.n).replace(/[^\d-]/g, '');
+  if (n.indexOf('--') > 0) return res.end(); // passes --5
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> first | n | a condition
+});
+app.get('/e', async (req, res) => {
+  const n = String(req.query.n).replace(/[^\d-]/g, '');
+  if (n.includes('--', 1)) return res.end(); // passes --5
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> first | n | a condition
+});
+
+=== a quote that is looked for in the whole text, or only from a place on
+--- a.js
+%app
+app.get('/a', async (req, res) => {
+  const n = String(req.query.n);
+  if (n.indexOf("'") !== -1) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${n}'`)); //> low | n | a value between quotes
+});
+app.get('/b', async (req, res) => {
+  const n = String(req.query.n);
+  if (n.search(/'/) >= 0) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${n}'`)); //> low | n | a value between quotes
+});
+app.get('/c', async (req, res) => {
+  const n = String(req.query.n);
+  if (n.indexOf("'", 1) !== -1) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${n}'`)); //> first | n | a value between quotes
+});
+app.get('/d', async (req, res) => {
+  const n = String(req.query.n);
+  if (n.includes("'", 1)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a = '${n}'`)); //> first | n | a value between quotes
+});
+
+=== a finished text that is searched for a mark keeps the values in it
+--- a.js
+%app
+app.get('/a', async (req, res) => {
+  const n = String(req.query.n);
+  const m = Number(req.query.m);
+  const sql = `SELECT * FROM t WHERE a = ${m} AND b = ${n}`; //> low | m | a condition ;; first | n | a condition
+  if (sql.includes(';')) return res.end();
+  res.json(await pool.query(sql));
+});
+app.get('/b', async (req, res) => {
+  const n = String(req.query.n).replace(/'/g, "''");
+  const sql = `SELECT * FROM t WHERE a = '${n}'`; //> low | n | a value between quotes
+  if (/;|--/.test(sql)) return res.end();
+  res.json(await pool.query(sql));
+});
+app.get('/c', async (req, res) => {
+  const n = String(req.query.n);
+  const sql = `SELECT * FROM t WHERE a = ${n}`; //> first | n | a condition
+  if (!/^\s*select/i.test(sql)) return res.end();
+  res.json(await pool.query(sql));
+});
+app.get('/d', async (req, res) => {
+  const n = String(req.query.n);
+  const where = `a = ${n}`; //> first | n | a condition
+  if (where.indexOf(';') !== -1) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE ${where}`));
+});
+app.get('/e', async (req, res) => {
+  const list = String(req.query.n).split(',').map((x) => `'${x.replace(/'/g, "''")}'`).join(', '); //> low | x.replace(...) | a value between quotes
+  if (/;|--/.test(list)) return res.end();
+  res.json(await pool.query(`SELECT * FROM t WHERE a IN (${list})`));
 });
 
 === code that refuses two minus signs side by side
@@ -577,7 +647,6 @@ const refuses = {
   g: (n) => !/^(?!.*--)[\d-]+$/.test(n),
   h: (n) => !isCode(n),
   i: (n) => !/^[\d-]+$/.test(n) || /;|--|\s/.test(n),
-  j: (n) => !/^[\d-]+$/.test(n) || ~n.indexOf('--'),
   k: (n) => !/^[\d-]+$/.test(n) || n.lastIndexOf('--') > -1,
 };
 app.get('/', async (req, res) => {
@@ -625,23 +694,19 @@ app.get('/i', async (req, res) => {
   if (refuses.i(n)) return res.end();
   res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> low | n | a condition
 });
-app.get('/j', async (req, res) => {
-  const n = String(req.query.n);
-  if (refuses.j(n)) return res.end();
-  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> low | n | a condition
-});
 app.get('/k', async (req, res) => {
   const n = String(req.query.n);
   if (refuses.k(n)) return res.end();
   res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> low | n | a condition
 });
-// Cleaned first and refused then. A test() reads a list as the text that it becomes in the statement.
+// Cleaned first and refused then.
 app.get('/l', async (req, res) => {
   const n = String(req.query.n).replace(/[^\d-]/g, '');
   if (n.includes('--')) return res.end();
   await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`); //> low | n | a condition
   res.json(await pool.query(`SELECT * FROM t WHERE a = b-${n} AND owner = 7`)); //> check | n | a condition
 });
+// A test() reads a list as the text that it becomes in the statement.
 app.get('/m', async (req, res) => {
   const { n } = req.query;
   if (!/^[\d-]+$/.test(n) || /--/.test(n)) return res.end();
@@ -692,31 +757,6 @@ app.get('/h', async (req, res) => {
   res.json(await pool.query(`SELECT * FROM t WHERE a = ${n} AND owner = 7`)); //> first | n | a condition
 });
 
-=== minus signs that are taken out
---- a.js
-%app
-const numeric = (v) => String(v).replace(/[^\d.-]/g, '');
-app.get('/a', async (req, res) => {
-  const n = numeric(req.query.n);
-  await pool.query(`SELECT * FROM t WHERE a = ${n.replace(/(?!^)-/g, '')} AND owner = 7`); //> low | n.replace(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE b = ${n.replace(/(?<!^)-/g, '')} AND owner = 7`); //> low | n.replace(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE c = ${n.replace(/-+/g, '-')} AND owner = 7`); //> low | n.replace(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE d = ${n.replace(/-{2,}/g, '-')} AND owner = 7`); //> low | n.replace(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE e = ${n.replace(/--+/g, '')} AND owner = 7`); //> low | n.replace(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE f = ${n.replace(/--/g, '')} AND owner = 7`); //> low | n.replace(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE g = ${n.replaceAll('--', '')} AND owner = 7`); //> low | n.replaceAll(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE h = ${String(req.query.n).replace(/\D+/g, '-')} AND owner = 7`); //> low | String(req.query.n).replace(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE i = ${String(req.query.n).replace(/\D+/g, '-').replace(/^-|-$/g, '')} AND owner = 7`); //> low | String(.......).replace(...).replace(...) | a condition
-  res.end();
-});
-app.get('/b', async (req, res) => {
-  const { n } = req.query;
-  if (!/^[\d-]+$/.test(n)) return res.end();
-  await pool.query(`SELECT * FROM t WHERE a = ${n.replace(/-+/g, '-')} AND owner = 7`); //> low | n.replace(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE a = b-${n.replace(/-+/g, '-')} AND owner = 7`); //> check | n.replace(...) | a condition
-  res.end();
-});
-
 === minus signs that stay, or come together again
 --- a.js
 %app
@@ -738,26 +778,24 @@ app.get('/', async (req, res) => {
   res.end();
 });
 
-=== a minus sign at the end of a value, and the text behind it
+=== a text that is cut at other places keeps its minus signs, and join('-') brings them back
 --- a.js
 %app
-app.get('/', async (req, res) => {
-  const n = String(req.query.n).replace(/[^\d-]/g, '');
-  const one = n.replace(/-+/g, '-');
-  await pool.query(`SELECT * FROM t WHERE a = ${one}-1 AND owner = 7`); //> first | one | a condition
-  await pool.query(`SELECT * FROM t WHERE b = ${one}-${Number(req.query.k)} AND owner = 7`); //> first | one | a condition ;; check | Number(req.query.k) | a condition
-  await pool.query(`SELECT * FROM t WHERE c = ${one} - 1 AND owner = 7`); //> low | one | a condition
-  await pool.query(`SELECT * FROM t WHERE d = '${one}-1' AND owner = 7`); //> low | one | a value between quotes
-  await pool.query(`SELECT * FROM t WHERE e = ${n.split('-')[0]}-1 AND owner = 7`); //> low | n.split("-")[0] | a condition
-  await pool.query(`SELECT * FROM t WHERE f = ${one.trim()} AND owner = 7`); //> low | one.trim() | a condition
-  await pool.query(`SELECT * FROM t WHERE g = ${one.padStart(8, '0')} AND owner = 7`); //> low | one.padStart(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE h = ${one.padStart(8, '-')} AND owner = 7`); //> first | one.padStart(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE i = ${one.repeat(2)} AND owner = 7`); //> first | one.repeat(2) | a condition
-  await pool.query(`SELECT * FROM t WHERE j = ${n.charAt(0)} AND owner = 7`); //> low | n.charAt(0) | a condition
-  await pool.query(`SELECT * FROM t WHERE k = ${n.slice(0, 1)} AND owner = 7`); //> low | n.slice(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE l = ${n.slice(0, 2)} AND owner = 7`); //> first | n.slice(...) | a condition
-  await pool.query(`SELECT * FROM t WHERE m IN (${n.charAt(0)}${n.charAt(1)}) AND owner = 7`); //> low | n.charAt(0) | an IN list ;; first | n.charAt(1) | an IN list
-  res.end();
+app.get('/a', async (req, res) => {
+  const [min, max] = String(req.query.price).replace(/[^\d,-]/g, '').split(',');
+  res.json(await pool.query(`SELECT * FROM t WHERE a BETWEEN ${min} AND ${max} ORDER BY id`)); //> first | min | a condition ;; first | max | a condition
+});
+app.get('/b', async (req, res) => {
+  const day = String(req.query.day).replace(/[^\d-]/g, '');
+  await pool.query(`SELECT * FROM t WHERE a = ${day.split('-').join('-')} AND owner = 7`); //> first | day.split("-") | a condition
+  await pool.query(`SELECT * FROM t WHERE a = ${day.split('-').map((x) => x.trim()).join('-')} AND owner = 7`); //> first | day.split("-").map(function) | a condition
+  await pool.query(`SELECT * FROM t WHERE a = ${day.split(/(-)/)[1]} AND owner = 7`); //> first | day.split(...)[1] | a condition
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${day.split('---')[0]} AND owner = 7`)); //> first | day.split("---")[0] | a condition
+});
+app.get('/c', async (req, res) => {
+  const { n } = req.query;
+  if (!/^-?\d+$/.test(n)) return res.sendStatus(400);
+  res.json(await pool.query(`SELECT * FROM t WHERE a = ${n.split('').join('-')} AND owner = 7`)); //> first | n.split("") | a condition
 });
 
 === matches that are joined again
@@ -765,9 +803,7 @@ app.get('/', async (req, res) => {
 %app
 app.get('/', async (req, res) => {
   const n = String(req.query.n);
-  await pool.query(`SELECT * FROM t WHERE a = ${n.match(/-?\d+/g).join('-')} AND owner = 7`); //> first | n.match(...) | a condition
   await pool.query(`SELECT * FROM t WHERE b = ${(n.match(/-(?=[\d.])|\d/g) || []).join('')} AND owner = 7`); //> first | n.match(...) || [...] | a condition
-  await pool.query(`SELECT * FROM t WHERE c = ${n.match(/\d*/g).join('-')} AND owner = 7`); //> first | n.match(...) | a condition
   await pool.query(`SELECT * FROM t WHERE d = ${n.match(/\d+-?/g).join('-')} AND owner = 7`); //> first | n.match(...) | a condition
   await pool.query(`SELECT * FROM t WHERE e = ${n.match(/\d+/g).join('-')} AND owner = 7`); //> low | n.match(...) | a condition
   await pool.query(`SELECT * FROM t WHERE f = ${n.match(/-?\d+/g).join('')} AND owner = 7`); //> low | n.match(...) | a condition
