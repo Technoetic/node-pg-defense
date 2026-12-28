@@ -343,6 +343,35 @@ app.get('/', async (req, res) => {
   res.end();
 });
 
+=== a tag that is called as a function with a list from outside that has a list raw
+--- a.js
+%app
+const { sql } = require('kysely');
+const { load } = require('some-cleaner');
+const template = (list) => Object.assign(list, { raw: list });
+app.post('/', async (req, res) => {
+  const { parts, values } = req.body;
+  await sql`SELECT * FROM t WHERE ${sql(Object.assign(parts, { raw: parts }), ...values)}`.execute(pool); //> first | Object.assign(...) | the whole SQL fragment
+  await sql`SELECT * FROM t WHERE ${sql({ ...req.body.more, raw: [] })}`.execute(pool); //> first | {...} | the whole SQL fragment
+  await sql`SELECT * FROM t WHERE ${sql(template(req.body.where.split('?')), 1)}`.execute(pool); //> first | template(req.body.where.split("?")) | the whole SQL fragment
+  await sql`SELECT * FROM t WHERE ${sql(Object.assign(load(), { raw: [] }))}`.execute(pool); //> check | Object.assign(...) | the whole SQL fragment
+  const own = ['a = ', ` ORDER BY ${req.query.by}`]; //> first | req.query.by | ORDER BY
+  await sql`SELECT * FROM t WHERE ${sql(template(own), 1)}`.execute(pool);
+  res.end();
+});
+
+=== a tag called as a function in a file without a word of SQL, a list with a list raw
+--- order.js
+const { sql } = require('kysely');
+exports.order = (list) => sql(Object.assign(list, { raw: list })); //> check | Object.assign(...) | the whole SQL fragment
+
+=== a tag called as a function in a file without a word of SQL, fixed texts with a list raw
+--- order.js
+const { sql } = require('kysely');
+const template = (list) => Object.assign(list, { raw: list });
+exports.where = (a) => sql(template(['a = ', '']), a);
+exports.order = () => { const list = ['name']; list.raw = list; return sql(list); };
+
 === a tag that is called as a function with fixed texts binds the values behind them
 --- a.js
 %app

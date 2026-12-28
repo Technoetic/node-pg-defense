@@ -1659,6 +1659,21 @@ app.post('/', async (req, res) => {
   res.end();
 });
 
+=== a list whose length is not known is copied into an object, and a list that has itself as a property
+--- a.js
+%app
+app.get('/', async (req, res) => {
+  const o = { ...String(req.query.a).split(',') };
+  for (const x of Object.values(o)) await pool.query(`SELECT * FROM t ORDER BY ${x}`); //> first | x | ORDER BY
+  const p = Object.assign({ sort: 'id' }, String(req.query.b).split(','));
+  await pool.query(`SELECT * FROM t ORDER BY ${p[1]}`); //> first | p[1] | ORDER BY
+  await pool.query(`SELECT * FROM t ORDER BY ${p.sort}`);
+  const list = ['name', 'price'];
+  list.raw = list;
+  await pool.query(`SELECT ${list.map((x) => `t.${x}`).join(', ')} FROM t ORDER BY ${list[0]}`);
+  res.end();
+});
+
 === a map and an object from the pairs of defaults and of a request
 --- a.js
 %app
