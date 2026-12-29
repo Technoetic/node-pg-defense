@@ -1734,9 +1734,16 @@ function classifySshKex(output) {
     hasSntrup761: names.includes('sntrup761x25519-sha512@openssh.com'),
   };
 }
+
+// Windows looks for a program in the current folder first, and that is often the project. An ssh.exe or
+// openssl.exe that lies there must not be started in the place of the installed one.
+function runProgram(file, args, options) {
+  return spawnSync(file, args, { ...options, cwd: __dirname });
+}
+
 function probeSshKex() {
   try {
-    const res = spawnSync('ssh', ['-Q', 'kex'], { encoding: 'utf8', timeout: 10_000 });
+    const res = runProgram('ssh', ['-Q', 'kex'], { encoding: 'utf8', timeout: 10_000 });
     if (res.error || typeof res.stdout !== 'string' || res.status !== 0) {
       return { available: false, reason: 'ssh-unavailable' };
     }
@@ -1760,7 +1767,7 @@ function findOpensslBinary(explicitPath) {
     if (!st.isFile()) {
       throw safeError('Specified --openssl path is not a regular file');
     }
-    const probe = spawnSync(explicitPath, ['version'], {
+    const probe = runProgram(explicitPath, ['version'], {
       encoding: 'utf8',
       windowsHide: true,
       shell: false,
@@ -1779,7 +1786,7 @@ function findOpensslBinary(explicitPath) {
     );
   }
   for (const bin of candidates) {
-    const probe = spawnSync(bin, ['version'], {
+    const probe = runProgram(bin, ['version'], {
       encoding: 'utf8',
       windowsHide: true,
       shell: false,
@@ -1967,7 +1974,7 @@ function runPqcCertificateLoopback(opensslBin, tmpDir) {
   const keyPath = path.join(tmpDir, 'pqc-server.key');
   const csrPath = path.join(tmpDir, 'pqc-server.csr');
   const certPath = path.join(tmpDir, 'pqc-server.crt');
-  const openssl = (...args) => spawnSync(opensslBin, args, {
+  const openssl = (...args) => runProgram(opensslBin, args, {
     encoding: 'utf8', windowsHide: true, shell: false, timeout: 20000,
   });
   const genKey = openssl('genpkey', '-algorithm', 'ML-DSA-65', '-out', keyPath);
@@ -2050,11 +2057,11 @@ async function runLoopbackTlsVerification(explicitOpenssl) {
       reason: 'openssl_cli_unavailable',
     };
   }
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-pqc-tls-'));
+  const tmpDir = fs.mkdtempSync(path.resolve(os.tmpdir(), 'npd-pqc-tls-'));
   try {
     const keyPath = path.join(tmpDir, 'server.key');
     const certPath = path.join(tmpDir, 'server.crt');
-    const gen = spawnSync(
+    const gen = runProgram(
       opensslBin,
       [
         'req',
@@ -2153,7 +2160,7 @@ async function runLoopbackTlsVerification(explicitOpenssl) {
     // RFC 9881 native ML-DSA-65 X.509 certificate + X25519MLKEM768 + RFC 9266 tls-exporter + UTA MTU diagnostics.
     const mldsaKeyPath = path.join(tmpDir, 'mldsa65.key');
     const mldsaCertPath = path.join(tmpDir, 'mldsa65.crt');
-    const mldsaGen = spawnSync(
+    const mldsaGen = runProgram(
       opensslBin,
       [
         'req',
