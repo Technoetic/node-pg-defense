@@ -155,6 +155,21 @@ test('an ignore file that a sparse checkout left out is still used when its obje
   assert.equal('gitIgnoreRulesNotUsed' in report.overview, false);
 });
 
+test('an ignore file that is listed behind a link is not looked for, as Git does not go through a link either', { skip }, (t) => {
+  const { base, root } = project(t);
+  git(root, 'init', '-q');
+  for (const rel of ['linked/.gitignore', 'linked/deep/.gitignore']) {
+    git(root, 'update-index', '--add', '--cacheinfo', `100644,${'1'.repeat(40)},${rel}`);
+    git(root, 'update-index', '--skip-worktree', rel);
+  }
+  fs.mkdirSync(path.join(base, 'elsewhere/deep'), { recursive: true });
+  fs.symlinkSync(path.join(base, 'elsewhere'), path.join(root, 'linked'), 'junction');
+  calls.length = 0;
+  const report = runDefense('check', root);
+  assert.equal('gitIgnoreRulesNotUsed' in report.overview, false);
+  assert.deepEqual(calls.map(({ args }) => args[args.indexOf('-C') + 2]), ['rev-parse', 'ls-files']);
+});
+
 test('a folder of a sparse index whose tree is missing does not shorten the list without a word', { skip }, (t) => {
   const { root } = project(t, { 'other/b.js': SOURCE });
   const person = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false'];
