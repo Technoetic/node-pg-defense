@@ -86,6 +86,16 @@ CodeQL also finds other kinds of vulnerabilities than SQL injection. Use both. T
 
 ## Install the plugin
 
+Run the line for your program only. It registers the plugin and edits no application.
+
+```sh
+node scripts/install.cjs --host claude --no-apply
+node scripts/install.cjs --host codex --no-apply
+node scripts/install.cjs --host agy --no-apply
+```
+
+To edit the queries of an application as well, give its folder with `--project` in place of `--no-apply`. With both options the installer registers the plugin and only shows what it would edit.
+
 > [!IMPORTANT]
 > These commands register the plugin and then **edit the application** given with `--project`. Commit your work first.
 
@@ -95,7 +105,7 @@ node scripts/install.cjs --host codex --project "../my-service"
 node scripts/install.cjs --host agy --project "../my-service"
 ```
 
-Run the line for your program only. To register the plugin without editing an application, put `--no-apply` in place of `--project`. With `--start-agent` the agent starts in the application folder when the registration is done. Claude Code and Codex keep reading the registered plugin folder, so do not delete or move it. Upgrading, checking the installed version and removing are described in [Upgrade and remove](docs/upgrade.md) (Korean, with commands).
+With `--start-agent` added here the agent starts in the application folder when the registration is done. Claude Code and Codex keep reading the registered plugin folder, so do not delete or move it. Upgrading, checking the installed version and removing are described in [Upgrade and remove](docs/upgrade.md) (Korean, with commands).
 
 After that, ask in the application folder.
 

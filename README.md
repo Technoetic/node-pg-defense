@@ -1,5 +1,7 @@
 # Node PG Defense
 
+**English:** This offline tool reads a Node.js and PostgreSQL application and lists the places where a value can change an SQL statement. [Read this page in English](README.en.md).
+
 <p>
   <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.34.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
@@ -123,6 +125,16 @@ CodeQL은 SQL 말고 다른 종류의 취약점도 찾습니다. 함께 쓰세�
 
 ## 플러그인 설치
 
+쓰는 프로그램에 맞는 한 줄만 실행하세요. 플러그인을 등록할 뿐이고 앱은 고치지 않습니다.
+
+```sh
+node scripts/install.cjs --host claude --no-apply
+node scripts/install.cjs --host codex --no-apply
+node scripts/install.cjs --host agy --no-apply
+```
+
+등록하면서 앱의 쿼리도 고치려면 `--no-apply` 대신 `--project`로 앱 폴더를 적습니다. 둘을 함께 적으면 등록하고, 앱에서 고칠 곳은 보여 주기만 합니다.
+
 > [!IMPORTANT]
 > 아래 명령은 플러그인을 등록하고, 이어서 `--project`로 고른 앱을 **자동으로 고칩니다**. 앱의 변경을 먼저 커밋하세요.
 
@@ -132,7 +144,7 @@ node scripts/install.cjs --host codex --project "../my-service"
 node scripts/install.cjs --host agy --project "../my-service"
 ```
 
-쓰는 프로그램에 맞는 한 줄만 실행하세요. 앱을 고치지 않고 등록만 하려면 `--project` 대신 `--no-apply`를 붙입니다. `--start-agent`를 붙이면 등록이 끝난 뒤 앱 폴더에서 에이전트가 바로 시작합니다. Claude Code와 Codex는 등록한 플러그인 폴더를 계속 읽으므로 그 폴더를 지우거나 옮기지 마세요. 새 판으로 올리기, 설치된 판 확인, 지우기는 [올리기와 지우기](docs/upgrade.md)에 있습니다.
+여기에 `--start-agent`를 붙이면 등록이 끝난 뒤 앱 폴더에서 에이전트가 바로 시작합니다. Claude Code와 Codex는 등록한 플러그인 폴더를 계속 읽으므로 그 폴더를 지우거나 옮기지 마세요. 새 판으로 올리기, 설치된 판 확인, 지우기는 [올리기와 지우기](docs/upgrade.md)에 있습니다.
 
 설치한 뒤에는 앱 폴더에서 아래 이름으로 부탁합니다. 예: “이 프로젝트에서 SQL 인젝션이 있는 곳을 찾아 줘. 고치지는 말고 근거와 함께 알려 줘.” Haiku 5.5는 v0.31.0으로 재 본 네 번 모두 스킬을 스스로 부르지 않았으므로, 작은 모델에서 쓰려면 이름을 함께 적으세요.
 
