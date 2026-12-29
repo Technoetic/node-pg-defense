@@ -36,6 +36,8 @@ node scripts/pg-defense.cjs restore --project "../my-service"
 
 v0.34.0 이하로 고친 것을 되돌릴 때는 `--own-history`를 붙입니다. 그때의 수정 기록에는 어느 폴더에서 만들었는지가 적혀 있지 않습니다. 이 폴더에서 `apply`를 직접 실행했을 때만 붙이세요. 남에게 받은 프로젝트에 `.node-pg-defense/`가 들어 있었다면 붙이지 마세요.
 
+프로젝트를 복사하거나 다른 디스크로 옮긴 뒤에는 그 전에 고친 것을 `restore`로 되돌리지 못합니다. 그때는 [손으로 되돌립니다](#앱의-코드를-고치다가-멈췄을-때). 같은 디스크 안에서 옮겼으면 그대로 되돌릴 수 있습니다.
+
 ## 호스트별 명령
 
 | 하려는 일 | Antigravity CLI | Claude Code | Codex |
