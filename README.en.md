@@ -6,7 +6,7 @@
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT license"></a>
 </div>
 
-Reads the code of an application that uses Node.js and PostgreSQL and points to places worth a review for SQL injection and database security. It works as a plugin for Claude Code, Codex and Antigravity, or as one command. It needs no packages and opens no network or database connection while it checks.
+Reads the code of an application that uses Node.js and PostgreSQL and points to places worth a review for SQL injection and database security. It works as a plugin for Claude Code, Codex and Antigravity, or as one command. It needs no packages and opens no network or database connection while it checks ([one exception on Windows](SECURITY.md#known-limits)).
 
 [한국어](README.md) · [Quick start](#start) · [How much does it find?](#measured) · [Install the plugin](#install) · [Commands](#commands) · [Documents](#docs)
 

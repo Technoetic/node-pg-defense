@@ -8,7 +8,7 @@
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </p>
 
-Node.js와 PostgreSQL을 쓰는 앱의 코드를 읽어 SQL 인젝션과 데이터베이스 보안에서 살펴볼 곳을 알려 주는 오프라인 도구입니다. Claude Code, Codex, Antigravity의 플러그인이나 명령 한 줄로 쓰며, 외부 패키지 설치와 네트워크·DB 연결 없이 동작합니다.
+Node.js와 PostgreSQL을 쓰는 앱의 코드를 읽어 SQL 인젝션과 데이터베이스 보안에서 살펴볼 곳을 알려 주는 오프라인 도구입니다. Claude Code, Codex, Antigravity의 플러그인이나 명령 한 줄로 쓰며, 외부 패키지 설치와 네트워크·DB 연결 없이 동작합니다([Windows에서 예외 하나](docs/scope.md)).
 
 <!-- md-viz:start:example -->
 <picture>

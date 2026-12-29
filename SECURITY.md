@@ -6,12 +6,12 @@ What the tool protects, which version gets fixes, how to report a hole, and what
 
 You may run the tool on a project that somebody else wrote. For every project folder:
 
-- `check` changes no file, runs no code of the project and opens no connection to a database or to another computer.
+- `check` changes no file, runs no code of the project and opens no connection to a database or to another computer. One exception, on Windows: a `.git` that came with the project can lead Git to a file on another computer. Windows then connects to that computer and may sign you in there. [What to do](#known-limits).
 - `apply` and `restore` write only inside the folder that you name. `apply` keeps a copy of every file before it changes the file, and both stop before the first write when a file is not the one they expect. They use no change history that came with the project.
 - A rule that finds a password or a key prints the file and the line, not the value. The list of SQL places can print a short text of the source: [What a report shows](#what-a-report-shows) says which.
 - A file that was made to hold up `check` meets a limit. The cases that still take long are named under [Known limits](#known-limits).
 
-A way around one of these is a vulnerability, and so is an automatic edit that changes what the code means. A warning that is missing or wrong is an ordinary fault: please write a [public issue](https://github.com/Technoetic/node-pg-defense/issues).
+A way around one of these that is not named under [Known limits](#known-limits) is a vulnerability, and so is an automatic edit that changes what the code means. A warning that is missing or wrong is an ordinary fault: please write a [public issue](https://github.com/Technoetic/node-pg-defense/issues).
 
 ## Which version gets fixes
 
@@ -49,7 +49,7 @@ GitHub locks the files and the tag of a published release (every release since v
 
 ### What `check` reads
 
-`check` reads UTF-8 text files inside the package folder that you name. It never runs code of that package, never loads its `node_modules`, and never opens a database or network connection.
+`check` reads UTF-8 text files inside the package folder that you name. It never runs code of that package and never loads its `node_modules`. It opens no database or network connection; the one exception, on Windows, is named under [Known limits](#known-limits).
 
 These modules read files, apply the rules and write the report: `lib/workspace.cjs`, `lib/controls.cjs`, `lib/unicode.cjs`, `lib/js-scan.cjs`, `lib/js-parse.cjs`, `lib/sql-scan.cjs`, `lib/config-scan.cjs`, `lib/advisories.cjs`, `lib/pqc-scan.cjs`, `lib/tls-groups.cjs`, `lib/contracts.cjs`, `lib/evidence-triangulation.cjs`, `lib/warning-kind.cjs`, `lib/report-text.cjs`, `lib/sarif.cjs`.
 
@@ -75,6 +75,8 @@ Git also reads the configuration that lies in the project folder, and that can c
 - `safe.bareRepository=explicit`: no configuration from a repository that lies in the project as ordinary files.
 
 When the project folder, or one above it, is itself such a repository, Git is not started. When Git lacks an object that the list needs, `check` lists the files without Git. In both cases the report says that the ignore rules of Git were not used. `lib/workspace.cjs` holds this part.
+
+Git has no setting against one more way: it opens the files that `.git` names, and on Windows such a file can lie on another computer ([Known limits](#known-limits)).
 
 ### The list of SQL places
 
@@ -145,6 +147,7 @@ When the parse that checks a planned edit stops at a limit or at the stack, the 
 
 These are known and not repaired:
 
+- **A `.git` that came with the project, on Windows.** A `.git` folder or `.git` file from somebody else, for example out of an archive, can name a file on another computer (`//computer/share`). The commands that read a project start Git, and Git opens that file. Windows then connects to that computer and may sign you in there. Check a copy from which every `.git`, also in subfolders, was deleted. A project that you cloned yourself is not concerned: there your own Git made `.git`.
 - **Several parses of one file.** One run parses a JavaScript file up to ten times: as a module and as a script, for the JS security scanner, the PQC scanner, the comment stripper, the codemod analysis and its replay. The time for one file is a multiple of one parse.
 - **Module or script.** The scanner reads every JavaScript file as a module first, and as a script only when the module reading has a syntax error. The codemod analysis does the same except for `.cjs` files (script only) and `.mjs` files (module only), whatever the `"type"` of the package is. A file written so that both readings parse and differ is judged by its module reading, also where Node.js runs it as a script.
 - **Near the edge of the stack.** The scanner, the comment stripper behind the catalogue markers and the codemod analysis parse a file separately, and one parse can fail where another succeeds. When only the comment stripper fails, the markers of that file come from the linear comment stripper without a note.
