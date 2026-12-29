@@ -538,7 +538,7 @@ test('a run that is refused names the lock file and what stands in it', (t) => {
 test('the printed steps after a killed apply keep an older, finished change set', (t) => {
   const steps = nextLegalStepsFor('LOCK_PRESENT').join(' ');
   assert.match(steps, /Only after it has ended, delete .*writer\.lock and nothing else.* run the command that was stopped again/);
-  assert.match(steps, /After apply: run .* apply .* again\. Run restore only if apply then reports an unfinished change set/);
+  assert.match(steps, /After apply: run .* apply .* again\. Run restore only if apply then stops with "An unfinished change set needs restore"/);
   const all = ['src/a.js', 'src/b.js', 'src/c.js'];
   // Stopped before there is a journal, in the middle, and at the last file.
   for (const stop of [0, 1, 2]) {
@@ -596,6 +596,7 @@ test('a folder that only has the name of the change history is not used', (t) =>
   refused((dir) => write(dir, { 'notes.txt': 'not ours' }));
   refused((dir) => write(dir, { '.gitignore': marker.replace('*', '#') }));
   refused((dir) => write(dir, { '.gitignore': marker + '!keep\n' }));
+  refused((dir) => write(dir, { '.gitignore': (marker + '!keep\n').replaceAll('\n', '\r\n') }));
   // A short marker is completed only where it is the beginning of ours and stands alone.
   refused((dir) => write(dir, { '.gitignore': '*\n' }));
   refused((dir) => write(dir, { '.gitignore': '', 'notes.txt': 'not ours' }));
@@ -988,10 +989,13 @@ test('a change history written by an earlier release is still restored', (t) => 
   const olderFormat = (id) => {
     const data = readJournal(root, id);
     for (const f of data.files) delete f.temp;
+    delete data.folderNumber;
     writeJournal(root, id, data);
   };
+  // Such a journal does not say where it was made, so the user has to say that it is an own one.
+  const ownHistory = true;
   olderFormat(atomicApply(root, edits(...all)));
-  assert.equal(restoreLatest(root).count, 2);
+  assert.equal(restoreLatest(root, { ownHistory }).count, 2);
   assert.deepEqual(texts(root, ...all), Object.values(olds(...all)));
 
   stopByForce(root, 2, 'atomicApply', edits(...all));
@@ -1003,7 +1007,7 @@ test('a change history written by an earlier release is still restored', (t) => 
     'src/.pg-defense-copy.tmp': 'new src/b.js',
   };
   write(root, others);
-  assert.deepEqual(restoreLatest(root).removedTemporaryFiles, ['src/' + name]);
+  assert.deepEqual(restoreLatest(root, { ownHistory }).removedTemporaryFiles, ['src/' + name]);
   assert.deepEqual(texts(root, ...all), Object.values(olds(...all)));
   assert.deepEqual(texts(root, ...Object.keys(others)), Object.values(others));
 });

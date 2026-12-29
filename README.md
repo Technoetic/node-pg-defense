@@ -1,12 +1,14 @@
 # Node PG Defense
 
+**English:** This offline tool reads a Node.js and PostgreSQL application and lists the places where a value can change an SQL statement. [Read this page in English](README.en.md).
+
 <p>
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.34.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.1"><img src="docs/art/badge-release.svg" alt="릴리스 v0.34.1"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </p>
 
-Node.js와 PostgreSQL을 쓰는 앱의 코드를 읽어 SQL 인젝션과 데이터베이스 보안에서 살펴볼 곳을 알려 주는 오프라인 도구입니다. Claude Code, Codex, Antigravity의 플러그인이나 명령 한 줄로 쓰며, 외부 패키지 설치와 네트워크·DB 연결 없이 동작합니다.
+Node.js와 PostgreSQL을 쓰는 앱의 코드를 읽어 SQL 인젝션과 데이터베이스 보안에서 살펴볼 곳을 알려 주는 오프라인 도구입니다. Claude Code, Codex, Antigravity의 플러그인이나 명령 한 줄로 쓰며, 외부 패키지 설치와 네트워크·DB 연결 없이 동작합니다([Windows에서 예외 하나](docs/scope.md)).
 
 <!-- md-viz:start:example -->
 <picture>
@@ -23,11 +25,11 @@ Node.js와 PostgreSQL을 쓰는 앱의 코드를 읽어 SQL 인젝션과 데이�
 
 Node.js 22.16.0 이상과 Git이 필요합니다. `../my-service`를 앱의 `package.json`이 있는 폴더로 바꾸세요. `check`는 아무 파일도 바꾸지 않습니다.
 
-1. 저장소의 v0.34.0 태그를 내려받고 폴더로 이동합니다.
+1. 저장소의 v0.34.1 태그를 내려받고 폴더로 이동합니다.
 2. 대상 앱에 `check`를 실행해 경고와 자동 수정 후보를 확인합니다.
 
 ```sh
-git clone --branch v0.34.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.34.1 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 node scripts/pg-defense.cjs check --project "../my-service"
 ```
@@ -35,7 +37,7 @@ node scripts/pg-defense.cjs check --project "../my-service"
 위 그림의 작은 예제 앱을 검사하면 아래 보고서가 나옵니다(보고서 문장은 영어).
 
 ```text
-node-pg-defense 0.34.0 check | pg
+node-pg-defense 0.34.1 check | pg
 Read 4 files: 3 JavaScript, 1 settings, manifests and lock files.
 SQL text was followed through the functions and files of this package, but not into installed packages or other packages of the repository.
 
@@ -89,7 +91,7 @@ Credentials and connection (1)
 
 ## 얼마나 찾나
 
-취약한 코드 60건과 안전한 코드 60건을 새로 만들고, 공격이 통하는지 PostgreSQL에서 실행해 확인했습니다. 이 도구의 분석기를 다 만들 때까지 열지 않고 두었다가 한 번만 쟀습니다. 그 뒤 공개 전 검토에서 나온 결함을 고치고 되풀이해도 사례마다 판정이 같았습니다.
+취약한 코드 60건과 안전한 코드 60건은 이 도구를 만드는 데 참여하지 않은 AI 에이전트 네 개가 썼습니다. 공격이 통하는지는 PostgreSQL에서 실행해 확인했습니다. 이 도구의 분석기를 다 만들 때까지 열지 않고 두었다가 한 번만 쟀습니다. 그 뒤 공개 전 검토에서 나온 결함을 고치고 되풀이해도 사례마다 판정이 같았습니다.
 
 <!-- md-viz:start:benchmark -->
 <picture>
@@ -110,6 +112,8 @@ Credentials and connection (1)
 </details>
 <!-- md-viz:end:benchmark -->
 
+v0.34.1의 판정은 120건 모두 v0.34.0과 같습니다. 사례와 정답(`measured.json`), 도구마다의 판정(`measured-results.json`)은 [`test/fixtures/detection/`](test/fixtures/detection/README.md#the-measured-cases)에 공개했습니다. 아래에 나오는 큰 앱과 거기에 심은 자리의 목록, 에이전트 세션의 기록은 공개하지 않았습니다.
+
 - **강한 곳.** TypeScript의 취약 25건 중 24건을 찾았습니다. Prisma, TypeORM, Drizzle, Kysely, postgres.js의 취약 15건은 모두 찾았고, CodeQL은 여기서 하나도 찾지 못했습니다.
 - **약한 곳.** 위의 사례는 짧은 코드입니다. 큰 앱에서는 더 많이 틀립니다. 소스 파일이 1,269개인 앱에 심은 24곳 중 18곳을 먼저 볼 곳으로, 5곳을 확인할 곳으로 알렸고, 1곳은 그 줄이 아니라 값이 거쳐 가는 도우미 함수의 줄을 알렸습니다. 안전한 자리 12곳 중 2곳에도 경고했습니다. 공개된 취약점 10건 중 9건의 자리가 목록에 나왔지만, 그 가운데 7건은 경고가 아니라 "확인할 곳"이었습니다.
 - **그 큰 앱에서 큰 모델에는 도움이 거의 없었고, 스킬 이름을 적어 부탁한 작은 모델에는 도움이 됐습니다.** v0.34.0의 공개 전 판으로 재니, 24곳 가운데 Opus 5.6은 플러그인 없이 22곳, 있을 때 22~23곳을 찾았습니다. Haiku 5.5는 없을 때 14~15곳, 스킬 이름을 적어 부탁했을 때 18~20곳을 찾았습니다. 인젝션이 16곳인 작은 앱에서는 두 모델 모두 플러그인 없이도 16곳을 다 막았습니다(v0.31.0으로 잰 값).
@@ -121,6 +125,16 @@ CodeQL은 SQL 말고 다른 종류의 취약점도 찾습니다. 함께 쓰세�
 
 ## 플러그인 설치
 
+쓰는 프로그램에 맞는 한 줄만 실행하세요. 플러그인을 등록할 뿐이고 앱은 고치지 않습니다.
+
+```sh
+node scripts/install.cjs --host claude --no-apply
+node scripts/install.cjs --host codex --no-apply
+node scripts/install.cjs --host agy --no-apply
+```
+
+등록하면서 앱의 쿼리도 고치려면 `--no-apply` 대신 `--project`로 앱 폴더를 적습니다. 둘을 함께 적으면 등록하고, 앱에서 고칠 곳은 보여 주기만 합니다.
+
 > [!IMPORTANT]
 > 아래 명령은 플러그인을 등록하고, 이어서 `--project`로 고른 앱을 **자동으로 고칩니다**. 앱의 변경을 먼저 커밋하세요.
 
@@ -130,7 +144,7 @@ node scripts/install.cjs --host codex --project "../my-service"
 node scripts/install.cjs --host agy --project "../my-service"
 ```
 
-쓰는 프로그램에 맞는 한 줄만 실행하세요. 앱을 고치지 않고 등록만 하려면 `--project` 대신 `--no-apply`를 붙입니다. `--start-agent`를 붙이면 등록이 끝난 뒤 앱 폴더에서 에이전트가 바로 시작합니다. Claude Code와 Codex는 등록한 플러그인 폴더를 계속 읽으므로 그 폴더를 지우거나 옮기지 마세요. 새 판으로 올리기, 설치된 판 확인, 지우기는 [올리기와 지우기](docs/upgrade.md)에 있습니다.
+여기에 `--start-agent`를 붙이면 등록이 끝난 뒤 앱 폴더에서 에이전트가 바로 시작합니다. Claude Code와 Codex는 등록한 플러그인 폴더를 계속 읽으므로 그 폴더를 지우거나 옮기지 마세요. 새 판으로 올리기, 설치된 판 확인, 지우기는 [올리기와 지우기](docs/upgrade.md)에 있습니다.
 
 설치한 뒤에는 앱 폴더에서 아래 이름으로 부탁합니다. 예: “이 프로젝트에서 SQL 인젝션이 있는 곳을 찾아 줘. 고치지는 말고 근거와 함께 알려 줘.” Haiku 5.5는 v0.31.0으로 재 본 네 번 모두 스킬을 스스로 부르지 않았으므로, 작은 모델에서 쓰려면 이름을 함께 적으세요.
 
@@ -158,7 +172,7 @@ flowchart TD
 | --- | --- |
 | `check` | 검사하고 보고합니다. 아무것도 바꾸지 않습니다. |
 | `apply` | 자동 수정을 적용합니다. 원본은 앱의 `.node-pg-defense/`에 보관합니다. 읽기 전용이거나 하드 링크가 있는 파일은 건드리지 않고 이름을 알립니다. |
-| `restore` | 마지막 `apply`를 되돌립니다. 그 뒤에 고친 파일이 하나라도 있으면 그 이름을 모두 알리고 아무 파일도 바꾸지 않습니다. |
+| `restore` | 마지막 `apply`를 되돌립니다. 그 뒤에 고친 파일이 하나라도 있으면 그 이름을 모두 알리고 아무 파일도 바꾸지 않습니다. v0.34.0 이하로 고친 것을 되돌릴 때는 `--own-history`를 붙입니다. 프로젝트를 복사하거나 다른 디스크로 옮긴 뒤에는 그 전에 고친 것을 되돌리지 못합니다([자세히](docs/upgrade.md#코드를-고치기-전에-커밋하세요)). |
 | `diff` | `check --json` 보고서 두 개를 견줍니다. |
 
 ```sh
@@ -179,7 +193,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json
 
 | 옵션 | 종료 코드 | 언제 |
 | --- | ---: | --- |
-| `--fail-on-incomplete` | 3 | 고른 파일 가운데 건너뛰거나 분석하지 못한 것이 있을 때. TypeScript 파일이나 `pnpm-lock.yaml`, `yarn.lock`이 있으면 늘 여기에 걸립니다. |
+| `--fail-on-incomplete` | 3 | 고른 파일 가운데 건너뛰거나 분석하지 못한 것이 있을 때. TypeScript 파일이나 `pnpm-lock.yaml`, `yarn.lock`이 있으면 늘 여기에 걸립니다. 이름이 `build`, `out`, `target`, `vendor` 등인 폴더는 Git이 추적해도 읽지 않는데, 그런 폴더에는 걸리지 않습니다. 보고서의 `Not read` 줄에서 확인하세요([읽지 않는 파일](docs/scope.md#읽지-않는-파일)). |
 | `--fail-on-warning` | 4 | 경고가 있을 때. 자동으로 고칠 수 있는 곳도 경고입니다. |
 | `--fail-on-candidate` | 2 | 자동 수정 후보가 있을 때 |
 | `diff --fail-on-new-warning` | 4 | 앞 보고서에 없던 경고가 있을 때 |
@@ -196,7 +210,14 @@ pool.query(`SELECT id FROM people WHERE email = '${email}'`);
 pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 ```
 
-JavaScript 파일에서 그 파일이 직접 만든 `pg`의 `Pool`이나 `Client`에 인자 하나로 넘긴 단순한 `SELECT`만 고칩니다. 값이 등호로 비교되는 자리여야 하고, 조건은 `AND`로 여러 개 이을 수 있습니다. `new Pool()`의 옵션은 없거나, 값이 글자, 숫자, `true`와 `false`, 변수 하나(`process.env.DATABASE_URL` 포함)로만 되어 있어야 합니다. `ssl: { … }`처럼 객체가 들었거나, `maxUses`처럼 이 도구가 모르는 옵션이 있거나, 옵션을 변수로 넘긴 풀의 쿼리는 고치지 않습니다. 나머지는 그대로 두고 목록에 단계대로 적습니다. 그 가운데 먼저 볼 곳만 경고입니다.
+아래를 모두 채운 쿼리만 고칩니다. 나머지는 그대로 두고 목록에 단계대로 적습니다. 그 가운데 먼저 볼 곳만 경고입니다.
+
+- **쿼리.** JavaScript 파일에서 인자 하나로 넘긴 단순한 `SELECT`. 값이 등호로 비교되는 자리여야 하고, 조건은 `AND`로 여러 개 이을 수 있습니다.
+- **풀을 만든 곳.** 그 파일이 직접 만든 `pg`의 `Pool`이나 `Client`. `new Pool()`의 옵션은 없거나, 값이 글자, 숫자, `true`와 `false`, 변수 하나(`process.env.DATABASE_URL` 포함)로만 되어 있어야 합니다. `ssl: { … }`처럼 객체가 들었거나, `maxUses`처럼 이 도구가 모르는 옵션이 있거나, 옵션을 변수로 넘겼으면 고치지 않습니다.
+- **풀을 쓰는 방법.** 그 파일에서 `query`, `connect`, `end`로만 쓴 풀. 풀을 내보내거나(`module.exports = pool`), `pool.on(…)`처럼 다른 메서드를 부르거나, 다른 함수에 넘긴 파일에서는 쿼리를 하나도 고치지 않습니다.
+- **파일.** 따옴표를 손으로 바꾸는 코드가 없는 파일. `.replace(…)`를 부르거나 `escape`가 든 이름을 쓰는 파일의 쿼리는 고치지 않습니다.
+
+풀을 한 파일에서 만들어 다른 파일로 내보내는 앱의 쿼리는 그래서 고치지 않습니다. [조건 전체](docs/scope.md#자동으로-고치는-조건)
 
 > [!WARNING]
 > 값의 따옴표를 다른 곳에서 이미 겹쳐 두었다면(`'` → `''`) 고친 뒤 `O'Brien` 같은 값을 찾지 못합니다. `apply`의 보고서가 고친 줄을 맨 앞에 알려 주니, 그 줄마다 값이 어디서 왔는지 확인하세요.

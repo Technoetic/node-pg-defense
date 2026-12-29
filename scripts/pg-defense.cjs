@@ -34,12 +34,12 @@ const {
   collectOperationalWarnings,
 } = require('../lib/contracts.cjs');
 const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
-const { buildOverview, formatReport, formatDiff } = require('../lib/report-text.cjs');
+const { buildOverview, commandLine, formatReport, formatDiff, historyNote } = require('../lib/report-text.cjs');
 const { kindOf } = require('../lib/warning-kind.cjs');
 const { LIST_ONLY, buildSqlSites, siteWarnings } = require('../lib/site-findings.cjs');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
-const { scanProject, missingDriver, atomicApply, editBlocker, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
+const { scanProject, missingDriver, atomicApply, editBlocker, restoreLatest, historyNotUsed, sizeLimit } = require('../lib/workspace.cjs');
 
 const MAX_DIFF_REPORT_BYTES = 16 * 1024 * 1024;
 const usage = `node scripts/pg-defense.cjs <command> [options]
@@ -56,6 +56,7 @@ check --project <package-directory>    read the package and report; changes noth
 apply --project <package-directory>    make the automatic edits; commit your work first
   --all, --pqc, --json
 restore --project <package-directory>  undo the last apply
+  --own-history           also a change set of v0.34.0 or earlier; only when you ran that apply here yourself
   --json
 diff --before <before.json> --after <after.json>   compare two check --json reports
   --all, --json
@@ -140,12 +141,14 @@ const NEXT_LEGAL_STEPS = Object.freeze(
       'Pass a narrower Node.js package directory within the 64 MiB scan budget.',
     ],
     GIT_REQUIRED: [
-      'Ensure git is installed and readable for this repository so .gitignore rules are respected.',
+      'Git has to be installed. If you trust the project, run git status in the package directory once and solve what it reports. In a partial clone that also fetches a missing object; this tool does not let Git fetch it. Then run this command again.',
+      'After check or apply: otherwise work in a copy in which every .git was deleted, also in subfolders. Ignored files are read there as well.',
+      'After restore: a copy does not help, because a change set is used only in the folder in which it was made. If Git cannot be made to work there, compare the sources with the .bak files in .node-pg-defense/<change set>/, which are the sources before that apply, and take the edits back by hand.',
     ],
     LOCK_PRESENT: [
       'Check whether the named process still runs on the named host, and wait while it does. If writer.lock is gone after that, the named run has finished by itself; if it was a restore, do not run restore again.',
       'Only after it has ended, delete .node-pg-defense/writer.lock and nothing else in that folder. Then run the command that was stopped again.',
-      'After apply: run node scripts/pg-defense.cjs apply --project <package-directory> again. Run restore only if apply then reports an unfinished change set; otherwise restore takes back the last finished apply.',
+      'After apply: run node scripts/pg-defense.cjs apply --project <package-directory> again. Run restore only if apply then stops with "An unfinished change set needs restore"; otherwise restore takes back the last finished apply.',
       'After restore: run node scripts/pg-defense.cjs restore --project <package-directory> again, but not if the error above says that its change set is already restored.',
     ],
     UNFINISHED_CHANGESET: [
@@ -167,6 +170,11 @@ const NEXT_LEGAL_STEPS = Object.freeze(
       'The named files were changed after this tool read or wrote them, so nothing was overwritten.',
       'After apply: run check again, then apply; both read the files as they are now.',
       'After restore: keep a copy of the later edits, take them out of the named files, run restore again, then put them back.',
+    ],
+    HISTORY_ORIGIN_UNKNOWN: [
+      'Use the command in the error only when you ran that apply in this folder yourself. It takes back the named change set.',
+      'If .node-pg-defense/ came with the project, in a clone or an archive, do not use it: a change set decides what is written to the sources. apply and check work without it.',
+      'An assistant has to ask the user first and must not add --own-history by itself.',
     ],
     BACKUP_INTEGRITY: [
       'Do not overwrite source files; inspect .node-pg-defense/ backups and recover originals from git.',
@@ -374,15 +382,28 @@ function runDefense(command, project, opts = {}) {
     err.code = 'INVALID_OPTIONS';
     throw err;
   }
-  if (command === 'restore')
-    return { schemaVersion: 1, command, ...restoreLatest(path.resolve(project)) };
+  if (command === 'restore') {
+    try {
+      return { schemaVersion: 1, command, ...restoreLatest(path.resolve(project), { ownHistory: Boolean(opts.ownHistory) }) };
+    } catch (err) {
+      if (err.code === 'HISTORY_ORIGIN_UNKNOWN')
+        err.message += ` If you ran that apply here yourself, take it back with: ${commandLine('restore', project, '--own-history')}`;
+      throw err;
+    }
+  }
   if (!['check', 'apply'].includes(command)) {
     const err = new Error(usage);
     err.code = 'INVALID_OPTIONS';
     throw err;
   }
-  const { root, files, skipped, notRead, stack, otherDatabase, canTransformPg } = scanProject(path.resolve(project));
+  const { root, files, skipped, notRead, stack, otherDatabase, canTransformPg, rulesNotUsed } = scanProject(path.resolve(project));
   if (stack === null && (command === 'apply' || otherDatabase)) throw missingDriver(otherDatabase);
+  if (command === 'apply' && rulesNotUsed === 'missing_object') {
+    // git diff would not show an edit of a file that Git ignores.
+    const err = new Error('Nothing was changed. An object is missing in this Git repository, so its ignore rules cannot be used.');
+    err.code = 'GIT_REQUIRED';
+    throw err;
+  }
   let heldBack = 0; // edits that apply would make if the driver, the lock file and the workspace were clear
   const { sqlSites, covers, replaces, followed, markAutomaticEdits } = buildSqlSites(files);
   // Packages of a monorepo often get the driver from another package. Their SQL is read all the same.
@@ -633,6 +654,7 @@ function runDefense(command, project, opts = {}) {
     runtimeProbe,
     surfaceMarkers,
   });
+  const leftAlone = historyNotUsed(root, command);
   const tx = command === 'apply' ? atomicApply(root, changes) : null;
   return {
     schemaVersion: 1,
@@ -651,6 +673,8 @@ function runDefense(command, project, opts = {}) {
       heldBack,
       sqlSites,
       postgresqlConfirmed: stack !== null,
+      rulesNotUsed,
+      historyNotUsed: leftAlone,
     }),
     sqlSites,
     advisoryVintage,
@@ -690,18 +714,23 @@ function runDefense(command, project, opts = {}) {
     controls,
   };
 }
+function formatRestore(report, ownHistory) {
+  const lines = ['Restored ' + report.count + ' file(s).' + (report.transaction ? ' Transaction ' + report.transaction : '')];
+  if (report.removedTemporaryFiles.length)
+    lines.push('Removed temporary files of an interrupted run: ' + report.removedTemporaryFiles.join(', '));
+  if (report.historyNotUsed) {
+    const { changeSets } = report.historyNotUsed;
+    lines.push(historyNote(report));
+    if (changeSets.some((c) => c.reason === 'made_elsewhere'))
+      lines.push('For one that was made in another folder: .node-pg-defense/<change set>/ holds the files as they were before that apply, 0.bak, 1.bak and so on in the order of journal.json. If the project is yours, compare them with the sources and take the edits back by hand.');
+    if (ownHistory && changeSets.length)
+      lines.push('--own-history does not help there. It is only for a change set of v0.34.0 or earlier that was made in this folder.');
+  }
+  return lines.join('\n');
+}
 function format(report, options) {
   if (report.command === 'diff') return formatDiff(report, options);
-  if (report.command === 'restore')
-    return (
-      'Restored ' +
-      report.count +
-      ' file(s).' +
-      (report.transaction ? ' Transaction ' + report.transaction : '') +
-      (report.removedTemporaryFiles.length
-        ? '\nRemoved temporary files of an interrupted run: ' + report.removedTemporaryFiles.join(', ')
-        : '')
-    );
+  if (report.command === 'restore') return formatRestore(report, options?.ownHistory);
   return formatReport(report, options);
 }
 
@@ -725,7 +754,7 @@ function invalidOptions(message) {
 const COMMAND_OPTIONS = Object.freeze({
   check: ['--project', '--timing-series', '--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-candidate', '--fail-on-incomplete'],
   apply: ['--project', '--json', '--all', '--pqc'],
-  restore: ['--project', '--json'],
+  restore: ['--project', '--json', '--own-history'],
   diff: ['--before', '--after', '--json', '--all', '--pqc', '--fail-on-new-warning'],
 });
 
@@ -759,14 +788,14 @@ function main(argv) {
     const opts = parseOptions(
       rest,
       ['--project', '--before', '--after', '--timing-series'],
-      ['--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-new-warning', '--fail-on-candidate', '--fail-on-incomplete'],
+      ['--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-new-warning', '--fail-on-candidate', '--fail-on-incomplete', '--own-history'],
     );
     requireAllowed(command, opts);
     let report;
     if (command === 'diff') report = runDiff(opts['--before'], opts['--after']);
     else {
       const timingSeries = opts['--timing-series'] ? loadTimingSeriesFile(path.resolve(opts['--timing-series'])) : undefined;
-      report = runDefense(command, opts['--project'], timingSeries ? { timingSeries } : {});
+      report = runDefense(command, opts['--project'], { ...(timingSeries ? { timingSeries } : {}), ownHistory: opts['--own-history'] });
     }
     const postQuantum = Boolean(opts['--pqc']);
     if (opts['--json']) console.log(toJson(report));
@@ -774,7 +803,7 @@ function main(argv) {
       const prefix = repositoryPrefix(path.resolve(opts['--project']));
       console.log(toJson(toSarif(report, { postQuantum, prefix, all: Boolean(opts['--all']) })));
     }
-    else console.log(format(report, { all: Boolean(opts['--all']), postQuantum, project: opts['--project'] }));
+    else console.log(format(report, { all: Boolean(opts['--all']), postQuantum, project: opts['--project'], ownHistory: opts['--own-history'] }));
     process.exitCode = exitCodeFor(report, opts);
   } catch (e) {
     const errorCode = typeof e.code === 'string' ? e.code : 'ENGINE_ERROR';

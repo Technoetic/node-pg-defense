@@ -135,7 +135,7 @@ TZ=UTC로 만든 ZIP     b5f8b9f6145107e1adf16703b8bbb17a0f6a8f3546f9ab738b04ce3
 | `HTTP 404: Not Found`(`gh attestation verify`) | 이 파일에 발급된 증명이 없다. 파일이 바뀌었거나 이 저장소가 만든 파일이 아니다 |
 | `verifying with issuer "sigstore.dev"`(3번) | ZIP이 `provenance.json`에 적힌 파일과 다르다 |
 | `ENOENT … node-pg-defense-v….zip` | 확인할 판과 다른 판의 체크아웃에서 검증기를 실행했다. 검증기는 자기 폴더의 판 번호로 파일을 찾는다 |
-| `no attestations for tag v0.31.0`(`gh release verify`) | 이 명령은 GitHub가 [변경 불가 릴리스](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)에 만들어 주는 증명을 찾는다. v0.31.0은 그렇게 공개하지 않아 그 증명이 없을 뿐이다. 파일이 바뀌었다는 뜻이 아니다 |
+| `no attestations for tag v0.30.1`(`gh release verify`) | 이 명령은 GitHub가 [변경 불가 릴리스](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)에 만들어 주는 증명을 찾는다. v0.28.0과, v0.30.2부터 나온 모든 판은 변경 불가 릴리스라서 통과한다(2026-12-29에 v0.34.0까지 확인). v0.27.0까지의 판과 v0.29.0, v0.30.0, v0.30.1은 변경 불가 릴리스가 아니어서 그 증명이 없을 뿐이다. 파일이 바뀌었다는 뜻이 아니다 |
 
 v0.20.0, v0.21.0, v0.22.0은 3번의 태그 대조와 `verify-tag`를 통과하지 못한다. GitHub에 서명한 태그 대신 서명 없는 태그가 올라갔기 때문이다. 이 세 판도 2번, ZIP의 출처 확인, 4번은 통과한다.
 

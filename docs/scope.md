@@ -2,6 +2,8 @@
 
 `check`는 `--project`로 고른 패키지 하나의 파일을 읽습니다. 앱의 코드를 실행하지 않고, 데이터베이스나 네트워크에 연결하지 않습니다. 보지 않은 것은 보고서의 `SQL text was followed`, `SQL text not followed`, `Not parsed`, `Skipped`, `Not read`로 시작하는 줄에 나옵니다.
 
+네트워크에 연결하지 않는다는 데에는 Windows에서 예외가 하나 있습니다. 프로젝트와 함께 온 `.git`이 다른 컴퓨터의 파일을 가리키면 Git이 그 컴퓨터에 접속하고, Windows가 거기에 로그인할 수도 있습니다. 압축 파일로 받은 프로젝트는 하위 폴더에 든 것까지 `.git`을 모두 지운 복사본을 검사하세요. 자세한 내용은 [보안 정책의 Known limits](../SECURITY.md#known-limits)(영어)에 있습니다.
+
 ## 따라가지 않는 것
 
 이 도구는 자기가 놓친 것을 알지 못하므로, 경고가 0건이어도 안전하다는 뜻이 아닙니다. SQL 글에 값이 들어가는 자리는 함수와 파일을 넘어 따라가 [목록](sql-sites.md)으로 보여 주지만, 다음은 사람이나 에이전트가 코드를 읽어야 합니다.
@@ -20,7 +22,7 @@
 - 다른 데이터베이스의 드라이버(`mysql2` 등)만 있거나, 드라이버도 SQL 글도 없으면 `check`도 `MISSING_PG_EVIDENCE` 오류로 멈춥니다.
 - 자체 `package.json`이 있는 하위 폴더는 다른 패키지로 보고 읽지 않습니다. 보고서에 이름이 나오니 따로 검사하세요.
 - Git이 무시하는 폴더를 고르면 읽을 파일이 하나도 없어서 `NOTHING_TO_READ` 오류로 멈춥니다. 그 폴더에서 `git check-ignore -v package.json`을 실행하면 어느 규칙 때문인지 나옵니다.
-- 자동 수정은 `pg`의 출처가 확실할 때만 합니다. 상위 워크스페이스, `overrides`, 잠금 파일이 다른 패키지를 가리키면 고치지 않고 경고만 남깁니다.
+- 자동 수정은 `pg`의 출처가 확실할 때만 합니다. [아래](#자동으로-고치는-조건)에 조건이 있습니다.
 
 ## 읽는 파일
 
@@ -34,11 +36,16 @@
 
 Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다. 앱 폴더와 그 위에 `.git`이 없고 환경 변수 `GIT_DIR`로만 저장소를 가리키면 Git을 쓰지 않는 폴더로 보고 무시 규칙도 따르지 않습니다. 이때는 `GIT_WORK_TREE`도 함께 주세요.
 
+두 경우에는 `check`가 폴더를 직접 훑습니다. 그러면 Git이 무시하는 파일도 읽고, 그 사실과 이유를 보고서에 한 줄(`Git's ignore rules were not used`)로 적습니다.
+
+- 검사할 폴더나 그 위의 폴더가 bare 저장소(작업 파일 없이 Git 기록만 두는 폴더)일 때
+- 일부만 받은 저장소(partial clone)에 무시 규칙을 읽는 데 필요한 것이 빠져 있을 때. 이때 `apply`는 아무것도 고치지 않고 멈춥니다. 믿는 프로젝트라면 `git status`를 한 번 실행해 Git이 빠진 것을 받게 한 뒤 다시 실행하세요.
+
 ## 읽지 않는 파일
 
 - 점으로 시작하는 폴더. `.github/workflows`, `.github/codeql`, `.semgrep`의 YAML과 JSON만 읽습니다. `.devcontainer/`, `.config/` 같은 나머지 폴더는 보고서의 `Not read` 줄에 이름이 나옵니다.
 - `.env` 파일. 이름만 알려 주고 열지 않습니다.
-- `node_modules`와 빌드 결과(`dist`, `build`, `out`, `coverage`, `generated`, `target`, `vendor`, `bower_components`)
+- `node_modules`와, 빌드 결과나 받아 온 코드가 흔히 들어 있는 이름의 폴더: `dist`, `build`, `out`, `coverage`, `generated`, `target`, `vendor`, `bower_components`, `fixtures-private`. 대문자로 적었어도, **Git이 추적하는 폴더여도** 읽지 않습니다. 그때는 `Not read` 줄에 이름이 나옵니다.
 - Git 작업 폴더에서는 하위 모듈(submodule)과 자기 `.git`이 있는 하위 폴더. SQL이 들어 있어도 읽지 않고 `Not read` 줄에 이름만 나옵니다. 따로 검사하세요.
 - 심볼릭 링크(폴더를 가리키는 것도 포함), 압축된 JavaScript(`*.min.js`), TypeScript 선언 파일(`*.d.ts`)
 - 4 MiB를 넘는 파일, UTF-8이 아닌 파일, 바이너리 파일. `Skipped` 줄에 이유와 함께 나옵니다.
@@ -46,7 +53,38 @@ Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다. �
 
 `Skipped`에 나온 것이 있으면 `--fail-on-incomplete`가 종료 코드 3으로 끝납니다. `Not read`에만 나온 것은 종료 코드를 바꾸지 않습니다.
 
+그래서 앱의 코드가 `build`, `out`, `target`, `vendor` 같은 이름의 폴더에 있으면, 그 안에 인젝션이 있어도 `--fail-on-incomplete`와 `--fail-on-warning`이 모두 0으로 끝납니다. CI에서는 `Not read` 줄을 함께 보세요. 이름은 세 개까지 나오고 `--all`을 붙이면 모두 나옵니다. 그 코드도 검사하려면 폴더 이름을 바꾸거나, 이름을 바꾼 사본에서 `check`를 실행하세요.
+
 파일이 15,000개를 넘거나 합이 64 MiB를 넘으면 검사를 멈춥니다. 더 작은 패키지를 고르세요.
+
+## 자동으로 고치는 조건
+
+`apply`는 아래를 모두 채운 쿼리만 고칩니다. 하나라도 어긋나면 그대로 두고 [목록](sql-sites.md)에 적습니다.
+
+**패키지**
+
+- `package.json`의 `dependencies`, `optionalDependencies`, `peerDependencies` 가운데 하나에 `pg`가 있고, npm 저장소에서 받는 것이어야 합니다. `workspace:`, `catalog:`, Git 주소, 다른 패키지를 가리키는 별칭(`npm:…`)이면 고치지 않습니다.
+- `overrides`나 `resolutions`로 `pg`를 바꾸지 않아야 하고, 잠금 파일이 다른 폴더나 패치를 가리키지 않아야 합니다.
+- 그 위의 폴더에 `package.json`, `pnpm-workspace.yaml`이나 잠금 파일이 없어야 합니다. 여러 패키지로 나뉜 저장소의 패키지는 그래서 고치지 않습니다.
+
+**파일**
+
+- 확장자가 `.js`, `.cjs`, `.mjs`여야 합니다. TypeScript와 JSX 파일은 고치지 않습니다.
+- 읽기 전용 파일, 다른 이름으로도 연결된 파일(하드 링크), 보이지 않는 문자가 든 파일은 고치지 않습니다.
+- 따옴표를 손으로 바꾸는 코드가 있으면 그 파일의 쿼리는 하나도 고치지 않습니다. `.replace`, `.replaceAll`, `.split`, `.join`을 쓰거나 `escape`, `quote`, `sanitize`가 든 이름이 있으면, SQL과 관계없는 코드여도 그렇게 봅니다.
+- 어느 드라이버를 쓰는지 흐리는 코드가 있어도 그 파일의 쿼리는 하나도 고치지 않습니다. `eval`, 함수 안에서 부른 `require('pg')`, `require.main`, `pg.types.setTypeParser(…)`, 풀의 이름을 다른 변수에 다시 쓴 코드가 그렇습니다.
+
+**풀**
+
+- 그 파일이 `pg`에서 가져온 `Pool`이나 `Client`로, 함수 밖에서 `const`로 만들어야 합니다. 다른 파일에서 가져온 풀과 `pool.connect()`로 받은 클라이언트의 쿼리는 고치지 않습니다.
+- 그 파일에서 풀을 `query`, `connect`, `end`로만 써야 합니다. 풀을 내보내거나(`module.exports = pool`), `pool.on(…)`처럼 다른 메서드를 부르거나, 다른 함수에 넘기면 그 파일의 쿼리는 하나도 고치지 않습니다. 쿼리를 실행하는 것이 그 풀인지 파일만 보고는 알 수 없기 때문입니다.
+- 옵션은 없거나, 값이 글자, 숫자, `true`와 `false`, `null`, 변수 하나(`process.env.DATABASE_URL` 포함)로만 되어 있어야 합니다. `ssl: { … }`처럼 객체가 들었거나, `maxUses`처럼 이 도구가 모르는 옵션이 있거나, 옵션을 변수로 넘기면 고치지 않습니다.
+
+**쿼리**
+
+- 인자는 하나이고, 그 자리에 적은 템플릿 글자여야 합니다. `+`로 이은 글, 변수에 먼저 담은 글, `{ text: … }` 객체, 값 배열이나 콜백을 함께 넘긴 호출은 고치지 않습니다.
+- `SELECT 열 FROM 표 WHERE 열 = '${값}'` 꼴이어야 합니다. 같은 꼴의 조건을 `AND`로 이어도 되고, 표에 `AS`로 별칭을 붙여도 됩니다. `OR`, `JOIN`, `ORDER BY`, `LIMIT`, `LIKE`, `>=`, `count(*)`, 값 자리에 상수가 적힌 조건이 있으면 고치지 않습니다. `INSERT`, `UPDATE`, `DELETE`도 고치지 않습니다.
+- 값은 따옴표 안에 혼자 있어야 하고, `email`이나 `req.params.id`처럼 이름과 점으로만 되어 있어야 합니다. `id.trim()`, `a[0]`, `a?.b`, `a || b`는 고치지 않습니다.
 
 ## 고친 파일에서 남지 않는 것
 
