@@ -12,9 +12,11 @@
 
 ## [0.34.1](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.1) · 2026-12-30
 
-보안 결함 두 건을 고쳤습니다. 0.1.0부터 0.34.0까지 모든 판에 있는 결함입니다. 남에게 받은 프로젝트에서 `check`나 `apply`를 실행하면 그 프로젝트에 든 `git.exe`(Windows)나 Git 설정에 적힌 프로그램이 실행될 수 있었습니다. `restore`는 프로젝트와 함께 온 `.node-pg-defense/`의 기록대로 소스 파일을 바꿀 수 있었습니다. `check`가 찾아내는 것은 그대로입니다.
+보안 결함 두 건을 고쳤습니다. 0.1.0부터 0.34.0까지 모든 판에 있는 결함입니다. 남에게 받은 프로젝트에서 `check`나 `apply`를 실행하면 그 프로젝트에 든 `git.exe`(Windows)나 Git 설정에 적힌 프로그램이 실행될 수 있었습니다. 0.9.0부터는 `verify-pqc.cjs`도 같은 방식으로 `ssh.exe`나 `openssl.exe`를 실행할 수 있었습니다(Windows). `restore`는 프로젝트와 함께 온 `.node-pg-defense/`의 기록대로 소스 파일을 바꿀 수 있었습니다. `check`가 찾아내는 것은 그대로입니다.
 
 할 일: 0.34.1로 올리세요. 올리기 전에는 남에게 받은 프로젝트에 `check`, `apply`, `restore`를 실행하지 마세요. 0.34.0 이하로 고친 것을 되돌릴 때는 `restore`에 [`--own-history`](docs/upgrade.md#코드를-고치기-전에-커밋하세요)를 붙이세요.
+
+아직 막지 못하는 것: Windows에서는 프로젝트와 함께 온 `.git`이 다른 컴퓨터의 파일을 가리키면 Git이 그 컴퓨터에 접속하고, Windows가 거기에 로그인할 수도 있습니다. 압축 파일로 받은 프로젝트는 하위 폴더에 든 것까지 `.git`을 모두 지운 복사본을 검사하세요.
 
 ## [0.34.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.0) · 2026-12-29
 
