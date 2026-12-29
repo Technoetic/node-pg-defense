@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const childProcess = require('node:child_process');
+const { once } = require('node:events');
 
 // The tool gets a Git that is watched. With `older` it is a Git that knows neither safe.bareRepository nor
 // GIT_NO_LAZY_FETCH.
@@ -108,6 +109,24 @@ for (const [name, configure] of Object.entries(HOSTILE))
       assert.deepEqual(report.candidates.map((c) => [c.file, c.line]), [['src/a.js', 3]]);
       assert.equal(report.overview.filesRead, 2);
     });
+
+test('Git opens no connection for an http address in a partial clone', { skip }, async (t) => {
+  const { root, marker } = project(t);
+  // The server is a process of its own, because the tool waits for Git.
+  const code = `require('node:http').createServer((request, answer) => {
+    require('node:fs').writeFileSync(${JSON.stringify(marker)}, request.url);
+    answer.writeHead(404).end();
+  }).listen(0, '127.0.0.1', function () { console.log(this.address().port); });`;
+  const server = childProcess.spawn(process.execPath, ['-e', code], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+  t.after(() => server.kill());
+  const [port] = await once(server.stdout, 'data');
+  wantsToFetch(root, ['remote.origin.url', `http://127.0.0.1:${String(port).trim()}/app`]);
+  t.after(() => (older = false));
+  for (older of [false, true]) {
+    assert.equal(runDefense('check', root).overview.filesRead, 2);
+    assert.equal(fs.existsSync(marker), false);
+  }
+});
 
 test('every call of Git carries the options and the environment that close these ways', { skip }, (t) => {
   const { root } = project(t);

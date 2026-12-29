@@ -24,7 +24,7 @@ const line = (id, why) => `Change sets in .node-pg-defense/ that apply and resto
 const unpack = (from, to) => fs.cpSync(from, to, { recursive: true });
 
 function git(cwd, ...args) {
-  // Without a change of line ends, which would make the .gitignore of the folder another file.
+  // The same on every computer: the line ends stay as they are, unless a test asks for something else.
   const own = ['user.name=test', 'user.email=test@example.invalid', 'commit.gpgsign=false', 'core.autocrlf=false'];
   const done = spawnSync('git', [...own.flatMap((setting) => ['-c', setting]), ...args], { cwd, encoding: 'utf8', windowsHide: true });
   assert.equal(done.status, 0, args.join(' ') + ': ' + done.stderr);
@@ -87,7 +87,11 @@ test('a history that Git tracks is never used, not even in the folder in which i
   git(root, 'add', '-f', '.');
   git(root, 'commit', '-q', '--no-verify', '-m', 'first');
   git(root, 'clone', '-q', root, clone);
-  for (const folder of [root, clone]) {
+  // Git for Windows is usually set to this. The .gitignore of the folder then comes with other line ends.
+  const windows = clone + '-crlf';
+  git(root, '-c', 'core.autocrlf=true', 'clone', '-q', root, windows);
+  assert.match(fs.readFileSync(path.join(windows, state, '.gitignore'), 'utf8'), /\*\r\n$/);
+  for (const folder of [root, clone, windows]) {
     const before = snapshot(folder);
     for (const ownHistory of [false, true])
       assert.deepEqual(restoreLatest(folder, { ownHistory }).historyNotUsed, { trackedByGit: true, changeSets: [{ id, reason: 'tracked_by_git' }] });

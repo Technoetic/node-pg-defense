@@ -596,6 +596,7 @@ test('a folder that only has the name of the change history is not used', (t) =>
   refused((dir) => write(dir, { 'notes.txt': 'not ours' }));
   refused((dir) => write(dir, { '.gitignore': marker.replace('*', '#') }));
   refused((dir) => write(dir, { '.gitignore': marker + '!keep\n' }));
+  refused((dir) => write(dir, { '.gitignore': (marker + '!keep\n').replaceAll('\n', '\r\n') }));
   // A short marker is completed only where it is the beginning of ours and stands alone.
   refused((dir) => write(dir, { '.gitignore': '*\n' }));
   refused((dir) => write(dir, { '.gitignore': '', 'notes.txt': 'not ours' }));
