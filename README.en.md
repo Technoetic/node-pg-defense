@@ -6,7 +6,7 @@
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT license"></a>
 </div>
 
-Reads the code of an application that uses Node.js and PostgreSQL and points to places worth a review for SQL injection and database security. It works as a plugin for Claude Code, Codex and Antigravity, or as one command. It needs no packages and opens no network or database connection while it checks.
+Reads the code of an application that uses Node.js and PostgreSQL and points to places worth a review for SQL injection and database security. It works as a plugin for Claude Code, Codex and Antigravity, or as one command. It needs no packages and opens no network or database connection while it checks ([one exception on Windows](SECURITY.md#known-limits)).
 
 [한국어](README.md) · [Quick start](#start) · [How much does it find?](#measured) · [Install the plugin](#install) · [Commands](#commands) · [Documents](#docs)
 
@@ -63,17 +63,17 @@ The default report of `check` stays below 10 KB for an application of any size. 
 
 ## How much does it find?
 
-We wrote 60 new vulnerable and 60 new safe pieces of code and ran them against PostgreSQL to confirm which attacks work. They stayed closed until the analysis of this tool was finished, and were measured once. After the defects found in the review before the release were repaired, a repeat gave the same verdict for every piece.
+Four AI agents that had no part in making the tool wrote 60 vulnerable and 60 safe pieces of code, which were run against PostgreSQL to confirm which attacks work. The pieces stayed closed until the analysis of this tool was finished, and were measured once. After the defects found in the review before the release were repaired, a repeat gave the same verdict for every piece.
 
 | Tool | Found, of 60 vulnerable | Warned about, of 60 safe |
 | --- | ---: | ---: |
 | node-pg-defense v0.34.0 | 58 | 1 |
-| node-pg-defense v0.33.0 (the release before) | 34 | 51 |
+| node-pg-defense v0.33.0 | 34 | 51 |
 | CodeQL 2.27.7 | 30 | 1 |
 | eslint-plugin-sonarjs 4.2.3 | 14 | 9 |
 | semgrep 1.176.1 (four public rule sets) | 2 | 2 |
 
-The 120 pieces with their labels (`measured.json`) and what each tool said about them (`measured-results.json`) are published in [`test/fixtures/detection/`](test/fixtures/detection/README.md#the-measured-cases). The large application below, the list of its planted places and the records of the agent sessions are not published.
+v0.34.1 gives the same verdict as v0.34.0 for all 120 pieces. The pieces with their labels (`measured.json`) and what each tool said about them (`measured-results.json`) are published in [`test/fixtures/detection/`](test/fixtures/detection/README.md#the-measured-cases). The large application below, the list of its planted places and the records of the agent sessions are not published.
 
 - **Strong.** It found 24 of the 25 vulnerable TypeScript pieces. It found all 15 that use Prisma, TypeORM, Drizzle, Kysely or postgres.js; CodeQL found none of these.
 - **Weak.** These pieces are short. In a large application expect more mistakes. In one with 1,269 source files and 24 planted places it named 18 to look at first and 5 to check; for the last one it named the line of the helper function that the value goes through. It also warned about 2 of 12 safe places. For 9 of 10 published vulnerabilities the place was in the list, but 7 of these were only "to check", not warnings.
@@ -125,7 +125,7 @@ Example: "Find the places with SQL injection in this project. Do not change anyt
 | --- | --- |
 | `check` | Checks and reports. Changes nothing. |
 | `apply` | Makes the automatic edits. The originals are kept in `.node-pg-defense/` of the application. A read-only or hard-linked file is named and left alone. |
-| `restore` | Undoes the last `apply`. If a file was edited later, it names every such file and changes nothing. |
+| `restore` | Undoes the last `apply`. If a file was edited later, it names every such file and changes nothing. For an `apply` of v0.34.0 or earlier add `--own-history`. After the project was copied or moved to another disk, it does not undo what was applied before ([details](docs/upgrade.md#코드를-고치기-전에-커밋하세요), Korean). |
 | `diff` | Compares two `check --json` reports. |
 
 ```sh

@@ -171,6 +171,25 @@ test('SECURITY.md says how much of a text in an SQL expression a report prints',
   for (const words of ['up to 24 characters in full', 'first 21 characters', 'up to 60 characters']) assert.ok(shown.includes(words), words);
 });
 
+test('every page that promises no connection names the way that stays open on Windows right after it', () => {
+  const pages = [
+    ['SECURITY.md', 'opens no connection to a database or to another computer', '](#known-limits)'],
+    ['SECURITY.md', 'opens no database or network connection', '](#known-limits)'],
+    ['README.en.md', 'opens no network or database connection', '](SECURITY.md#known-limits)'],
+    ['README.md', '네트워크·DB 연결 없이', '](docs/scope.md)'],
+    ['docs/scope.md', '데이터베이스나 네트워크에 연결하지 않습니다', '](../SECURITY.md#known-limits)'],
+  ];
+  for (const [file, promise, link] of pages) {
+    const [, after] = read(file).split(promise);
+    assert.ok(after, `${file} does not say: ${promise}`);
+    const near = after.slice(0, 600);
+    assert.ok(near.includes('Windows') && near.includes(link), `${file}: ${promise}`);
+  }
+  // What happens there, and what the reader can do.
+  const limits = part('SECURITY.md', '### Known limits');
+  assert.match(limits, /on Windows\.\*\* .+ Windows then connects to that computer and may sign you in there\. Check a copy from which every `\.git`, also in subfolders, was deleted\./);
+});
+
 test('SECURITY.md begins with what the reader of a policy looks for', () => {
   const headings = [...read('SECURITY.md').matchAll(/^## (.+)$/gm)].map(([, name]) => name);
   assert.deepEqual(headings.slice(0, 6), [
