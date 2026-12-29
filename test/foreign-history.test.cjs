@@ -308,8 +308,8 @@ test('nothing is restored while Git cannot say whether it tracks the history', {
   const id = edit(root, 'one', 'two');
   fs.writeFileSync(path.join(root, '.git'), 'not a repository');
   assert.throws(() => restoreLatest(root), { code: 'GIT_REQUIRED', message: /whether the change history came with this repository/ });
-  // A copy without .git, the way out for check, has another history: there restore does nothing.
-  assert.match(run('restore', '--project', root).stderr, /After restore: a copy cannot be restored\. .* compare the sources with the \.bak files .* take the edits back by hand/);
+  // A copy without .git is the way out for check only. In a copy restore uses nothing.
+  assert.match(run('restore', '--project', root).stderr, /After restore: a copy does not help, .* compare the sources with the \.bak files .* take the edits back by hand/);
   assert.equal(source(root), 'two');
   fs.unlinkSync(path.join(root, '.git'));
   assert.equal(restoreLatest(root).transaction, id);

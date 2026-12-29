@@ -143,7 +143,7 @@ const NEXT_LEGAL_STEPS = Object.freeze(
     GIT_REQUIRED: [
       'Git has to be installed. If you trust the project, run git status in the package directory once and solve what it reports. In a partial clone that also fetches a missing object; this tool does not let Git fetch it. Then run this command again.',
       'After check or apply: otherwise work in a copy in which every .git was deleted, also in subfolders. Ignored files are read there as well.',
-      'After restore: a copy cannot be restored. If Git cannot be made to work in this folder, compare the sources with the .bak files in .node-pg-defense/<change set>/, which are the sources before that apply, and take the edits back by hand.',
+      'After restore: a copy does not help, because a change set is used only in the folder in which it was made. If Git cannot be made to work there, compare the sources with the .bak files in .node-pg-defense/<change set>/, which are the sources before that apply, and take the edits back by hand.',
     ],
     LOCK_PRESENT: [
       'Check whether the named process still runs on the named host, and wait while it does. If writer.lock is gone after that, the named run has finished by itself; if it was a restore, do not run restore again.',
