@@ -38,13 +38,15 @@ Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다. �
 
 - 점으로 시작하는 폴더. `.github/workflows`, `.github/codeql`, `.semgrep`의 YAML과 JSON만 읽습니다. `.devcontainer/`, `.config/` 같은 나머지 폴더는 보고서의 `Not read` 줄에 이름이 나옵니다.
 - `.env` 파일. 이름만 알려 주고 열지 않습니다.
-- `node_modules`와 빌드 결과(`dist`, `build`, `out`, `coverage`, `generated`, `target`, `vendor`, `bower_components`)
+- `node_modules`와, 빌드 결과나 받아 온 코드가 흔히 들어 있는 이름의 폴더: `dist`, `build`, `out`, `coverage`, `generated`, `target`, `vendor`, `bower_components`, `fixtures-private`. 대문자로 적었어도, **Git이 추적하는 폴더여도** 읽지 않습니다. 그때는 `Not read` 줄에 이름이 나옵니다.
 - Git 작업 폴더에서는 하위 모듈(submodule)과 자기 `.git`이 있는 하위 폴더. SQL이 들어 있어도 읽지 않고 `Not read` 줄에 이름만 나옵니다. 따로 검사하세요.
 - 심볼릭 링크(폴더를 가리키는 것도 포함), 압축된 JavaScript(`*.min.js`), TypeScript 선언 파일(`*.d.ts`)
 - 4 MiB를 넘는 파일, UTF-8이 아닌 파일, 바이너리 파일. `Skipped` 줄에 이유와 함께 나옵니다.
 - 권한이 없어 열지 못한 폴더, Git 목록에는 있지만 디스크에 없는 파일. 나머지는 그대로 검사하고 `Skipped` 줄에 나옵니다.
 
 `Skipped`에 나온 것이 있으면 `--fail-on-incomplete`가 종료 코드 3으로 끝납니다. `Not read`에만 나온 것은 종료 코드를 바꾸지 않습니다.
+
+그래서 앱의 코드가 `build`, `out`, `target`, `vendor` 같은 이름의 폴더에 있으면, 그 안에 인젝션이 있어도 `--fail-on-incomplete`와 `--fail-on-warning`이 모두 0으로 끝납니다. CI에서는 `Not read` 줄을 함께 보세요. 이름은 세 개까지 나오고 `--all`을 붙이면 모두 나옵니다. 그 코드도 검사하려면 폴더 이름을 바꾸거나, 이름을 바꾼 사본에서 `check`를 실행하세요.
 
 파일이 15,000개를 넘거나 합이 64 MiB를 넘으면 검사를 멈춥니다. 더 작은 패키지를 고르세요.
 

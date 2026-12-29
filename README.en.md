@@ -133,7 +133,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json
 
 | Option | Exit code | When |
 | --- | ---: | --- |
-| `--fail-on-incomplete` | 3 | A selected file was skipped or not analysed. A project with TypeScript files, a `pnpm-lock.yaml` or a `yarn.lock` always ends here. |
+| `--fail-on-incomplete` | 3 | A selected file was skipped or not analysed. A project with TypeScript files, a `pnpm-lock.yaml` or a `yarn.lock` always ends here. A folder named `build`, `out`, `target`, `vendor` or the like is not read even when Git tracks it, and this option does not react to it: look at the `Not read` line of the report ([what is not read](docs/scope.md#읽지-않는-파일), Korean). |
 | `--fail-on-warning` | 4 | There is a warning. A place that can be edited automatically is a warning too. |
 | `--fail-on-candidate` | 2 | An automatic edit is possible. |
 | `diff --fail-on-new-warning` | 4 | There is a warning that the earlier report does not have. |
