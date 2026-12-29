@@ -988,10 +988,13 @@ test('a change history written by an earlier release is still restored', (t) => 
   const olderFormat = (id) => {
     const data = readJournal(root, id);
     for (const f of data.files) delete f.temp;
+    delete data.folderNumber;
     writeJournal(root, id, data);
   };
+  // Such a journal does not say where it was made, so the user has to say that it is an own one.
+  const ownHistory = true;
   olderFormat(atomicApply(root, edits(...all)));
-  assert.equal(restoreLatest(root).count, 2);
+  assert.equal(restoreLatest(root, { ownHistory }).count, 2);
   assert.deepEqual(texts(root, ...all), Object.values(olds(...all)));
 
   stopByForce(root, 2, 'atomicApply', edits(...all));
@@ -1003,7 +1006,7 @@ test('a change history written by an earlier release is still restored', (t) => 
     'src/.pg-defense-copy.tmp': 'new src/b.js',
   };
   write(root, others);
-  assert.deepEqual(restoreLatest(root).removedTemporaryFiles, ['src/' + name]);
+  assert.deepEqual(restoreLatest(root, { ownHistory }).removedTemporaryFiles, ['src/' + name]);
   assert.deepEqual(texts(root, ...all), Object.values(olds(...all)));
   assert.deepEqual(texts(root, ...Object.keys(others)), Object.values(others));
 });

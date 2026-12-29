@@ -34,12 +34,12 @@ const {
   collectOperationalWarnings,
 } = require('../lib/contracts.cjs');
 const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
-const { buildOverview, formatReport, formatDiff } = require('../lib/report-text.cjs');
+const { buildOverview, commandLine, formatReport, formatDiff, historyNote } = require('../lib/report-text.cjs');
 const { kindOf } = require('../lib/warning-kind.cjs');
 const { LIST_ONLY, buildSqlSites, siteWarnings } = require('../lib/site-findings.cjs');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
-const { scanProject, missingDriver, atomicApply, editBlocker, restoreLatest, sizeLimit } = require('../lib/workspace.cjs');
+const { scanProject, missingDriver, atomicApply, editBlocker, restoreLatest, historyNotUsed, sizeLimit } = require('../lib/workspace.cjs');
 
 const MAX_DIFF_REPORT_BYTES = 16 * 1024 * 1024;
 const usage = `node scripts/pg-defense.cjs <command> [options]
@@ -56,6 +56,7 @@ check --project <package-directory>    read the package and report; changes noth
 apply --project <package-directory>    make the automatic edits; commit your work first
   --all, --pqc, --json
 restore --project <package-directory>  undo the last apply
+  --own-history           also a change set of v0.34.0 or earlier; only when you ran that apply here yourself
   --json
 diff --before <before.json> --after <after.json>   compare two check --json reports
   --all, --json
@@ -168,6 +169,11 @@ const NEXT_LEGAL_STEPS = Object.freeze(
       'The named files were changed after this tool read or wrote them, so nothing was overwritten.',
       'After apply: run check again, then apply; both read the files as they are now.',
       'After restore: keep a copy of the later edits, take them out of the named files, run restore again, then put them back.',
+    ],
+    HISTORY_ORIGIN_UNKNOWN: [
+      'Use the command in the error only when you ran that apply in this folder yourself. It takes back the named change set.',
+      'If .node-pg-defense/ came with the project, in a clone or an archive, do not use it: a change set decides what is written to the sources. apply and check work without it.',
+      'An assistant has to ask the user first and must not add --own-history by itself.',
     ],
     BACKUP_INTEGRITY: [
       'Do not overwrite source files; inspect .node-pg-defense/ backups and recover originals from git.',
@@ -375,8 +381,15 @@ function runDefense(command, project, opts = {}) {
     err.code = 'INVALID_OPTIONS';
     throw err;
   }
-  if (command === 'restore')
-    return { schemaVersion: 1, command, ...restoreLatest(path.resolve(project)) };
+  if (command === 'restore') {
+    try {
+      return { schemaVersion: 1, command, ...restoreLatest(path.resolve(project), { ownHistory: Boolean(opts.ownHistory) }) };
+    } catch (err) {
+      if (err.code === 'HISTORY_ORIGIN_UNKNOWN')
+        err.message += ` If you ran that apply here yourself, take it back with: ${commandLine('restore', project, '--own-history')}`;
+      throw err;
+    }
+  }
   if (!['check', 'apply'].includes(command)) {
     const err = new Error(usage);
     err.code = 'INVALID_OPTIONS';
@@ -640,6 +653,7 @@ function runDefense(command, project, opts = {}) {
     runtimeProbe,
     surfaceMarkers,
   });
+  const leftAlone = historyNotUsed(root, command);
   const tx = command === 'apply' ? atomicApply(root, changes) : null;
   return {
     schemaVersion: 1,
@@ -659,6 +673,7 @@ function runDefense(command, project, opts = {}) {
       sqlSites,
       postgresqlConfirmed: stack !== null,
       rulesNotUsed,
+      historyNotUsed: leftAlone,
     }),
     sqlSites,
     advisoryVintage,
@@ -708,7 +723,8 @@ function format(report, options) {
       (report.transaction ? ' Transaction ' + report.transaction : '') +
       (report.removedTemporaryFiles.length
         ? '\nRemoved temporary files of an interrupted run: ' + report.removedTemporaryFiles.join(', ')
-        : '')
+        : '') +
+      (report.historyNotUsed ? '\n' + historyNote(report) : '')
     );
   return formatReport(report, options);
 }
@@ -733,7 +749,7 @@ function invalidOptions(message) {
 const COMMAND_OPTIONS = Object.freeze({
   check: ['--project', '--timing-series', '--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-candidate', '--fail-on-incomplete'],
   apply: ['--project', '--json', '--all', '--pqc'],
-  restore: ['--project', '--json'],
+  restore: ['--project', '--json', '--own-history'],
   diff: ['--before', '--after', '--json', '--all', '--pqc', '--fail-on-new-warning'],
 });
 
@@ -767,14 +783,14 @@ function main(argv) {
     const opts = parseOptions(
       rest,
       ['--project', '--before', '--after', '--timing-series'],
-      ['--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-new-warning', '--fail-on-candidate', '--fail-on-incomplete'],
+      ['--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-new-warning', '--fail-on-candidate', '--fail-on-incomplete', '--own-history'],
     );
     requireAllowed(command, opts);
     let report;
     if (command === 'diff') report = runDiff(opts['--before'], opts['--after']);
     else {
       const timingSeries = opts['--timing-series'] ? loadTimingSeriesFile(path.resolve(opts['--timing-series'])) : undefined;
-      report = runDefense(command, opts['--project'], timingSeries ? { timingSeries } : {});
+      report = runDefense(command, opts['--project'], { ...(timingSeries ? { timingSeries } : {}), ownHistory: opts['--own-history'] });
     }
     const postQuantum = Boolean(opts['--pqc']);
     if (opts['--json']) console.log(toJson(report));

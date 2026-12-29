@@ -34,6 +34,8 @@ node scripts/install.cjs --host claude --project "../my-service"
 node scripts/pg-defense.cjs restore --project "../my-service"
 ```
 
+v0.34.0 이하로 고친 것을 되돌릴 때는 `--own-history`를 붙입니다. 그때의 수정 기록에는 어느 폴더에서 만들었는지가 적혀 있지 않습니다. 이 폴더에서 `apply`를 직접 실행했을 때만 붙이세요. 남에게 받은 프로젝트에 `.node-pg-defense/`가 들어 있었다면 붙이지 마세요.
+
 ## 호스트별 명령
 
 | 하려는 일 | Antigravity CLI | Claude Code | Codex |
@@ -111,6 +113,8 @@ Claude Code에서 `claude plugin update` 줄을 빼면 `claude plugin list`에�
 | `2 of 3 file(s) have their original text. Run restore again.` | 일부 파일만 되돌아옴 | 괄호 안의 이유를 없애고 `restore`를 다시 실행합니다. 대개는 그 파일을 열어 둔 프로그램을 닫으면 됩니다. |
 | `missing or renamed` | 되돌린 파일이 없음 | 파일을 원래 이름으로 돌려놓거나 함께 적힌 `.bak` 파일을 원래 자리에 복사한 뒤 `restore`를 다시 실행합니다. 일부러 지우거나 이름을 바꾼 파일이면 그 뒤에 다시 하면 됩니다. |
 | `Invalid recovery journal` 또는 `Invalid change set in journal` | 이번 실행이 바꾼 파일은 없음. 적힌 폴더의 기록이 깨짐 | 적힌 폴더 하나만 `.node-pg-defense/` 밖으로 옮겨 보관합니다. 그러면 `apply`를 다시 실행할 수 있습니다. 그 폴더의 수정을 되돌리려던 것이면 `restore`를 다시 실행하지 말고, 폴더 안의 `.bak` 파일(고치기 전 원본)과 지금 코드를 견줘 손으로 되돌립니다. `restore`를 실행하면 남은 것 가운데 마지막으로 끝난 수정이 되돌려집니다. |
+| `Nothing shows that change set … was made in this folder` | 바뀐 파일이 없음 | v0.34.0 이하로 이 폴더에서 `apply`를 직접 실행했다면 함께 적힌 명령(`--own-history`가 붙은 `restore`)을 실행합니다. 프로젝트와 함께 받은 기록이면 실행하지 않습니다. |
+| `Change sets in .node-pg-defense/ that apply and restore leave alone` | 적힌 기록은 쓰지 않음. 나머지는 그대로 진행됨 | 남에게 받은 기록이면 그대로 두거나 적힌 폴더를 지웁니다. v0.34.0 이하에서 멈춘 내 `apply`의 기록이면 함께 적힌 명령을 실행합니다. 다른 디스크로 옮기거나 복사한 내 프로젝트의 기록이면 적힌 폴더의 `.bak` 파일(고치기 전 원본)과 지금 코드를 견줘 손으로 되돌립니다. |
 | `edited after apply` | 되돌린 파일이 없음 | 나중에 고친 내용을 따로 보관하고 파일에서 뺀 뒤 `restore`를 다시 실행합니다. 그다음 그 내용을 다시 넣습니다. |
 
 ## 지운 뒤에 남는 것
