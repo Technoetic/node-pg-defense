@@ -12,6 +12,7 @@ const path = require('node:path');
 
 const { listSqlSites } = require('../lib/sql-sites.cjs');
 const { runDefense, format } = require('../scripts/pg-defense.cjs');
+const measured = require('./fixtures/detection/measured-table.cjs');
 
 const load = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/detection', name), 'utf8'));
 const LEVELS = ['none', 'low', 'check', 'first'];
@@ -68,6 +69,40 @@ test('the 120 labelled cases keep their results', () => {
   totals(rows, { found: 60, raised: 0 });
 });
 
+// Counted as in docs/measurements.md: the line of the place itself has to be on the lines of the key.
+test('the 120 measured cases keep their results', () => {
+  const rows = measured.cases.map((c) => ({
+    ...c,
+    got: highest(measured.sitesOf(c).filter((s) => !c.vulnerable || measured.near(c, s))),
+  }));
+  compare(rows);
+  totals(rows, { found: 58, raised: 1 });
+});
+
+test('the recorded answers of the compared tools give the numbers of the documents', () => {
+  const { cases, tools, results, casesSha256, fingerprint, near, recorded, count } = measured;
+  assert.equal(fingerprint(), casesSha256, 'a measured case was changed, so the recorded answers do not belong to it any more');
+  for (const tool of Object.keys(tools)) {
+    for (const c of cases) {
+      const { at, ...said } = results[c.id][tool];
+      const right = c.vulnerable ? { found: recorded(tool)(c).some((w) => near(c, w)) } : { warned: at.length > 0 };
+      assert.deepEqual(said, right, `${c.id} ${tool}`);
+    }
+  }
+  // v0.31.0 has no row of its own: docs/measurements.md says that it gives the same as v0.33.0.
+  assert.deepEqual(count(recorded('v0.31.0')), count(recorded('v0.33.0')));
+  for (const doc of ['README.md', 'README.en.md', 'docs/measurements.md']) {
+    const lines = fs.readFileSync(path.join(__dirname, '..', doc), 'utf8').split('\n');
+    for (const [tool, { name }] of Object.entries(tools)) {
+      if (tool === 'v0.31.0') continue;
+      const rows = lines.filter((l) => l.startsWith(`| ${name}`)).map((l) => l.split('|').slice(2, -1).map(Number));
+      assert.equal(rows.length, 1, `${doc}: one row for ${name}`);
+      const { found, warned, js, ts } = count(recorded(tool));
+      assert.deepEqual(rows[0], [found, warned, js, ts].slice(0, doc.startsWith('README') ? 2 : 4), `${doc}: ${name}`);
+    }
+  }
+});
+
 for (const [name, fixture] of [['JavaScript', 'parts-app-js.json'], ['TypeScript', 'parts-app-ts.json']]) {
   test(`the 16 planted places of the ${name} app are found, and nothing else is a warning`, () => {
     const { files, cases } = load(fixture);
@@ -98,7 +133,7 @@ test('packages with the shape of 12 public advisories keep their results, and th
 });
 
 test('a case that the list gets wrong says in the fixture what is right', () => {
-  for (const name of ['labelled.json', 'parts-app-js.json', 'parts-app-ts.json', 'advisories.json']) {
+  for (const name of ['labelled.json', 'measured.json', 'parts-app-js.json', 'parts-app-ts.json', 'advisories.json']) {
     for (const c of load(name).cases) {
       const wrong = c.vulnerable === false ? c.now === 'first' : c.now !== 'first' || c.repairedNow === 'first';
       assert.equal(typeof c.right === 'string', wrong, `${name} ${c.id}`);
