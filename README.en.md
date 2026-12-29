@@ -73,6 +73,8 @@ We wrote 60 new vulnerable and 60 new safe pieces of code and ran them against P
 | eslint-plugin-sonarjs 4.2.3 | 14 | 9 |
 | semgrep 1.176.1 (four public rule sets) | 2 | 2 |
 
+The 120 pieces with their labels (`measured.json`) and what each tool said about them (`measured-results.json`) are published in [`test/fixtures/detection/`](test/fixtures/detection/README.md#the-measured-cases). The large application below, the list of its planted places and the records of the agent sessions are not published.
+
 - **Strong.** It found 24 of the 25 vulnerable TypeScript pieces. It found all 15 that use Prisma, TypeORM, Drizzle, Kysely or postgres.js; CodeQL found none of these.
 - **Weak.** These pieces are short. In a large application expect more mistakes. In one with 1,269 source files and 24 planted places it named 18 to look at first and 5 to check; for the last one it named the line of the helper function that the value goes through. It also warned about 2 of 12 safe places. For 9 of 10 published vulnerabilities the place was in the list, but 7 of these were only "to check", not warnings.
 - **In that large application it hardly helped a large model, and it helped a small one that was told to use the skill.** Measured with a candidate of v0.34.0 before its release: of the 24 places Opus 5.6 found 22 without the plugin and 22 or 23 with it. Haiku 5.5 found 14 to 15 without it and 18 to 20 when the request named the skill. In a small application with 16 places both models closed all of them without the plugin as well (measured with v0.31.0).
