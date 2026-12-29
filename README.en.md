@@ -150,7 +150,14 @@ pool.query(`SELECT id FROM people WHERE email = '${email}'`);
 pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 ```
 
-It edits only a simple `SELECT` that a JavaScript file passes as the single argument to a `Pool` or `Client` of `pg` created in the same file. The value has to be compared with an equals sign; several conditions may be joined with `AND`. `new Pool()` has no options, or their values are only strings, numbers, `true` or `false`, and single variables (`process.env.DATABASE_URL` included). A query on a pool with an object in its options, such as `ssl: { … }`, with an option that this tool does not know, such as `maxUses`, or with the options in a variable is not edited. Everything else is left as it is and stands in the list at its own level; only a place to look at first is a warning.
+It edits only a query that meets all of these conditions. Everything else is left as it is and stands in the list at its own level; only a place to look at first is a warning.
+
+- **The query.** A simple `SELECT` that a JavaScript file passes as the single argument. The value has to be compared with an equals sign; several conditions may be joined with `AND`.
+- **Where the pool is made.** A `Pool` or `Client` of `pg` that the same file creates. `new Pool()` has no options, or their values are only strings, numbers, `true` or `false`, and single variables (`process.env.DATABASE_URL` included). With an object in the options, such as `ssl: { … }`, with an option that this tool does not know, such as `maxUses`, or with the options in a variable, the query is not edited.
+- **How the pool is used.** The file uses the pool only through `query`, `connect` and `end`. When it exports the pool (`module.exports = pool`), calls another method such as `pool.on(…)` or passes the pool to a function, no query of that file is edited.
+- **The file.** It holds no code that changes quotes by hand. When a file calls `.replace(…)` or uses a name with `escape` in it, no query of that file is edited.
+
+So the queries of an application that creates its pool in one file and exports it to the others are not edited. [All conditions](docs/scope.md#자동으로-고치는-조건) (Korean)
 
 > [!WARNING]
 > If another place has already doubled the quotes of the value (`'` to `''`), a value such as `O'Brien` is not found any more after the edit. The report of `apply` lists the edited lines first; check for each where its value comes from.
