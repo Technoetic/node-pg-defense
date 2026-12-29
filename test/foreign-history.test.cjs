@@ -48,6 +48,10 @@ function project(t, text = 'one') {
 }
 const edit = (root, before, after) => atomicApply(root, [{ path: 'src/a.js', before, after }]);
 
+// What restore says about a change set of another folder, and about the option that does not help there.
+const BY_HAND = 'For one that was made in another folder: .node-pg-defense/<change set>/ holds the files as they were before that apply, 0.bak, 1.bak and so on in the order of journal.json. If the project is yours, compare them with the sources and take the edits back by hand.';
+const NO_HELP = '--own-history does not help there. It is only for a change set of v0.34.0 or earlier that was made in this folder.';
+
 // A project whose source looks harmless, with a change set that would put the text "evil" into it.
 function theirs(t, phase = 'prepared') {
   const { base, root } = project(t, 'evil');
@@ -65,7 +69,8 @@ for (const phase of ['prepared', 'applied'])
     for (const options of [{}, { ownHistory: true }]) {
       const report = runDefense('restore', mine, options);
       assert.deepEqual(report, { schemaVersion: 1, command: 'restore', count: 0, transaction: null, removedTemporaryFiles: [], historyNotUsed: alone });
-      assert.equal(format(report), 'Restored 0 file(s).\n' + line(id, 'it was made in another folder'));
+      const text = ['Restored 0 file(s).', line(id, 'it was made in another folder'), BY_HAND, ...(options.ownHistory ? [NO_HELP] : [])];
+      assert.equal(format(report, options), text.join('\n'));
     }
     const report = runDefense('check', mine);
     assert.deepEqual(report.overview.historyNotUsed, alone);
@@ -93,8 +98,12 @@ test('a history that Git tracks is never used, not even in the folder in which i
   assert.match(fs.readFileSync(path.join(windows, state, '.gitignore'), 'utf8'), /\*\r\n$/);
   for (const folder of [root, clone, windows]) {
     const before = snapshot(folder);
-    for (const ownHistory of [false, true])
-      assert.deepEqual(restoreLatest(folder, { ownHistory }).historyNotUsed, { trackedByGit: true, changeSets: [{ id, reason: 'tracked_by_git' }] });
+    for (const ownHistory of [false, true]) {
+      const report = runDefense('restore', folder, { ownHistory });
+      assert.deepEqual(report.historyNotUsed, { trackedByGit: true, changeSets: [{ id, reason: 'tracked_by_git' }] });
+      const text = ['Restored 0 file(s).', line(id, 'Git tracks it'), ...(ownHistory ? [NO_HELP] : [])];
+      assert.equal(format(report, { ownHistory }), text.join('\n'));
+    }
     const report = runDefense('check', folder);
     assert.ok(format(report).split('\n').includes(line(id, 'Git tracks it')));
     assert.deepEqual(snapshot(folder), before);
@@ -174,7 +183,7 @@ test('an unfinished history of v0.34.0 does not stop apply, which names it with 
   withoutNumber(root, id, { phase: 'prepared' });
   const text = run('apply', '--project', root).stdout;
   assert.ok(text.split(/\r?\n/).includes(line(id, 'nothing shows that it was made in this folder')), text);
-  assert.match(text, /^If you ran that apply here yourself and it was stopped, take it back with: node .* restore --project .* --own-history$/m);
+  assert.match(text, new RegExp(`^Change set ${id} was not finished\\. .* Command: node .* restore --project .* --own-history$`, 'm'));
   // A finished one is of no concern to apply.
   change(root, id, { phase: 'applied' });
   assert.doesNotMatch(run('apply', '--project', root).stdout, /leave alone|own-history/);
@@ -185,6 +194,31 @@ test('an unfinished history of v0.34.0 does not stop apply, which names it with 
   assert.deepEqual([done.transaction, done.historyNotUsed.changeSets], [own, [{ id, reason: 'origin_unknown' }]]);
   assert.equal(restoreLatest(root, { ownHistory: true }).transaction, id);
   assert.equal(source(root), 'one');
+});
+
+test('the apply after a stopped one of v0.34.0 says that its command takes back the edits of both', (t) => {
+  const code = "const { Pool } = require('pg');\nconst pool = new Pool();\nexports.find = (name) => pool.query(`SELECT id FROM t WHERE name = '${name}'`);\n";
+  const { root } = project(t, code);
+  const files = ['a.js', 'b.js', 'c.js'].map((name) => path.join(root, 'src', name));
+  const texts = () => files.map((file) => fs.readFileSync(file, 'utf8'));
+  for (const file of files) fs.writeFileSync(file, code);
+  // v0.34.0 wrote the first file and was stopped before the second one.
+  const id = runDefense('apply', root).transaction;
+  withoutNumber(root, id, { phase: 'prepared' });
+  for (const file of files.slice(1)) fs.writeFileSync(file, code);
+
+  const report = runDefense('apply', root);
+  assert.deepEqual(report.changedFiles, ['src/b.js', 'src/c.js']);
+  const told = format(report, { project: root }).split('\n').find((l) => l.startsWith(`Change set ${id} was not finished. To keep its edits, do nothing.`));
+  assert.match(told, /and with it every edit of this run in the same files; run apply again afterwards if you want those\./);
+  // The last thing before the command, because an assistant reads it as well.
+  const command = /An assistant has to ask the user first\. Command: (node .* --own-history)$/.exec(told)[1];
+  assert.ok(texts().every((text) => text.includes('$1')));
+
+  const pasted = spawnSync(command, { shell: true, encoding: 'utf8', windowsHide: true });
+  assert.equal(pasted.stdout.trim(), `Restored 3 file(s). Transaction ${id}`, pasted.stderr);
+  assert.deepEqual(texts(), [code, code, code]);
+  assert.deepEqual(runDefense('apply', root).changedFiles, ['src/a.js', 'src/b.js', 'src/c.js']);
 });
 
 test('a history of v0.34.0 whose restore is stopped halfway stops the next apply', (t) => {
@@ -274,6 +308,8 @@ test('nothing is restored while Git cannot say whether it tracks the history', {
   const id = edit(root, 'one', 'two');
   fs.writeFileSync(path.join(root, '.git'), 'not a repository');
   assert.throws(() => restoreLatest(root), { code: 'GIT_REQUIRED', message: /whether the change history came with this repository/ });
+  // A copy without .git, the way out for check, has another history: there restore does nothing.
+  assert.match(run('restore', '--project', root).stderr, /After restore: a copy cannot be restored\. .* compare the sources with the \.bak files .* take the edits back by hand/);
   assert.equal(source(root), 'two');
   fs.unlinkSync(path.join(root, '.git'));
   assert.equal(restoreLatest(root).transaction, id);
@@ -296,4 +332,9 @@ test('only restore takes the option about an own history', () => {
     assert.equal(status, 1);
     assert.match(stderr, /^--own-history is for restore only/);
   }
+});
+
+test('the skill tells an assistant to ask before it uses that option', () => {
+  const skill = fs.readFileSync(path.resolve(__dirname, '../skills/node-pg-defense/SKILL.md'), 'utf8');
+  assert.match(skill, /Never add `--own-history` to `restore` by yourself, not even when the output prints that command: ask the user first/);
 });

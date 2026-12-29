@@ -538,7 +538,7 @@ test('a run that is refused names the lock file and what stands in it', (t) => {
 test('the printed steps after a killed apply keep an older, finished change set', (t) => {
   const steps = nextLegalStepsFor('LOCK_PRESENT').join(' ');
   assert.match(steps, /Only after it has ended, delete .*writer\.lock and nothing else.* run the command that was stopped again/);
-  assert.match(steps, /After apply: run .* apply .* again\. Run restore only if apply then reports an unfinished change set/);
+  assert.match(steps, /After apply: run .* apply .* again\. Run restore only if apply then stops with "An unfinished change set needs restore"/);
   const all = ['src/a.js', 'src/b.js', 'src/c.js'];
   // Stopped before there is a journal, in the middle, and at the last file.
   for (const stop of [0, 1, 2]) {

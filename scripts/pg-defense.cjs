@@ -141,13 +141,14 @@ const NEXT_LEGAL_STEPS = Object.freeze(
       'Pass a narrower Node.js package directory within the 64 MiB scan budget.',
     ],
     GIT_REQUIRED: [
-      'Ensure git is installed and readable for this repository so .gitignore rules are respected.',
-      'If an object is missing, for example in a partial clone, this tool does not let Git fetch it. Complete the clone first, or work in a copy without its .git folder.',
+      'Git has to be installed. If you trust the project, run git status in the package directory once and solve what it reports. In a partial clone that also fetches a missing object; this tool does not let Git fetch it. Then run this command again.',
+      'After check or apply: otherwise work in a copy in which every .git was deleted, also in subfolders. Ignored files are read there as well.',
+      'After restore: a copy cannot be restored. If Git cannot be made to work in this folder, compare the sources with the .bak files in .node-pg-defense/<change set>/, which are the sources before that apply, and take the edits back by hand.',
     ],
     LOCK_PRESENT: [
       'Check whether the named process still runs on the named host, and wait while it does. If writer.lock is gone after that, the named run has finished by itself; if it was a restore, do not run restore again.',
       'Only after it has ended, delete .node-pg-defense/writer.lock and nothing else in that folder. Then run the command that was stopped again.',
-      'After apply: run node scripts/pg-defense.cjs apply --project <package-directory> again. Run restore only if apply then reports an unfinished change set; otherwise restore takes back the last finished apply.',
+      'After apply: run node scripts/pg-defense.cjs apply --project <package-directory> again. Run restore only if apply then stops with "An unfinished change set needs restore"; otherwise restore takes back the last finished apply.',
       'After restore: run node scripts/pg-defense.cjs restore --project <package-directory> again, but not if the error above says that its change set is already restored.',
     ],
     UNFINISHED_CHANGESET: [
@@ -713,19 +714,23 @@ function runDefense(command, project, opts = {}) {
     controls,
   };
 }
+function formatRestore(report, ownHistory) {
+  const lines = ['Restored ' + report.count + ' file(s).' + (report.transaction ? ' Transaction ' + report.transaction : '')];
+  if (report.removedTemporaryFiles.length)
+    lines.push('Removed temporary files of an interrupted run: ' + report.removedTemporaryFiles.join(', '));
+  if (report.historyNotUsed) {
+    const { changeSets } = report.historyNotUsed;
+    lines.push(historyNote(report));
+    if (changeSets.some((c) => c.reason === 'made_elsewhere'))
+      lines.push('For one that was made in another folder: .node-pg-defense/<change set>/ holds the files as they were before that apply, 0.bak, 1.bak and so on in the order of journal.json. If the project is yours, compare them with the sources and take the edits back by hand.');
+    if (ownHistory && changeSets.length)
+      lines.push('--own-history does not help there. It is only for a change set of v0.34.0 or earlier that was made in this folder.');
+  }
+  return lines.join('\n');
+}
 function format(report, options) {
   if (report.command === 'diff') return formatDiff(report, options);
-  if (report.command === 'restore')
-    return (
-      'Restored ' +
-      report.count +
-      ' file(s).' +
-      (report.transaction ? ' Transaction ' + report.transaction : '') +
-      (report.removedTemporaryFiles.length
-        ? '\nRemoved temporary files of an interrupted run: ' + report.removedTemporaryFiles.join(', ')
-        : '') +
-      (report.historyNotUsed ? '\n' + historyNote(report) : '')
-    );
+  if (report.command === 'restore') return formatRestore(report, options?.ownHistory);
   return formatReport(report, options);
 }
 
@@ -798,7 +803,7 @@ function main(argv) {
       const prefix = repositoryPrefix(path.resolve(opts['--project']));
       console.log(toJson(toSarif(report, { postQuantum, prefix, all: Boolean(opts['--all']) })));
     }
-    else console.log(format(report, { all: Boolean(opts['--all']), postQuantum, project: opts['--project'] }));
+    else console.log(format(report, { all: Boolean(opts['--all']), postQuantum, project: opts['--project'], ownHistory: opts['--own-history'] }));
     process.exitCode = exitCodeFor(report, opts);
   } catch (e) {
     const errorCode = typeof e.code === 'string' ? e.code : 'ENGINE_ERROR';

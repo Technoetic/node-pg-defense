@@ -177,7 +177,30 @@ test('a list that lacks an object is not taken for complete', { skip }, (t) => {
   // git diff does not show an edit of an ignored file, so nothing is edited.
   assert.throws(() => runDefense('apply', root), { code: 'GIT_REQUIRED', message: /^Nothing was changed\. An object is missing/ });
   assert.equal(fs.readFileSync(path.join(root, 'src/a.js'), 'utf8'), SOURCE);
-  assert.match(nextLegalStepsFor('GIT_REQUIRED').join(' '), /does not let Git fetch it/);
+  const steps = nextLegalStepsFor('GIT_REQUIRED').join(' ');
+  assert.match(steps, /If you trust the project, run git status .* this tool does not let Git fetch it\. Then run this command again/);
+  assert.match(steps, /After check or apply: otherwise work in a copy in which every \.git was deleted, also in subfolders/);
+});
+
+test('git status brings the missing object of a partial clone, as the printed step says', { skip }, (t) => {
+  const { base, root } = project(t, { 'other/.gitignore': 'made.js\n', 'other/b.js': SOURCE });
+  const person = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false'];
+  git(root, 'init', '-q');
+  git(root, 'add', '.');
+  git(root, ...person, 'commit', '-q', '--no-verify', '-m', 'first');
+  git(root, 'config', 'uploadpack.allowFilter', 'true');
+  git(root, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+  const clone = path.join(base, 'clone');
+  git(base, 'clone', '-q', '--filter=blob:none', '--sparse', 'file://' + (path.sep === '/' ? '' : '/') + root.replaceAll('\\', '/'), clone);
+  git(clone, 'sparse-checkout', 'set', '--cone', 'src');
+  // The build writes into the folder that was left out, so Git needs the ignore file that is not here.
+  write(clone, { 'other/made.js': SOURCE });
+  assert.equal(runDefense('check', clone).overview.gitIgnoreRulesNotUsed, 'missing_object');
+  assert.throws(() => runDefense('apply', clone), { code: 'GIT_REQUIRED' });
+  git(clone, 'status', '--short');
+  const report = runDefense('check', clone);
+  assert.equal('gitIgnoreRulesNotUsed' in report.overview, false);
+  assert.deepEqual(report.candidates.map((c) => c.file), ['src/a.js']);
 });
 
 test('an ignore file that a sparse checkout left out is still used when its object is there', { skip }, (t) => {
