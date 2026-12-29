@@ -141,6 +141,7 @@ const NEXT_LEGAL_STEPS = Object.freeze(
     ],
     GIT_REQUIRED: [
       'Ensure git is installed and readable for this repository so .gitignore rules are respected.',
+      'If an object is missing, for example in a partial clone, this tool does not let Git fetch it. Complete the clone first, or work in a copy without its .git folder.',
     ],
     LOCK_PRESENT: [
       'Check whether the named process still runs on the named host, and wait while it does. If writer.lock is gone after that, the named run has finished by itself; if it was a restore, do not run restore again.',
@@ -381,8 +382,14 @@ function runDefense(command, project, opts = {}) {
     err.code = 'INVALID_OPTIONS';
     throw err;
   }
-  const { root, files, skipped, notRead, stack, otherDatabase, canTransformPg } = scanProject(path.resolve(project));
+  const { root, files, skipped, notRead, stack, otherDatabase, canTransformPg, rulesNotUsed } = scanProject(path.resolve(project));
   if (stack === null && (command === 'apply' || otherDatabase)) throw missingDriver(otherDatabase);
+  if (command === 'apply' && rulesNotUsed === 'missing_object') {
+    // git diff would not show an edit of a file that Git ignores.
+    const err = new Error('Nothing was changed. An object is missing in this Git repository, so its ignore rules cannot be used.');
+    err.code = 'GIT_REQUIRED';
+    throw err;
+  }
   let heldBack = 0; // edits that apply would make if the driver, the lock file and the workspace were clear
   const { sqlSites, covers, replaces, followed, markAutomaticEdits } = buildSqlSites(files);
   // Packages of a monorepo often get the driver from another package. Their SQL is read all the same.
@@ -651,6 +658,7 @@ function runDefense(command, project, opts = {}) {
       heldBack,
       sqlSites,
       postgresqlConfirmed: stack !== null,
+      rulesNotUsed,
     }),
     sqlSites,
     advisoryVintage,
