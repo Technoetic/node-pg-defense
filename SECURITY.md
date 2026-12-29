@@ -32,7 +32,7 @@ One person maintains this project. No time is promised for an answer or for a re
 
 ## When a release has a fault
 
-GitHub locks the files and the tag of a published release (every release since v0.30.2), so they cannot be changed or exchanged. A new release with a higher number repairs the fault. The notes of the faulty release then get a line on top that says so and names the new one: look at the notes of your version from time to time.
+GitHub locks the files and the tag of a published release (every release since v0.30.2), so they cannot be changed or exchanged. A new release with a higher number repairs the fault, and its notes begin with the versions that have it. The notes of an older release may not say that it has the fault, so look at the [newest release](https://github.com/Technoetic/node-pg-defense/releases/latest) from time to time.
 
 ## When the maintainer is away
 
@@ -65,11 +65,11 @@ This record does not see a socket that is opened without loading a module by nam
 
 ### What Git does
 
-`check` and `apply` start Git to learn which files of the package Git tracks or ignores. They use commands of Git that only read, such as `git ls-files`, and start no other program.
+`check` and `apply` start Git to learn which files of the package Git tracks or ignores. When there is a change history in `.node-pg-defense/`, `check`, `apply` and `restore` also ask Git whether it tracks that history; if Git cannot answer, `apply` and `restore` change nothing. They use commands of Git that only read, such as `git ls-files`, and start no other program.
 
 Git also reads the configuration that lies in the project folder, and that can come from somebody else. It may shape the list of files, but it must not make Git start a program or open a connection. So every call carries settings that win over it:
 
-- `core.fsmonitor=false`: no program that tells Git which files have changed.
+- `core.fsmonitor=` with an empty value: no program that tells Git which files have changed.
 - `GIT_NO_LAZY_FETCH=1` and `GIT_ALLOW_PROTOCOL=none`: no fetch of a missing object, and no protocol to connect with.
 - `GIT_TERMINAL_PROMPT=0`: no question that waits for an answer.
 - `safe.bareRepository=explicit`: no configuration from a repository that lies in the project as ordinary files.
@@ -113,7 +113,7 @@ The report is a list of places to review. The scanner cannot know what it missed
 
 - It refuses files with hidden bidirectional or invisible Unicode characters, and leaves hard-linked and read-only files alone and names them.
 - It compares SHA-256 hashes before it writes and before it restores. A restore checks every file of a change set before the first write and names all files in conflict.
-- It uses only change sets that were made in that very `.node-pg-defense/` folder and that Git does not track. One that came with the project, in a clone, a copy or an archive, is named and left alone. Change sets of v0.34.0 and earlier do not say where they were made: [what to do with them](docs/upgrade.md) (Korean).
+- It uses only change sets that were made in that very `.node-pg-defense/` folder and that Git does not track. It knows them by the file number of their folder, which stands in the journal ([how far that goes](#known-limits)). One that came with the project, in a clone, a copy or an archive, is named and left alone. Change sets of v0.34.0 and earlier do not say where they were made: [what to do with them](docs/upgrade.md) (Korean).
 - It removes only temporary files that its own unfinished change set left behind.
 - It flushes backup files and, on POSIX, the directory entries of the journal before it replaces a source file.
 - It records content-free entries in `.node-pg-defense/events.jsonl` with `appendLineDurable()`, which repairs a line that a crash cut off.
@@ -148,6 +148,7 @@ When the parse that checks a planned edit stops at a limit or at the stack, the 
 These are known and not repaired:
 
 - **A `.git` that came with the project, on Windows.** A `.git` folder or `.git` file from somebody else, for example out of an archive, can name a file on another computer (`//computer/share`). The commands that read a project start Git, and Git opens that file. Windows then connects to that computer and may sign you in there. Check a copy from which every `.git`, also in subfolders, was deleted. A project that you cloned yourself is not concerned: there your own Git made `.git`.
+- **The mark of a change set.** The file number that shows where a change set was made is not secret. An archive with very many change sets and guessed numbers could hit the right one by chance, and `restore` would then use it.
 - **Several parses of one file.** One run parses a JavaScript file up to ten times: as a module and as a script, for the JS security scanner, the PQC scanner, the comment stripper, the codemod analysis and its replay. The time for one file is a multiple of one parse.
 - **Module or script.** The scanner reads every JavaScript file as a module first, and as a script only when the module reading has a syntax error. The codemod analysis does the same except for `.cjs` files (script only) and `.mjs` files (module only), whatever the `"type"` of the package is. A file written so that both readings parse and differ is judged by its module reading, also where Node.js runs it as a script.
 - **Near the edge of the stack.** The scanner, the comment stripper behind the catalogue markers and the codemod analysis parse a file separately, and one parse can fail where another succeeds. When only the comment stripper fails, the markers of that file come from the linear comment stripper without a note.

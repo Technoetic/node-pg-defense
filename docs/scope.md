@@ -36,6 +36,11 @@
 
 Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다. 앱 폴더와 그 위에 `.git`이 없고 환경 변수 `GIT_DIR`로만 저장소를 가리키면 Git을 쓰지 않는 폴더로 보고 무시 규칙도 따르지 않습니다. 이때는 `GIT_WORK_TREE`도 함께 주세요.
 
+두 경우에는 `check`가 폴더를 직접 훑습니다. 그러면 Git이 무시하는 파일도 읽고, 그 사실과 이유를 보고서에 한 줄(`Git's ignore rules were not used`)로 적습니다.
+
+- 검사할 폴더나 그 위의 폴더가 bare 저장소(작업 파일 없이 Git 기록만 두는 폴더)일 때
+- 일부만 받은 저장소(partial clone)에 무시 규칙을 읽는 데 필요한 것이 빠져 있을 때. 이때 `apply`는 아무것도 고치지 않고 멈춥니다. 믿는 프로젝트라면 `git status`를 한 번 실행해 Git이 빠진 것을 받게 한 뒤 다시 실행하세요.
+
 ## 읽지 않는 파일
 
 - 점으로 시작하는 폴더. `.github/workflows`, `.github/codeql`, `.semgrep`의 YAML과 JSON만 읽습니다. `.devcontainer/`, `.config/` 같은 나머지 폴더는 보고서의 `Not read` 줄에 이름이 나옵니다.
