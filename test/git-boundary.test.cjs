@@ -16,7 +16,7 @@ const bareOption = 'safe.bareRepository=explicit';
 const calls = [];
 let older = false;
 childProcess.spawnSync = (file, args, options) => {
-  calls.push({ file, args, env: options.env });
+  calls.push({ file, args, env: options.env, cwd: options.cwd });
   if (!older) return spawnSync(file, args, options);
   const at = args.indexOf(bareOption);
   const { GIT_NO_LAZY_FETCH, ...env } = options.env;
@@ -27,6 +27,7 @@ const { runDefense, format, nextLegalStepsFor } = require('../scripts/pg-defense
 const { toSarif } = require('../lib/sarif.cjs');
 childProcess.spawnSync = spawnSync;
 
+const cli = path.resolve(__dirname, '../scripts/pg-defense.cjs');
 const skip = spawnSync('git', ['--version']).status === 0 ? false : 'git unavailable';
 const SOURCE = "const { Pool } = require('pg');\nconst pool = new Pool();\nexports.find = (name) => pool.query(`SELECT id FROM t WHERE name = '${name}'`);\n";
 const NOT_USED = "Git's ignore rules were not used, so ignored files are read as well: ";
@@ -128,6 +129,20 @@ test('Git opens no connection for an http address in a partial clone', { skip },
   }
 });
 
+test('a program named git that lies in the project is not taken for Git, also when check is started there', { skip }, (t) => {
+  const { root, marker } = project(t, { '.gitignore': 'made.js\n', 'src/made.js': SOURCE });
+  git(root, 'init', '-q');
+  // Windows looks for a program in the current folder first. A text cannot run there, so check would fail.
+  write(root, { 'git.exe': 'no program\n', git: `#!/bin/sh\necho started > '${marker}'\n` });
+  fs.chmodSync(path.join(root, 'git'), 0o755);
+  // Some shells switch that look off with this variable, but a window that a user opens does not.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^NoDefaultCurrentDirectoryInExePath$/i.test(name)));
+  const run = spawnSync(process.execPath, [cli, 'check', '--project', '.', '--json'], { cwd: root, env, encoding: 'utf8', windowsHide: true });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout).candidates.map((c) => c.file), ['src/a.js']);
+  assert.equal(fs.existsSync(marker), false);
+});
+
 test('every call of Git carries the options and the environment that close these ways', { skip }, (t) => {
   const { root } = project(t);
   git(root, 'init', '-q');
@@ -135,8 +150,9 @@ test('every call of Git carries the options and the environment that close these
   calls.length = 0;
   assert.throws(() => scanProject(root), { code: 'NOTHING_TO_READ', message: /Git ignores the files/ });
   assert.deepEqual(calls.map(({ args }) => args[args.indexOf('-C') + 2]), ['rev-parse', 'ls-files', 'check-ignore']);
-  for (const { file, args, env } of calls) {
+  for (const { file, args, env, cwd } of calls) {
     assert.equal(file, 'git');
+    assert.equal(cwd, path.resolve(__dirname, '../lib'));
     assert.deepEqual(args.slice(0, args.indexOf('-C') + 2), ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', bareOption, '-C', root]);
     assert.deepEqual(
       [env.GIT_ALLOW_PROTOCOL, env.GIT_NO_LAZY_FETCH, env.GIT_TERMINAL_PROMPT, env.LC_ALL],
