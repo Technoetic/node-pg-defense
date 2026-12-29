@@ -73,6 +73,8 @@ We wrote 60 new vulnerable and 60 new safe pieces of code and ran them against P
 | eslint-plugin-sonarjs 4.2.3 | 14 | 9 |
 | semgrep 1.176.1 (four public rule sets) | 2 | 2 |
 
+The 120 pieces with their labels (`measured.json`) and what each tool said about them (`measured-results.json`) are published in [`test/fixtures/detection/`](test/fixtures/detection/README.md#the-measured-cases). The large application below, the list of its planted places and the records of the agent sessions are not published.
+
 - **Strong.** It found 24 of the 25 vulnerable TypeScript pieces. It found all 15 that use Prisma, TypeORM, Drizzle, Kysely or postgres.js; CodeQL found none of these.
 - **Weak.** These pieces are short. In a large application expect more mistakes. In one with 1,269 source files and 24 planted places it named 18 to look at first and 5 to check; for the last one it named the line of the helper function that the value goes through. It also warned about 2 of 12 safe places. For 9 of 10 published vulnerabilities the place was in the list, but 7 of these were only "to check", not warnings.
 - **In that large application it hardly helped a large model, and it helped a small one that was told to use the skill.** Measured with a candidate of v0.34.0 before its release: of the 24 places Opus 5.6 found 22 without the plugin and 22 or 23 with it. Haiku 5.5 found 14 to 15 without it and 18 to 20 when the request named the skill. In a small application with 16 places both models closed all of them without the plugin as well (measured with v0.31.0).
@@ -84,6 +86,16 @@ CodeQL also finds other kinds of vulnerabilities than SQL injection. Use both. T
 
 ## Install the plugin
 
+Run the line for your program only. It registers the plugin and edits no application.
+
+```sh
+node scripts/install.cjs --host claude --no-apply
+node scripts/install.cjs --host codex --no-apply
+node scripts/install.cjs --host agy --no-apply
+```
+
+To edit the queries of an application as well, give its folder with `--project` in place of `--no-apply`. With both options the installer registers the plugin and only shows what it would edit.
+
 > [!IMPORTANT]
 > These commands register the plugin and then **edit the application** given with `--project`. Commit your work first.
 
@@ -93,7 +105,7 @@ node scripts/install.cjs --host codex --project "../my-service"
 node scripts/install.cjs --host agy --project "../my-service"
 ```
 
-Run the line for your program only. To register the plugin without editing an application, put `--no-apply` in place of `--project`. With `--start-agent` the agent starts in the application folder when the registration is done. Claude Code and Codex keep reading the registered plugin folder, so do not delete or move it. Upgrading, checking the installed version and removing are described in [Upgrade and remove](docs/upgrade.md) (Korean, with commands).
+With `--start-agent` added here the agent starts in the application folder when the registration is done. Claude Code and Codex keep reading the registered plugin folder, so do not delete or move it. Upgrading, checking the installed version and removing are described in [Upgrade and remove](docs/upgrade.md) (Korean, with commands).
 
 After that, ask in the application folder.
 
@@ -131,7 +143,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json
 
 | Option | Exit code | When |
 | --- | ---: | --- |
-| `--fail-on-incomplete` | 3 | A selected file was skipped or not analysed. A project with TypeScript files, a `pnpm-lock.yaml` or a `yarn.lock` always ends here. |
+| `--fail-on-incomplete` | 3 | A selected file was skipped or not analysed. A project with TypeScript files, a `pnpm-lock.yaml` or a `yarn.lock` always ends here. A folder named `build`, `out`, `target`, `vendor` or the like is not read even when Git tracks it, and this option does not react to it: look at the `Not read` line of the report ([what is not read](docs/scope.md#읽지-않는-파일), Korean). |
 | `--fail-on-warning` | 4 | There is a warning. A place that can be edited automatically is a warning too. |
 | `--fail-on-candidate` | 2 | An automatic edit is possible. |
 | `diff --fail-on-new-warning` | 4 | There is a warning that the earlier report does not have. |
@@ -148,7 +160,14 @@ pool.query(`SELECT id FROM people WHERE email = '${email}'`);
 pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 ```
 
-It edits only a simple `SELECT` that a JavaScript file passes as the single argument to a `Pool` or `Client` of `pg` created in the same file. The value has to be compared with an equals sign; several conditions may be joined with `AND`. `new Pool()` has no options, or their values are only strings, numbers, `true` or `false`, and single variables (`process.env.DATABASE_URL` included). A query on a pool with an object in its options, such as `ssl: { … }`, with an option that this tool does not know, such as `maxUses`, or with the options in a variable is not edited. Everything else is left as it is and stands in the list at its own level; only a place to look at first is a warning.
+It edits only a query that meets all of these conditions. Everything else is left as it is and stands in the list at its own level; only a place to look at first is a warning.
+
+- **The query.** A simple `SELECT` that a JavaScript file passes as the single argument. The value has to be compared with an equals sign; several conditions may be joined with `AND`.
+- **Where the pool is made.** A `Pool` or `Client` of `pg` that the same file creates. `new Pool()` has no options, or their values are only strings, numbers, `true` or `false`, and single variables (`process.env.DATABASE_URL` included). With an object in the options, such as `ssl: { … }`, with an option that this tool does not know, such as `maxUses`, or with the options in a variable, the query is not edited.
+- **How the pool is used.** The file uses the pool only through `query`, `connect` and `end`. When it exports the pool (`module.exports = pool`), calls another method such as `pool.on(…)` or passes the pool to a function, no query of that file is edited.
+- **The file.** It holds no code that changes quotes by hand. When a file calls `.replace(…)` or uses a name with `escape` in it, no query of that file is edited.
+
+So the queries of an application that creates its pool in one file and exports it to the others are not edited. [All conditions](docs/scope.md#자동으로-고치는-조건) (Korean)
 
 > [!WARNING]
 > If another place has already doubled the quotes of the value (`'` to `''`), a value such as `O'Brien` is not found any more after the edit. The report of `apply` lists the edited lines first; check for each where its value comes from.
