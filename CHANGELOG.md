@@ -10,7 +10,7 @@
 
 "경고가 늘 수 있습니다"는 코드를 바꾸지 않아도 새 판이 더 많은 곳을 알려 줄 수 있다는 뜻입니다. `check`는 `--fail-on-`으로 시작하는 옵션을 붙이지 않는 한 경고가 늘어도 종료 코드를 바꾸지 않습니다.
 
-## [0.34.1](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.1) · 2026-12-30
+## [0.34.1](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.1) · 2026-12-29
 
 보안 결함 두 건을 고쳤습니다. 0.1.0부터 0.34.0까지 모든 판에 있는 결함입니다. 남에게 받은 프로젝트에서 `check`나 `apply`를 실행하면 그 프로젝트에 든 `git.exe`(Windows)나 Git 설정에 적힌 프로그램이 실행될 수 있었습니다. 0.9.0부터는 `verify-pqc.cjs`도 같은 방식으로 `ssh.exe`나 `openssl.exe`를 실행할 수 있었습니다(Windows). `restore`는 프로젝트와 함께 온 `.node-pg-defense/`의 기록대로 소스 파일을 바꿀 수 있었습니다. `check`가 찾아내는 것은 그대로입니다.
 
