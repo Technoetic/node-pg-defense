@@ -153,7 +153,8 @@ test('every call of Git carries the options and the environment that close these
   for (const { file, args, env, cwd } of calls) {
     assert.equal(file, 'git');
     assert.equal(cwd, path.resolve(__dirname, '../lib'));
-    assert.deepEqual(args.slice(0, args.indexOf('-C') + 2), ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', bareOption, '-C', root]);
+    // For Git 2.35.1 and older "core.fsmonitor=false" names a program that is called false.
+    assert.deepEqual(args.slice(0, args.indexOf('-C') + 2), ['--no-optional-locks', '-c', 'core.fsmonitor=', '-c', bareOption, '-C', root]);
     assert.deepEqual(
       [env.GIT_ALLOW_PROTOCOL, env.GIT_NO_LAZY_FETCH, env.GIT_TERMINAL_PROMPT, env.LC_ALL],
       ['none', '1', '0', 'C'],
