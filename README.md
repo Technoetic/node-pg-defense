@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <p>
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.34.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.1"><img src="docs/art/badge-release.svg" alt="릴리스 v0.34.1"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </p>
@@ -23,11 +23,11 @@ Node.js와 PostgreSQL을 쓰는 앱의 코드를 읽어 SQL 인젝션과 데이�
 
 Node.js 22.16.0 이상과 Git이 필요합니다. `../my-service`를 앱의 `package.json`이 있는 폴더로 바꾸세요. `check`는 아무 파일도 바꾸지 않습니다.
 
-1. 저장소의 v0.34.0 태그를 내려받고 폴더로 이동합니다.
+1. 저장소의 v0.34.1 태그를 내려받고 폴더로 이동합니다.
 2. 대상 앱에 `check`를 실행해 경고와 자동 수정 후보를 확인합니다.
 
 ```sh
-git clone --branch v0.34.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.34.1 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 node scripts/pg-defense.cjs check --project "../my-service"
 ```
@@ -35,7 +35,7 @@ node scripts/pg-defense.cjs check --project "../my-service"
 위 그림의 작은 예제 앱을 검사하면 아래 보고서가 나옵니다(보고서 문장은 영어).
 
 ```text
-node-pg-defense 0.34.0 check | pg
+node-pg-defense 0.34.1 check | pg
 Read 4 files: 3 JavaScript, 1 settings, manifests and lock files.
 SQL text was followed through the functions and files of this package, but not into installed packages or other packages of the repository.
 
