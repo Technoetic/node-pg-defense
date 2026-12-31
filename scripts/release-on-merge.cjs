@@ -57,12 +57,15 @@ async function restart({ call, run, sleep, log = console.log, pause = 30000, lim
   if (!/^[1-9]\d{0,15}$/.test(run || '')) throw Error('Invalid run ID');
   const end = now() + limit;
   let asked = 0;
+  let seen = 0;
   for (; now() < end; await sleep(pause)) {
     const found = await call('GET', `/actions/runs/${run}`);
     if (found.path !== releaseFile || found.event !== 'workflow_run' || found.head_branch !== 'main' ||
         found.head_repository?.full_name !== repo) throw Error('Not a release run started by a merge');
     // Right after a restart GitHub may still show the attempt before it.
-    if (found.status !== 'completed' || found.run_attempt <= asked) continue;
+    if (found.status !== 'completed') continue;
+    // After ten looks at the same attempt the request is taken for lost.
+    if (found.run_attempt <= asked && ++seen < 10) continue;
     if (found.conclusion === 'success') return log('The release run passed');
     const { total_count: total, jobs } = await call('GET', `/actions/runs/${run}/jobs?filter=latest&per_page=100`);
     if (jobs.length !== total) throw Error(`GitHub listed ${jobs.length} of ${total} jobs`);
@@ -76,13 +79,22 @@ async function restart({ call, run, sleep, log = console.log, pause = 30000, lim
     const names = failed.map(job => job.name).join(', ');
     if (found.run_attempt >= maxAttempts) throw Error(`No machine for ${names} in ${found.run_attempt} attempts`);
     log(`Attempt ${found.run_attempt}: GitHub had no machine for ${names}. Starting again.`);
-    await call('POST', `/actions/runs/${run}/rerun-failed-jobs`);
     asked = found.run_attempt;
+    seen = 0;
+    try {
+      await call('POST', `/actions/runs/${run}/rerun-failed-jobs`);
+    } catch (error) {
+      if (error.refused) throw error;
+      // Only the answer may be lost. The next looks show whether the attempt has begun.
+      log(error.message);
+    }
   }
   throw Error('The release run has not finished in time');
 }
 
-async function github(method, path) {
+const wait = time => new Promise(resolve => setTimeout(resolve, time));
+
+async function github(method, path, pause = 5000) {
   for (let tries = 1; ; tries++) {
     let problem;
     try {
@@ -98,13 +110,13 @@ async function github(method, path) {
       });
       if (response.ok) return method === 'GET' ? await response.json() : null;
       problem = Error(`${method} ${path}: HTTP ${response.status}`);
-      if (response.status < 500 && response.status !== 429) tries = Infinity;
+      problem.refused = response.status < 500 && response.status !== 429;
     } catch (error) {
       problem = Error(`${method} ${path}: ${error.message}`);
     }
-    // A restart whose answer was lost may have been made, so it is not asked for twice.
-    if (method !== 'GET' || tries >= 5) throw problem;
-    await new Promise(resolve => setTimeout(resolve, 5000 * tries));
+    // A restart whose answer was lost may have been made, so it is not asked for again here.
+    if (method !== 'GET' || problem.refused || tries >= 5) throw problem;
+    await wait(pause * tries);
   }
 }
 
@@ -115,8 +127,7 @@ async function main([command]) {
     console.log(`${release ? 'Release' : 'No release'}: ${reason}`);
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `release=${release}\n`);
   } else if (command === 'restart') {
-    const sleep = time => new Promise(resolve => setTimeout(resolve, time));
-    await restart({ call: github, run: process.env.RELEASE_RUN, sleep });
+    await restart({ call: github, run: process.env.RELEASE_RUN, sleep: wait });
   } else {
     throw Error('Expected decide or restart');
   }
@@ -128,4 +139,4 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = { decide, restart, maxAttempts };
+module.exports = { decide, github, maxAttempts, restart };

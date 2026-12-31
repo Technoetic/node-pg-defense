@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { decide, restart, maxAttempts } = require('../scripts/release-on-merge.cjs');
+const { decide, github, maxAttempts, restart } = require('../scripts/release-on-merge.cjs');
 
 const root = path.join(__dirname, '..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8').replaceAll('\r', '');
@@ -62,6 +62,7 @@ test('a merge that must not be released quietly stops with an error', t => {
   git('tag', 'v0.9.0');
   const cases = [
     ['0.8.9', notes('0.8.9'), /not higher than 0\.9\.0/],
+    ['0.9.1', { 'docs/releases/v0.9.1.md': 'Node PG Defense\n\nExample.\n' }, /no release notes/],
     ['0.10.0', {}, /v0\.10\.0/],
     ['0.11.0', { 'docs/releases/v0.11.0.md': '# Node PG Defense v0.10.0\n\nExample.\n' }, /no release notes/],
     ['0.12.0', { 'docs/releases/v0.12.0.md': '# Node PG Defense v0.12.0\n' }, /no release notes/],
@@ -87,7 +88,7 @@ const passed = { id: 1, name: 'preflight', conclusion: 'success' };
 const waiting = { id: 9, name: 'publish', conclusion: 'skipped' };
 
 // attempts[n] holds the jobs of attempt n + 1. GitHub shows the old attempt once more after a restart.
-async function play(attempts, { change = {}, messages = [lost], stale = 0 } = {}) {
+async function play(attempts, { change = {}, messages = [lost], stale = 0, answer = () => true } = {}) {
   let attempt = 1;
   let shown = 1;
   let old = 0;
@@ -96,8 +97,13 @@ async function play(attempts, { change = {}, messages = [lost], stale = 0 } = {}
   const call = async (method, address) => {
     if (method === 'POST') {
       posts.push(address);
-      attempt++;
-      old = stale;
+      // The request arrives (true), arrives without an answer ('late') or gets lost ('lost').
+      const how = answer(posts.length);
+      if (how !== 'lost') {
+        attempt++;
+        old = stale;
+      }
+      if (how !== true) throw how instanceof Error ? how : Error('HTTP 502');
       return null;
     }
     if (address.includes('/annotations')) return messages.map(message => ({ message }));
@@ -120,6 +126,33 @@ test('jobs that never got a machine start again until they pass', async () => {
   assert.equal(result.error, null);
   assert.deepEqual(result.posts, Array(2).fill('/actions/runs/42/rerun-failed-jobs'));
   assert.deepEqual((await play([done])).posts, []);
+  // A request whose answer was lost is asked for again only if no new attempt shows up.
+  const late = await play([idle, done], { stale: 2, answer: () => 'late' });
+  assert.deepEqual([late.error, late.posts.length], [null, 1]);
+  const again = await play([idle, done], { answer: n => n > 1 || 'lost' });
+  assert.deepEqual([again.error, again.posts.length], [null, 2]);
+  const refused = await play([idle, done], { answer: () => Object.assign(Error('HTTP 403'), { refused: true }) });
+  assert.deepEqual([refused.error, refused.posts.length], ['HTTP 403', 1]);
+});
+
+test('GitHub is asked again only for reading, and only after a passing problem', async t => {
+  const real = global.fetch;
+  t.after(() => { global.fetch = real; });
+  const ask = async (method, statuses) => {
+    let calls = 0;
+    global.fetch = async () => {
+      const status = statuses[Math.min(calls++, statuses.length - 1)];
+      if (!status) throw Error('no connection');
+      return { ok: status < 300, status, json: async () => ({ status }) };
+    };
+    return github(method, '/example', 0).then(() => ['ok', calls], error => [Boolean(error.refused), calls]);
+  };
+  assert.deepEqual(await ask('GET', [502, 429, 0, 200]), ['ok', 4]);
+  assert.deepEqual(await ask('GET', [500]), [false, 5]);
+  assert.deepEqual(await ask('GET', [404]), [true, 1]);
+  assert.deepEqual(await ask('POST', [502]), [false, 1]);
+  assert.deepEqual(await ask('POST', [403]), [true, 1]);
+  assert.deepEqual(await ask('POST', [201]), ['ok', 1]);
 });
 
 test('a job that ran, or that a person cancelled, is not started again', async () => {
@@ -169,4 +202,38 @@ test('signing, publishing and restarting keep separate permissions, and none run
   assert.match(publish, /\n {4}needs: \[preflight, verify, typescript, hosts, rls\]\n/);
   assert.ok(publish.includes(`workflows: [${/^name: (.*)$/m.exec(sign)[1]}]`));
   assert.ok(again.includes(`workflows: [${/^name: (.*)$/m.exec(publish)[1]}]`));
+});
+
+// What decides whether a merge publishes. A change here needs the same care as a change of the scripts.
+test('the conditions of the release jobs stay as reviewed', () => {
+  const conditions = name => {
+    const jobs = read('.github/workflows/' + name).split(/^jobs:$/m)[1].split(/^ {2}(?=[a-z]+:$)/m).slice(1);
+    return Object.fromEntries(jobs.map(job => [/^[a-z]+/.exec(job)[0],
+      /^ {4}if: (?:>-\n)?([^]*?)\n {4}[a-z-]+:/m.exec(job)?.[1].replace(/\s+/g, ' ').trim()]));
+  };
+  const main = "github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main'";
+  assert.deepEqual(conditions('release.yml'), {
+    decide: `${main} && github.event_name == 'push'`,
+    bundle: `!cancelled() && ${main} && (github.event_name == 'workflow_dispatch' || ` +
+      "(needs.decide.result == 'success' && needs.decide.outputs.release == 'true'))",
+  });
+  assert.deepEqual(conditions('publish-release.yml'), {
+    source: `${main} && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && ` +
+      "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository))",
+    preflight: `needs.source.outputs.commit != '' && ${main}`,
+    verify: undefined,
+    typescript: undefined,
+    hosts: undefined,
+    rls: undefined,
+    publish: `(github.event_name == 'workflow_run' || inputs.publish) && ${main}`,
+  });
+  assert.deepEqual(conditions('restart-release.yml'), {
+    restart: "github.repository == 'Technoetic/node-pg-defense' && github.event.workflow_run.event == 'workflow_run' && " +
+      "github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.conclusion != 'skipped'",
+  });
+  const publish = read('.github/workflows/publish-release.yml');
+  assert.ok(publish.includes("\n          AFTER_MERGE: ${{ github.event_name == 'workflow_run' }}\n"));
+  assert.ok(publish.replace(/\s+/g, ' ').includes("group: >- ${{ github.event_name == 'workflow_run' && " +
+    "(github.event.workflow_run.event != 'push' || github.event.workflow_run.conclusion != 'success') && " +
+    "format('npd-nothing-{0}', github.run_id) || 'npd-explicit-release' }} cancel-in-progress: false"));
 });

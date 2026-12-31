@@ -48,13 +48,18 @@ if (path.basename(process.argv[1]) === 'curl') {
   const method = args.includes('--method') ? value('--method') : 'GET';
   const field = name => args.find(arg => arg.startsWith(name + '=')).slice(name.length + 1);
   if (address.includes('/actions/runs/')) out(state.run);
-  else if (method === 'GET') out(address.includes('?') ? state.releases : release);
+  else if (method === 'DELETE') {
+    const asset = Number(address.split('/assets/')[1]);
+    write('delete ' + asset);
+    for (const item of state.releases) item.assets = item.assets.filter(file => file.id !== asset);
+    save();
+  } else if (method === 'GET') out(address.includes('?') ? state.releases : release);
   else if (method === 'PATCH') { write('publish'); release.draft = false; save(); out(release); }
   else if (address.startsWith('https:')) {
     const name = address.split('name=')[1];
     write('upload ' + name);
     const bytes = fs.readFileSync(value('--input'));
-    release.assets.push({ name, state: 'uploaded', bytes: bytes.toString('base64'),
+    release.assets.push({ id: 900 + release.assets.length, name, state: 'uploaded', bytes: bytes.toString('base64'),
       digest: 'sha256:' + require('node:crypto').createHash('sha256').update(bytes).digest('hex') });
     save();
     out(release.assets.at(-1));
@@ -82,8 +87,8 @@ function setup(t) {
   execFileSync('git', ['init', '-q', '--bare', at('remote.git')], { env });
   git('init', '-q');
   git('remote', 'add', 'origin', at('remote.git'));
-  const merge = version => {
-    fs.writeFileSync(at('work', 'package.json'), JSON.stringify({ version }));
+  const merge = (version, more) => {
+    fs.writeFileSync(at('work', 'package.json'), JSON.stringify({ version, ...more }));
     fs.writeFileSync(at('work', `docs/releases/v${version}.md`), `# Node PG Defense v${version}\n\nExample.\n`);
     git('add', '-A');
     git('commit', '-q', '--allow-empty', '-m', version);
@@ -193,7 +198,7 @@ test('a draft or a tag that this run did not make stops the release', opts, t =>
   assert.deepEqual(other.state().writes, []);
 
   const early = setup(t);
-  early.change(state => { state.releases.push({ ...saved.releases[0] }); });
+  early.change(state => { state.releases.push({ ...saved.releases[0], target_commitish: early.commit }); });
   assert.match(early.publish().error, /was not made by this run/);
   assert.equal(early.remoteTag(), '');
 });
@@ -204,12 +209,37 @@ test('nothing is published once main has another version, or from another workfl
     at.change(state => { state.run.event = event; });
     assert.notEqual(at.publish().status, 0, event);
   }
-  at.change(state => { state.run.event = 'push'; });
-  at.merge('9.9.10');
-  at.git('reset', '-q', '--hard', at.commit);
-  assert.match(at.publish().error, /main is no longer at 9\.9\.9/);
+  at.change(state => { state.run.event = 'push'; state.run.path = '.github/workflows/verify.yml'; });
+  assert.notEqual(at.publish().status, 0);
+  at.change(state => { state.run.path = '.github/workflows/release.yml'; });
+  // The version went back, and then the same number came again with other code.
+  for (const version of ['9.9.8', '9.9.9']) {
+    at.merge(version);
+    at.git('reset', '-q', '--soft', at.commit);
+    assert.match(at.publish().error, /main did not stay at 9\.9\.9/);
+    at.git('reset', '-q', '--hard', 'origin/main');
+  }
   assert.equal(at.remoteTag(), '');
   assert.deepEqual(at.state().writes, []);
+});
+
+test('a merge that keeps the version does not stop the release', opts, t => {
+  const at = setup(t);
+  at.merge('9.9.9', { license: 'MIT' });
+  at.git('reset', '-q', '--hard', at.commit);
+  const result = at.publish();
+  assert.equal(result.status, 0, result.error);
+  assertPublished(at);
+});
+
+test('an upload that broke off is replaced', opts, t => {
+  const at = setup(t);
+  assert.notEqual(at.publish({ STOP_AT: 'upload release.tag' }).status, 0);
+  at.change(state => { state.releases[0].assets.at(-1).state = 'starter'; });
+  const result = at.publish();
+  assert.equal(result.status, 0, result.error);
+  assertPublished(at);
+  assert.equal(at.state().writes.filter(name => name.startsWith('delete')).length, 1);
 });
 
 test('a manual run still asks for the release ID before it goes on with an existing tag', opts, t => {

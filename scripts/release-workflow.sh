@@ -73,9 +73,13 @@ case ${1:-} in
     [[ -z ${RESUME_RELEASE_ID:-} || $RESUME_RELEASE_ID =~ ^[1-9][0-9]{0,15}$ ]] || die 'invalid resume release ID'
     git show "$SOURCE_COMMIT:docs/releases/$tag.md" > "$tmp/notes"
     if [[ ${AFTER_MERGE:-} == true ]]; then
-      # A run that is started again keeps its commit. Main may have gone back or on to another version since.
+      # A run that is started again keeps its commit. Main may have gone on to another version since, or back and
+      # then again to this number with other code. So every later change of the file has to keep the version.
       git fetch -q origin refs/heads/main
-      [[ $(git show FETCH_HEAD:package.json | jq -er .version) == "$version" ]] || die "main is no longer at $version"
+      later=$(git rev-list --first-parent "$SOURCE_COMMIT..FETCH_HEAD" -- package.json)
+      for id in FETCH_HEAD $later; do
+        [[ $(git show "$id:package.json" | jq -er .version) == "$version" ]] || die "main did not stay at $version"
+      done
     fi
     remote=$(git ls-remote --refs origin "$ref")
     api="repos/$repo/releases"
@@ -96,7 +100,11 @@ case ${1:-} in
               length==1 and $remote!="" and (.[0] | .draft and .author.login=="github-actions[bot]" and
               .target_commitish==$commit and (.body|sub("\\s+$";""))==($notes|sub("\\s+$";"")))' "$tmp/drafts.json" >/dev/null ||
               die 'a draft for this tag was not made by this run; inspect it before resuming by release ID'
-            jq '.[0]' "$tmp/drafts.json" > "$tmp/release.json"
+            # An upload that broke off leaves a file that is not complete and keeps its name.
+            for asset in $(jq -r '.[0].assets[] | select(.state!="uploaded") | .id' "$tmp/drafts.json"); do
+              "$gh" api --method DELETE "$api/assets/$asset"
+            done
+            jq '.[0] | .assets|=map(select(.state=="uploaded"))' "$tmp/drafts.json" > "$tmp/release.json"
           fi
         elif [[ -n $remote ]]; then
           die 'tag already exists without a public release; inspect its draft before resuming by release ID'

@@ -27,7 +27,11 @@ on:
 
 permissions: {}
 concurrency:
-  group: npd-explicit-release
+  # One release at a time. Runs that cannot publish stay out, because a new run cancels the one that waits.
+  group: >-
+    ${{ github.event_name == 'workflow_run' &&
+    (github.event.workflow_run.event != 'push' || github.event.workflow_run.conclusion != 'success') &&
+    format('npd-nothing-{0}', github.run_id) || 'npd-explicit-release' }}
   cancel-in-progress: false
 jobs:
   source:
