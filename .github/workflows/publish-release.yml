@@ -140,7 +140,7 @@ jobs:
     needs: [preflight, verify, typescript, hosts, rls]
     runs-on: ubuntu-latest
     # Room for reads that GitHub refuses for some minutes.
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: write

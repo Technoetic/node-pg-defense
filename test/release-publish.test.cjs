@@ -46,8 +46,12 @@ const refused = kind => {
 // Like the real gh, which prints the body of the refusal where the answer would be.
 const ask = kind => { if (refused(kind)) { out(refusal); console.error('gh: refused (HTTP 403)'); process.exit(1); } };
 if (program === 'git') {
-  if (refused(args[0])) { console.error('fatal: HTTP 403'); process.exit(128); }
-  process.exit(require('node:child_process').spawnSync(process.env.REAL_GIT, args, { stdio: 'inherit' }).status);
+  const push = args.includes('push');
+  const kind = push ? 'push' : args.at(-1).endsWith('^{}') ? 'tagged commit'
+    : args[0] === 'ls-remote' && state.asked.includes('git push') ? 'pushed tag' : args[0];
+  if (refused(kind)) { console.error('fatal: HTTP 403'); process.exit(128); }
+  const { status } = require('node:child_process').spawnSync(process.env.REAL_GIT, args, { stdio: 'inherit' });
+  process.exit(push && LOSE_AT === 'tag' ? 1 : status);
 } else if (program === 'curl') {
   const address = args.find(arg => arg.startsWith('https://'));
   const file = args.includes('-o') ? value('-o') : null;
@@ -91,7 +95,7 @@ if (program === 'git') {
     const open = state.releases.find(item => !item.draft);
     if (open) out(open);
     else { out({ message: 'Not Found', status: '404' }); process.exit(1); }
-  } else if (method === 'GET') out(address.includes('?') ? state.releases : release);
+  } else if (method === 'GET') out(address.includes('?') ? state.list ?? state.releases : release);
   else if (method === 'PATCH') { write('publish'); release.draft = false; done('publish', release); }
   else if (address.startsWith('https:')) {
     const name = address.split('name=')[1];
@@ -151,8 +155,8 @@ function setup(t) {
   // The script insists on the public address of the repository, so git is a stand-in too.
   const real = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   fs.writeFileSync(at('bin/git'), `#!/bin/bash\ncase "$*" in\n'remote get-url origin') echo https://github.com/${repo} ;;\n` +
-    `fetch*|ls-remote*) exec ${at('net/git')} "$@" ;;\n*) exec ${real} "$@" ;;\nesac\n`, { mode: 0o755 });
-  fs.writeFileSync(at('bin/sleep'), '#!/bin/bash\necho "$1" >> "$SLEEPS"\n', { mode: 0o755 });
+    `fetch*|ls-remote*|*' push '*) exec ${at('net/git')} "$@" ;;\n*) exec ${real} "$@" ;;\nesac\n`, { mode: 0o755 });
+  fs.writeFileSync(at('bin/sleep'), '#!/bin/bash\necho "$1" >> "$SLEEPS"\neval "$ON_SLEEP"\n', { mode: 0o755 });
   execFileSync('tar', ['-czf', at('gh.tar.gz'), '-C', dir, program]);
   const source = fs.readFileSync(path.join(__dirname, '../scripts/release-workflow.sh'), 'utf8').replaceAll('\r', '');
   const pinned = /\b[0-9a-f]{64}\b/.exec(source)[0];
@@ -166,14 +170,14 @@ function setup(t) {
   const publish = extra => {
     fs.writeFileSync(at('sleeps'), '');
     const result = spawnSync('bash', [at('publish.sh'), 'publish'], { cwd: at('work'), encoding: 'utf8', env: { ...env,
-      PATH: at('bin') + path.delimiter + env.PATH, STATE: at('state.json'), SLEEPS: at('sleeps'), REAL_GIT: real, BUNDLE: at('bundle'), GH_ARCHIVE: at('gh.tar.gz'),
+      ON_SLEEP: '', PATH: at('bin') + path.delimiter + env.PATH, STATE: at('state.json'), SLEEPS: at('sleeps'), REAL_GIT: real, BUNDLE: at('bundle'), GH_ARCHIVE: at('gh.tar.gz'),
       GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main', GITHUB_SHA: commit, GITHUB_STEP_SUMMARY: at('summary'), GH_TOKEN: 'example',
       SOURCE_COMMIT: commit, BUNDLE_RUN: '5', TAG: 'v9.9.9', TAG_OBJECT: object, EXPECTED_MANIFEST_SHA: sha256(manifest),
       AFTER_MERGE: 'true', ...extra } });
     return { status: result.status, error: result.stderr, sleeps: fs.readFileSync(at('sleeps'), 'utf8').split('\n').filter(Boolean).map(Number) };
   };
   const remoteTag = () => git('ls-remote', '--refs', 'origin', 'refs/tags/v9.9.9').split('\t')[0];
-  return { publish, state, change, merge, git, object, remoteTag, commit, files };
+  return { publish, state, change, real, merge, git, object, remoteTag, commit, files };
 }
 
 function assertPublished({ state, remoteTag, object, files, commit }) {
@@ -275,6 +279,8 @@ test('an upload that broke off is replaced', opts, t => {
   const at = setup(t);
   assert.notEqual(at.publish({ STOP_AT: 'upload release.tag' }).status, 0);
   at.change(state => { state.releases[0].assets.at(-1).state = 'starter'; });
+  // Deleting it is a write too, and its answer may get lost.
+  assert.notEqual(at.publish({ LOSE_AT: 'delete ' + at.state().releases[0].assets.at(-1).id }).status, 0);
   const result = at.publish();
   assert.equal(result.status, 0, result.error);
   assertPublished(at);
@@ -285,13 +291,15 @@ test('a manual run still asks for the release ID before it goes on with an exist
   const at = setup(t);
   assert.notEqual(at.publish({ AFTER_MERGE: 'false', STOP_AT: 'upload RELEASE.json' }).status, 0);
   assert.match(at.publish({ AFTER_MERGE: 'false' }).error, /before resuming by release ID/);
+  at.change(state => { state.refuse.id = 4; });
   const resumed = at.publish({ AFTER_MERGE: 'false', RESUME_RELEASE_ID: String(at.state().releases[0].id) });
   assert.equal(resumed.status, 0, resumed.error);
+  assert.deepEqual(resumed.sleeps, [5, 15, 60, 120]);
   assertPublished(at);
 });
 
 // What the job reads, in the order in which it first asks. A refused one must never pass for "there is no such release".
-const reads = ['gh', 'run', 'bundle', 'fetch', 'ls-remote', 'list', 'id', 'tag', 'download'];
+const reads = ['gh', 'run', 'bundle', 'fetch', 'ls-remote', 'list', 'pushed tag', 'tagged commit', 'id', 'tag', 'download'];
 const count = (list, item) => list.filter(entry => entry === item).length;
 
 test('GitHub refusing every request without a sign-in to its API does not stop a release', opts, t => {
@@ -315,7 +323,7 @@ test('a refused read is tried five times, then stops the release, and no write i
     assert.notEqual(result.status, 0, kind);
     assert.deepEqual(result.sleeps, [5, 15, 60, 120], kind);
     // Before the first write everything must be known. The last two only check what is already public.
-    if (reads.indexOf(kind) < reads.indexOf('id')) {
+    if (reads.indexOf(kind) < reads.indexOf('pushed tag')) {
       assert.deepEqual(at.state().writes, [], kind);
       assert.equal(at.remoteTag(), '', kind);
     }
@@ -344,7 +352,39 @@ test('a manual run does not take a refused lookup for a missing release either',
   assert.deepEqual(at.state().writes, writes);
 });
 
+test('an answer that is not a list of releases does not pass for "there is none"', opts, t => {
+  const at = setup(t);
+  for (const list of ['', '{}', 'null', '{"message":"Not Found"}', '[]{"message":"refused"}', '[{"tag_name":']) {
+    at.change(state => { state.list = list; });
+    assert.notEqual(at.publish().status, 0, list);
+    assert.deepEqual(at.state().writes, [], list);
+    assert.equal(at.remoteTag(), '', list);
+  }
+});
+
+test('a version that main takes back while the job waits for GitHub is not published', opts, t => {
+  for (const kind of ['ls-remote', 'list', 'pushed tag', 'id']) {
+    const at = setup(t);
+    const back = at.merge('9.9.8');
+    at.git('push', '-q', '-f', 'origin', at.commit + ':refs/heads/main');
+    at.git('reset', '-q', '--hard', at.commit);
+    at.change(state => { state.refuse[kind] = 1; });
+    const result = at.publish({ ON_SLEEP: `${at.real} push -q origin ${back}:refs/heads/main` });
+    assert.deepEqual(result.sleeps, [5], kind);
+    assert.match(result.error, /main did not stay at 9\.9\.9/, kind);
+    assert.ok(at.state().releases.every(release => release.draft), kind);
+    // The tag was already there before the last two.
+    assert.equal(at.remoteTag(), ['pushed tag', 'id'].includes(kind) ? at.object : '', kind);
+  }
+});
+
 test('a write whose answer was lost is not made again', opts, t => {
+  const lost = setup(t);
+  assert.notEqual(lost.publish({ LOSE_AT: 'tag' }).status, 0);
+  assert.equal(lost.remoteTag(), lost.object);
+  assert.equal(lost.publish().status, 0);
+  assertPublished(lost);
+  assert.equal(count(lost.state().asked, 'git push'), 1);
   for (const name of ['draft', 'upload provenance.json', 'publish']) {
     const at = setup(t);
     assert.notEqual(at.publish({ LOSE_AT: name }).status, 0, name);

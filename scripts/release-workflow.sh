@@ -21,6 +21,18 @@ fetch_bundle() {
   rm -rf "$tmp/bundle"
   "$gh" run download "$BUNDLE_RUN" --repo "$repo" --name node-pg-defense-release --dir "$tmp/bundle"
 }
+# A run that is started again keeps its commit. Main may have gone on to another version since, or back and then again
+# to this number with other code. So every later change of the file has to keep the version. That can also happen while
+# try_read waits, so this comes right before each write that cannot be taken back.
+main_stayed() {
+  local later id
+  [[ ${AFTER_MERGE:-} == true ]] || return 0
+  try_read git fetch -q origin refs/heads/main || die 'main could not be read'
+  later=$(git rev-list --first-parent "$SOURCE_COMMIT..FETCH_HEAD" -- package.json) || die 'main could not be read'
+  for id in FETCH_HEAD $later; do
+    [[ $(git show "$id:package.json" | jq -er .version) == "$version" ]] || die "main did not stay at $version"
+  done
+}
 repo=Technoetic/node-pg-defense
 [[ ${GITHUB_REPOSITORY:-} == "$repo" && ${GITHUB_REF:-} == refs/heads/main ]] || die 'main workflow required'
 [[ ${SOURCE_COMMIT:-} =~ ^[0-9a-f]{40}$ && ${BUNDLE_RUN:-} =~ ^[1-9][0-9]{0,15}$ ]] || die 'invalid source commit or run ID'
@@ -52,7 +64,8 @@ case ${1:-} in
   verify)
     for file in "${files[@]}"; do
       [[ $file == provenance.json ]] && continue
-      "$gh" attestation verify "$tmp/bundle/$file" --bundle "$tmp/bundle/provenance.json" \
+      # This also reads its trust roots from the network.
+      try_read "$gh" attestation verify "$tmp/bundle/$file" --bundle "$tmp/bundle/provenance.json" \
         --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
         --source-ref refs/heads/main --source-digest "$SOURCE_COMMIT" --deny-self-hosted-runners
     done
@@ -81,15 +94,7 @@ case ${1:-} in
     ref="refs/tags/$tag"
     [[ -z ${RESUME_RELEASE_ID:-} || $RESUME_RELEASE_ID =~ ^[1-9][0-9]{0,15}$ ]] || die 'invalid resume release ID'
     git show "$SOURCE_COMMIT:docs/releases/$tag.md" > "$tmp/notes"
-    if [[ ${AFTER_MERGE:-} == true ]]; then
-      # A run that is started again keeps its commit. Main may have gone on to another version since, or back and
-      # then again to this number with other code. So every later change of the file has to keep the version.
-      try_read git fetch -q origin refs/heads/main
-      later=$(git rev-list --first-parent "$SOURCE_COMMIT..FETCH_HEAD" -- package.json)
-      for id in FETCH_HEAD $later; do
-        [[ $(git show "$id:package.json" | jq -er .version) == "$version" ]] || die "main did not stay at $version"
-      done
-    fi
+    main_stayed
     remote=$(try_read git ls-remote --refs origin "$ref")
     api="repos/$repo/releases"
     # One signed-in list holds the public releases and the drafts. It comes whole or not at all, so a refusal cannot
@@ -119,6 +124,7 @@ case ${1:-} in
     fi
     if [[ -z $remote ]]; then
       [[ ! -e $tmp/release.json ]] || die 'release already exists without its tag'
+      main_stayed
       # Job-scoped repository token only; never save credentials or force a ref.
       git -c credential.helper= -c credential.helper="!$gh auth git-credential" push origin "$object:$ref"
     fi
@@ -156,6 +162,7 @@ case ${1:-} in
         '.assets | any(.name==$name and .digest==$digest and .state=="uploaded")' "$tmp/server.json" >/dev/null
     done
     if [[ $draft == true ]]; then
+      main_stayed
       "$gh" api --method PATCH "$api/$id" -F draft=false -f make_latest=true |
         jq -e --arg tag "$tag" --argjson id "$id" '.id==$id and .tag_name==$tag and .draft==false and .prerelease==false' >/dev/null
     fi
