@@ -14,6 +14,7 @@ try_read() {
     fi
     [[ -n $pause ]] || return 1
     printf 'GitHub did not answer this read. Trying again in %s seconds.\n' "$pause" >&2
+    waited=yes
     sleep "$pause"
   done
 }
@@ -28,6 +29,7 @@ main_stayed() {
   local later id
   [[ ${AFTER_MERGE:-} == true ]] || return 0
   try_read git fetch -q origin refs/heads/main || die 'main could not be read'
+  git merge-base --is-ancestor "$SOURCE_COMMIT" FETCH_HEAD || die 'the release commit is no longer in main'
   later=$(git rev-list --first-parent "$SOURCE_COMMIT..FETCH_HEAD" -- package.json) || die 'main could not be read'
   for id in FETCH_HEAD $later; do
     [[ $(git show "$id:package.json" | jq -er .version) == "$version" ]] || die "main did not stay at $version"
@@ -153,16 +155,21 @@ case ${1:-} in
         fi
       done
     fi
-    try_read "$gh" api "$api/$id" > "$tmp/server.json"
-    jq -e --arg tag "$tag" --argjson id "$id" --argjson draft "$draft" \
-      '.id==$id and .tag_name==$tag and .draft==$draft and .prerelease==false and (.assets|length)==8' "$tmp/server.json" >/dev/null
-    for file in "${files[@]}"; do
-      expected=$(sha256sum "$tmp/bundle/$file" | cut -d' ' -f1)
-      jq -e --arg name "$file" --arg digest "sha256:$expected" \
-        '.assets | any(.name==$name and .digest==$digest and .state=="uploaded")' "$tmp/server.json" >/dev/null
+    # Each of the two looks may wait while the other goes out of date. So both are made again until neither had to wait.
+    waited=yes
+    while [[ $waited == yes ]]; do
+      waited=no
+      main_stayed
+      try_read "$gh" api "$api/$id" > "$tmp/server.json"
+      jq -e --arg tag "$tag" --argjson id "$id" --argjson draft "$draft" \
+        '.id==$id and .tag_name==$tag and .draft==$draft and .prerelease==false and (.assets|length)==8' "$tmp/server.json" >/dev/null
+      for file in "${files[@]}"; do
+        expected=$(sha256sum "$tmp/bundle/$file" | cut -d' ' -f1)
+        jq -e --arg name "$file" --arg digest "sha256:$expected" \
+          '.assets | any(.name==$name and .digest==$digest and .state=="uploaded")' "$tmp/server.json" >/dev/null
+      done
     done
     if [[ $draft == true ]]; then
-      main_stayed
       "$gh" api --method PATCH "$api/$id" -F draft=false -f make_latest=true |
         jq -e --arg tag "$tag" --argjson id "$id" '.id==$id and .tag_name==$tag and .draft==false and .prerelease==false' >/dev/null
     fi

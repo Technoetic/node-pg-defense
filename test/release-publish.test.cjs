@@ -15,7 +15,8 @@ const repo = 'Technoetic/node-pg-defense';
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
 // GitHub as curl, gh and git see it, with its state in one file. STOP_AT names a write that fails, LOSE_AT one that is
-// made but whose answer is lost. state.refuse holds how often a kind of request is refused, state.asked every request.
+// made but whose answer is lost. state.refuse holds how often a kind of request is refused, or a list
+// of which ones, and state.asked every request.
 const standIn = `#!${process.execPath}
 const fs = require('node:fs');
 const path = require('node:path');
@@ -38,7 +39,9 @@ const program = path.basename(process.argv[1]);
 const refusal = JSON.stringify({ message: 'API rate limit exceeded', status: '403' });
 const refused = kind => {
   state.asked.push(program + ' ' + kind);
-  const left = state.refuse[kind] || 0;
+  const plan = state.refuse[kind];
+  if (Array.isArray(plan)) { const now = plan.shift(); save(); return now; }
+  const left = plan || 0;
   if (left) state.refuse[kind] = left - 1;
   save();
   return left > 0;
@@ -376,6 +379,30 @@ test('a version that main takes back while the job waits for GitHub is not publi
     // The tag was already there before the last two.
     assert.equal(at.remoteTag(), ['pushed tag', 'id'].includes(kind) ? at.object : '', kind);
   }
+});
+
+test('files that change while the job waits for its last look at main are not published', opts, t => {
+  const at = setup(t);
+  assert.notEqual(at.publish({ STOP_AT: 'publish' }).status, 0);
+  at.change(state => { state.refuse.fetch = [false, true]; });
+  const result = at.publish({ ON_SLEEP: `sed -i 's/"digest":"sha256:[0-9a-f]*"/"digest":"sha256:0"/' "$STATE"` });
+  assert.deepEqual(result.sleeps, [5]);
+  assert.notEqual(result.status, 0);
+  assert.equal(at.state().releases[0].draft, true);
+});
+
+test('a run that is started again after main went on writes nothing more', opts, t => {
+  const at = setup(t);
+  assert.notEqual(at.publish({ STOP_AT: 'upload RELEASE.json' }).status, 0);
+  const { writes } = at.state();
+  at.merge('9.9.10');
+  at.git('reset', '-q', '--hard', at.commit);
+  assert.match(at.publish().error, /main did not stay/);
+  assert.deepEqual(at.state().writes, writes);
+  // Neither does a main that no longer has the commit at all.
+  at.git('push', '-q', '-f', 'origin', at.git('commit-tree', '-m', 'example', 'HEAD^{tree}') + ':refs/heads/main');
+  assert.match(at.publish().error, /no longer in main/);
+  assert.deepEqual(at.state().writes, writes);
 });
 
 test('a write whose answer was lost is not made again', opts, t => {
