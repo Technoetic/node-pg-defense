@@ -96,8 +96,8 @@ case ${1:-} in
           # An earlier attempt of this run may have stopped between the tag and publishing. Go on with its draft only.
           "$gh" api --paginate "$api?per_page=100" | jq -s --arg tag "$tag" '[.[][] | select(.tag_name==$tag)]' > "$tmp/drafts.json"
           if [[ $(jq length "$tmp/drafts.json") != 0 ]]; then
-            jq -e --arg commit "$SOURCE_COMMIT" --arg remote "$remote" --rawfile notes "$tmp/notes" '
-              length==1 and $remote!="" and (.[0] | .draft and .author.login=="github-actions[bot]" and
+            jq -e --arg commit "$SOURCE_COMMIT" --arg remote "${remote%%$'\t'*}" --arg object "$object" --rawfile notes "$tmp/notes" '
+              length==1 and $remote==$object and (.[0] | .draft and .author.login=="github-actions[bot]" and
               .target_commitish==$commit and (.body|sub("\\s+$";""))==($notes|sub("\\s+$";"")))' "$tmp/drafts.json" >/dev/null ||
               die 'a draft for this tag was not made by this run; inspect it before resuming by release ID'
             # An upload that broke off leaves a file that is not complete and keeps its name.

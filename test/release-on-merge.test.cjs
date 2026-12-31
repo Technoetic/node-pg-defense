@@ -1,11 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const { decide, github, maxAttempts, restart } = require('../scripts/release-on-merge.cjs');
 
 const root = path.join(__dirname, '..');
@@ -88,7 +87,8 @@ const passed = { id: 1, name: 'preflight', conclusion: 'success' };
 const waiting = { id: 9, name: 'publish', conclusion: 'skipped' };
 
 // attempts[n] holds the jobs of attempt n + 1. GitHub shows the old attempt once more after a restart.
-async function play(attempts, { change = {}, messages = [lost], stale = 0, answer = () => true } = {}) {
+async function play(attempts, { change = {}, messages = [lost], stale = 0, answer = () => true, outage = () => null } = {}) {
+  let looks = 0;
   let attempt = 1;
   let shown = 1;
   let old = 0;
@@ -106,6 +106,8 @@ async function play(attempts, { change = {}, messages = [lost], stale = 0, answe
       if (how !== true) throw how instanceof Error ? how : Error('HTTP 502');
       return null;
     }
+    const problem = outage(++looks);
+    if (problem) throw problem;
     if (address.includes('/annotations')) return messages.map(message => ({ message }));
     if (address.includes('/jobs')) return { total_count: attempts[shown - 1].length, jobs: attempts[shown - 1] };
     shown = old-- > 0 ? shown : attempt;
@@ -131,6 +133,11 @@ test('jobs that never got a machine start again until they pass', async () => {
   assert.deepEqual([late.error, late.posts.length], [null, 1]);
   const again = await play([idle, done], { answer: n => n > 1 || 'lost' });
   assert.deepEqual([again.error, again.posts.length], [null, 2]);
+  // GitHub does not answer three times: for the run, for its jobs and for the annotation.
+  const quiet = await play([idle, done], { outage: n => [1, 3, 6].includes(n) && Error('HTTP 502') });
+  assert.deepEqual([quiet.error, quiet.posts.length], [null, 1]);
+  const closed = await play([idle, done], { outage: () => Object.assign(Error('HTTP 404'), { refused: true }) });
+  assert.deepEqual([closed.error, closed.posts.length], ['HTTP 404', 0]);
   const refused = await play([idle, done], { answer: () => Object.assign(Error('HTTP 403'), { refused: true }) });
   assert.deepEqual([refused.error, refused.posts.length], ['HTTP 403', 1]);
 });

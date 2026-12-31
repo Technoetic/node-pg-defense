@@ -47,10 +47,10 @@ function decide({ before, commit, git }) {
 
 // GitHub cancels a job that waited in vain for a machine. It has no runner and no steps, and an annotation says so.
 // A job that ran, or that a person cancelled, is not one of these.
-async function neverStarted(call, job) {
+async function neverStarted(get, job) {
   if (job.conclusion !== 'cancelled' || job.runner_id || job.runner_name || job.steps?.length) return false;
-  const notes = await call('GET', `/check-runs/${job.id}/annotations?per_page=100`);
-  return notes.some(({ message }) => /^The job was not acquired by Runner\b/.test(message));
+  const notes = await get(`/check-runs/${job.id}/annotations?per_page=100`);
+  return notes && notes.some(({ message }) => /^The job was not acquired by Runner\b/.test(message));
 }
 
 async function restart({ call, run, sleep, log = console.log, pause = 30000, limit = 5 * 3600000, now = Date.now }) {
@@ -58,8 +58,18 @@ async function restart({ call, run, sleep, log = console.log, pause = 30000, lim
   const end = now() + limit;
   let asked = 0;
   let seen = 0;
+  const get = async path => {
+    try {
+      return await call('GET', path);
+    } catch (error) {
+      if (error.refused) throw error;
+      log(error.message);
+      return null;
+    }
+  };
   for (; now() < end; await sleep(pause)) {
-    const found = await call('GET', `/actions/runs/${run}`);
+    const found = await get(`/actions/runs/${run}`);
+    if (!found) continue; // GitHub does not answer for now.
     if (found.path !== releaseFile || found.event !== 'workflow_run' || found.head_branch !== 'main' ||
         found.head_repository?.full_name !== repo) throw Error('Not a release run started by a merge');
     // Right after a restart GitHub may still show the attempt before it.
@@ -67,11 +77,14 @@ async function restart({ call, run, sleep, log = console.log, pause = 30000, lim
     // After ten looks at the same attempt the request is taken for lost.
     if (found.run_attempt <= asked && ++seen < 10) continue;
     if (found.conclusion === 'success') return log('The release run passed');
-    const { total_count: total, jobs } = await call('GET', `/actions/runs/${run}/jobs?filter=latest&per_page=100`);
+    const list = await get(`/actions/runs/${run}/jobs?filter=latest&per_page=100`);
+    if (!list) continue;
+    const { total_count: total, jobs } = list;
     if (jobs.length !== total) throw Error(`GitHub listed ${jobs.length} of ${total} jobs`);
     // The jobs behind one that did not pass are skipped, and start again with it.
     const failed = jobs.filter(job => !['success', 'skipped'].includes(job.conclusion));
-    const idle = await Promise.all(failed.map(job => neverStarted(call, job)));
+    const idle = await Promise.all(failed.map(job => neverStarted(get, job)));
+    if (idle.includes(null)) continue;
     if (!failed.length || idle.includes(false)) {
       const names = failed.filter((job, index) => !idle[index]).map(job => job.name).join(', ');
       throw Error(`The release run ended as ${found.conclusion} (${names || 'no failed job'}). Read its log before running it again.`);

@@ -27,7 +27,7 @@ on:
 
 permissions: {}
 concurrency:
-  # One release at a time. Runs that cannot publish stay out, because a new run cancels the one that waits.
+  # One release at a time. Runs after a failed or manual signing stay out, because a new run cancels the one that waits.
   group: >-
     ${{ github.event_name == 'workflow_run' &&
     (github.event.workflow_run.event != 'push' || github.event.workflow_run.conclusion != 'success') &&
