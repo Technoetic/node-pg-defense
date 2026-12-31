@@ -1,5 +1,10 @@
 name: Verify or publish a signed release
 on:
+  # Safe here: the signing workflow runs only on main, never for a pull request.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Signed release bundle]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       source_commit:
@@ -22,11 +27,50 @@ on:
 
 permissions: {}
 concurrency:
-  group: npd-explicit-release
+  # One release at a time. Runs after a failed or manual signing stay out, because a new run cancels the one that waits.
+  group: >-
+    ${{ github.event_name == 'workflow_run' &&
+    (github.event.workflow_run.event != 'push' || github.event.workflow_run.conclusion != 'success') &&
+    format('npd-nothing-{0}', github.run_id) || 'npd-explicit-release' }}
   cancel-in-progress: false
 jobs:
+  source:
+    name: Choose the signed bundle
+    # A bundle signed by hand is not published by itself. That still takes a manual run of this workflow.
+    if: >-
+      github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      commit: ${{ steps.choose.outputs.commit }}
+      run: ${{ steps.choose.outputs.run }}
+    steps:
+      - name: Use the given bundle, or the one of the merge if it raised the version
+        id: choose
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.source_commit || github.event.workflow_run.head_sha }}
+          RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_run || github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ && $RUN =~ ^[1-9][0-9]{0,15}$ ]]
+          if [[ $GITHUB_EVENT_NAME == workflow_run ]]; then
+            signed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?name=node-pg-defense-release" --jq .total_count)
+            if [[ $signed == 0 ]]; then
+              echo 'This merge did not raise the version. Nothing to publish.'
+              exit 0
+            fi
+          fi
+          printf 'commit=%s\nrun=%s\n' "$COMMIT" "$RUN" >> "$GITHUB_OUTPUT"
   preflight:
-    if: github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main'
+    needs: source
+    if: needs.source.outputs.commit != '' && github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -52,8 +96,8 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_COMMIT: ${{ inputs.source_commit }}
-          BUNDLE_RUN: ${{ inputs.bundle_run }}
+          SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
+          BUNDLE_RUN: ${{ needs.source.outputs.run }}
         run: bash scripts/release-workflow.sh verify
   verify:
     needs: preflight
@@ -85,7 +129,7 @@ jobs:
     with:
       release_commit: ${{ needs.preflight.outputs.source_commit }}
   publish:
-    if: inputs.publish && github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'workflow_run' || inputs.publish) && github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main'
     needs: [preflight, verify, typescript, hosts, rls]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -105,5 +149,6 @@ jobs:
           TAG: ${{ needs.preflight.outputs.tag }}
           TAG_OBJECT: ${{ needs.preflight.outputs.tag_object }}
           RESUME_RELEASE_ID: ${{ inputs.resume_release_id }}
+          AFTER_MERGE: ${{ github.event_name == 'workflow_run' }}
           EXPECTED_MANIFEST_SHA: ${{ needs.preflight.outputs.manifest_sha }}
         run: bash scripts/release-workflow.sh publish

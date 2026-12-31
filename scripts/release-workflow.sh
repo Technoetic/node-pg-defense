@@ -29,7 +29,7 @@ gh="$tmp/gh_2.108.0_linux_amd64/bin/gh"
 "$gh" api "repos/$repo/actions/runs/$BUNDLE_RUN" |
   jq -e --arg sha "$SOURCE_COMMIT" --arg repo "$repo" '
     .head_sha==$sha and .head_branch=="main" and .head_repository.full_name==$repo and
-    .path==".github/workflows/release.yml" and .event=="workflow_dispatch" and
+    .path==".github/workflows/release.yml" and (.event=="workflow_dispatch" or .event=="push") and
     .status=="completed" and .conclusion=="success"' >/dev/null
 "$gh" run download "$BUNDLE_RUN" --repo "$repo" --name node-pg-defense-release --dir "$tmp/bundle"
 files=("node-pg-defense-$tag.zip" RELEASE.json SHA256SUMS.txt SHA256SUMS.txt.sig provenance.json release-key.pem release.tag tag-signing.pub)
@@ -71,6 +71,16 @@ case ${1:-} in
     [[ $origin == "https://github.com/$repo" || $origin == "https://github.com/$repo.git" ]] || die 'unexpected origin'
     ref="refs/tags/$tag"
     [[ -z ${RESUME_RELEASE_ID:-} || $RESUME_RELEASE_ID =~ ^[1-9][0-9]{0,15}$ ]] || die 'invalid resume release ID'
+    git show "$SOURCE_COMMIT:docs/releases/$tag.md" > "$tmp/notes"
+    if [[ ${AFTER_MERGE:-} == true ]]; then
+      # A run that is started again keeps its commit. Main may have gone on to another version since, or back and
+      # then again to this number with other code. So every later change of the file has to keep the version.
+      git fetch -q origin refs/heads/main
+      later=$(git rev-list --first-parent "$SOURCE_COMMIT..FETCH_HEAD" -- package.json)
+      for id in FETCH_HEAD $later; do
+        [[ $(git show "$id:package.json" | jq -er .version) == "$version" ]] || die "main did not stay at $version"
+      done
+    fi
     remote=$(git ls-remote --refs origin "$ref")
     api="repos/$repo/releases"
     public_url="https://api.github.com/$api/tags/$tag"
@@ -82,6 +92,20 @@ case ${1:-} in
       404)
         if [[ -n ${RESUME_RELEASE_ID:-} ]]; then
           "$gh" api "$api/$RESUME_RELEASE_ID" > "$tmp/release.json"
+        elif [[ ${AFTER_MERGE:-} == true ]]; then
+          # An earlier attempt of this run may have stopped between the tag and publishing. Go on with its draft only.
+          "$gh" api --paginate "$api?per_page=100" | jq -s --arg tag "$tag" '[.[][] | select(.tag_name==$tag)]' > "$tmp/drafts.json"
+          if [[ $(jq length "$tmp/drafts.json") != 0 ]]; then
+            jq -e --arg commit "$SOURCE_COMMIT" --arg remote "${remote%%$'\t'*}" --arg object "$object" --rawfile notes "$tmp/notes" '
+              length==1 and $remote==$object and (.[0] | .draft and .author.login=="github-actions[bot]" and
+              .target_commitish==$commit and (.body|sub("\\s+$";""))==($notes|sub("\\s+$";"")))' "$tmp/drafts.json" >/dev/null ||
+              die 'a draft for this tag was not made by this run; inspect it before resuming by release ID'
+            # An upload that broke off leaves a file that is not complete and keeps its name.
+            for asset in $(jq -r '.[0].assets[] | select(.state!="uploaded") | .id' "$tmp/drafts.json"); do
+              "$gh" api --method DELETE "$api/assets/$asset"
+            done
+            jq '.[0] | .assets|=map(select(.state=="uploaded"))' "$tmp/drafts.json" > "$tmp/release.json"
+          fi
         elif [[ -n $remote ]]; then
           die 'tag already exists without a public release; inspect its draft before resuming by release ID'
         fi
@@ -90,7 +114,6 @@ case ${1:-} in
     esac
     if [[ -z $remote ]]; then
       [[ ! -e $tmp/release.json ]] || die 'release already exists without its tag'
-      git show "$SOURCE_COMMIT:docs/releases/$tag.md" > "$tmp/notes"
       # Job-scoped repository token only; never save credentials or force a ref.
       git -c credential.helper= -c credential.helper="!$gh auth git-credential" push origin "$object:$ref"
     fi
