@@ -29,7 +29,7 @@ Rows picked by an id from the request, without the customer they belong to: 2 to
 
 - 웹 요청의 처리기에서, 앞에 놓인 미들웨어까지 모두 따라간 쿼리입니다.
 - `SELECT`, `UPDATE`, `DELETE`, `INSERT ... SELECT`가 `params`, `query`, `body`에서 온 번호로 행을 고릅니다.
-- 그 표나 그 표가 가리키는 표에 고객을 나타내는 열이 있습니다. `org_id`, `organization_id`, `tenant_id`, `workspace_id` 같은 이름은 그대로 알아봅니다. `company_id`처럼 다른 뜻일 수도 있는 이름은, 앱이 그 열을 로그인한 사용자의 같은 이름의 값과 견줄 때만 고객의 열로 봅니다. 열은 `.sql` 파일의 `CREATE TABLE`과 `ALTER TABLE`, 앱의 다른 쿼리에서 읽습니다.
+- 그 표나 그 표가 가리키는 표에 고객을 나타내는 열이 있습니다. `org_id`, `organization_id`, `tenant_id`, `workspace_id` 같은 이름은 그대로 알아봅니다. `company_id`처럼 다른 뜻일 수도 있는 이름은, 앱의 SQL이 그 열을 로그인한 사용자의 같은 이름의 값과 견줄 때만 고객의 열로 봅니다. 앱마다 열 이름 하나만 고객의 열로 봅니다. 열은 `.sql` 파일의 `CREATE TABLE`과 `ALTER TABLE`, 앱의 다른 쿼리에서 읽습니다.
 - 같은 요청에서 실행된 다른 코드에 조직을 확인하는 흔적이 없습니다.
 
 다음 가운데 하나라도 보이면 적지 않습니다.
@@ -43,6 +43,7 @@ Rows picked by an id from the request, without the customer they belong to: 2 to
 | 표에 행 수준 보안(RLS)이 켜져 있음 | `ALTER TABLE invoices ENABLE ROW LEVEL SECURITY` |
 | 앱이 연결에 조직을 정해 주고, 어느 표에 RLS가 있는지는 파일에 없음 | `set_config('app.org_id', $1, true)` |
 | 서비스를 운영하는 직원의 화면 | `/internal/...`, `superadmin` |
+| 경로 이름으로 보아 외부 서비스나 예약 작업이 부름 | `/webhooks/...`, `/hooks/...`, `/cron/...` |
 | 로그인을 묻지 않는 공개 경로 | `/public/...`, `/unsubscribe/...` |
 | 모르는 사람은 알 수 없는 값이나 공개 표시가 조건에 있음 | `share_token = $2`, `is_public = true` |
 
