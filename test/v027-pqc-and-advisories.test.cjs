@@ -232,7 +232,7 @@ test('v0.27.0: dynamic connectionString + sslcert/sslkey/sslrootcert and committ
 
 test('v0.27.0: KNVD 2026-12-02 OpenSSL advisories and PostgreSQL CVE-2026-19385 without floor changes', () => {
   const byId = new Map(OPENSSL_ADVISORIES.map((a) => [a.id, a]));
-  assert.equal(OPENSSL_ADVISORIES.length, 15);
+  assert.equal(OPENSSL_ADVISORIES.length, 19);
   for (const id of [
     'CVE-2026-95691',
     'CVE-2026-95692',
@@ -260,7 +260,7 @@ test('v0.27.0: KNVD 2026-12-02 OpenSSL advisories and PostgreSQL CVE-2026-19385 
     assert.equal(classifyOpenSslAdvisoryVersion('4.1.1', byId.get(id).fixedByBranch), 'outside-listed-ranges', id);
   }
   const ev = collectPqcRuntimeEvidence();
-  assert.equal(ev.advisories.length, 15);
+  assert.equal(ev.advisories.length, 19);
 
   // PostgreSQL 19 joined in v0.32.0 (19.0 is its first release); CVE-2026-19385 appears in the container message (already covered by floor).
   assert.deepEqual({ ...PG_MIN_MINOR_BY_MAJOR }, { 19: 0, 18: 7, 17: 12, 16: 16, 15: 20 });

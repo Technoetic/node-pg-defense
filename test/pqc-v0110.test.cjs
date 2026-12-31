@@ -194,9 +194,9 @@ test('C1: bundled NIST ML-DSA & SLH-DSA fixtures pass ACVP verification and cros
   assert.match(cc.stderr, /Usage:/);
 });
 
-test('C2: OpenSSL 15-CVE matrix, Node.js Dec 2026 baseline, and advisoryBaselineAsOf classify exact upstream ranges', () => {
-  assert.equal(ADVISORY_BASELINE_AS_OF, '2026-12-16');
-  assert.equal(ADV_BASELINE, '2026-12-16');
+test('C2: OpenSSL 19-CVE matrix, Node.js Dec 2026 baseline, and advisoryBaselineAsOf classify exact upstream ranges', () => {
+  assert.equal(ADVISORY_BASELINE_AS_OF, '2026-12-30');
+  assert.equal(ADV_BASELINE, '2026-12-30');
 
   const byId = new Map(OPENSSL_ADVISORIES.map((a) => [a.id, a]));
   assert.equal(classifyOpenSslAdvisoryVersion('3.5.5', byId.get('CVE-2026-2673').fixedByBranch), 'within-listed-range');
@@ -235,10 +235,11 @@ test('C2: OpenSSL 15-CVE matrix, Node.js Dec 2026 baseline, and advisoryBaseline
   assert.equal(classifyNodeAdvisoryVersion('invalid'), 'unknown');
 
   const ev = collectPqcRuntimeEvidence();
-  assert.equal(ev.advisoryBaselineAsOf, '2026-12-16');
-  assert.equal(ev.advisories.length, 15);
-  assert.equal(ev.nodeAdvisories.baselineAsOf, '2026-12-18');
+  assert.equal(ev.advisoryBaselineAsOf, '2026-12-30');
+  assert.equal(ev.advisories.length, 19);
+  assert.equal(ev.nodeAdvisories.baselineAsOf, '2026-12-30');
   assert.equal(ev.nodeAdvisories.upstreamVersionRange, classifyNodeAdvisoryVersion(process.versions.node));
+  assert.ok(ev.nodeAdvisories.cves.includes('CVE-2026-143937'));
   assert.ok(ev.nodeAdvisories.cves.includes('CVE-2026-123864'));
   assert.ok(ev.nodeAdvisories.cves.includes('CVE-2026-143942'));
   assert.ok(ev.nodeAdvisories.cves.includes('CVE-2026-143943'));

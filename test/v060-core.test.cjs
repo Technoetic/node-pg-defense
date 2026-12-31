@@ -714,7 +714,7 @@ test('SEM-01: the sequelize v5-or-older message describes CVE-2023-25813, 22578 
 
 const readDoc = (rel) => fs.readFileSync(path.join(__dirname, '..', ...rel.split('/')), 'utf8');
 
-test('CLAIMS-2: only package.json pins and npm lock files are compared with the patch floors, as every sentence says', () => {
+test('CLAIMS-2: package.json, npm lock files, and partial pnpm/yarn pinned entries are compared honestly with patch floors', () => {
   const pnpm = [
     "lockfileVersion: '9.0'",
     '',
@@ -730,8 +730,8 @@ test('CLAIMS-2: only package.json pins and npm lock files are compared with the 
     '        version: 5.22.5',
   ].join('\n');
   const yarn = ['# yarn lockfile v1', '', 'kysely@^0.27.0:', '  version "0.27.0"', '', 'sequelize@^5.22.5:', '  version "5.22.5"'].join('\n');
-  assert.deepEqual(inspectAdvisories(pnpm, 'pnpm-lock.yaml'), []);
-  assert.deepEqual(inspectAdvisories(yarn, 'yarn.lock'), []);
+  assert.equal(inspectAdvisories(pnpm, 'pnpm-lock.yaml').length, 2);
+  assert.equal(inspectAdvisories(yarn, 'yarn.lock').length, 2);
   // They still reach control 30 as version clues.
   assert.ok(evidenceLines('30', 'pnpm-lock.yaml', pnpm).length > 0);
   assert.ok(evidenceLines('30', 'yarn.lock', yarn).length > 0);
@@ -759,7 +759,7 @@ test('CLAIMS-2: only package.json pins and npm lock files are compared with the 
     ['control 30 action', byId(assessControls([]), '30').action],
   ]) {
     for (const name of ['package.json', 'package-lock.json', 'npm-shrinkwrap.json']) assert.ok(text.includes(name), label + ' ' + name);
-    assert.match(text, /pnpm-lock\.yaml`?·`?yarn\.lock[^.]*대조하지 않/, label);
+    assert.match(text, /pnpm-lock\.yaml`?·`?yarn\.lock[^.]*부분 대조/, label);
   }
   // The earlier unqualified sentences are gone.
   assert.doesNotMatch(scopeMd, /잠금 파일·컨테이너 설정의 2023–2026/);

@@ -10,6 +10,16 @@
 
 "경고가 늘 수 있습니다"는 코드를 바꾸지 않아도 새 판이 더 많은 곳을 알려 줄 수 있다는 뜻입니다. `check`는 `--fail-on-`으로 시작하는 옵션을 붙이지 않는 한 경고가 늘어도 종료 코드를 바꾸지 않습니다.
 
+## [0.35.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.35.0) · 2026-12-31
+
+v0.34.1과 100% 하위 호환됩니다. 73개 항목, 기본 10 KB 보고서 상한, 자동 수정 범위, 무의존 구조는 그대로 유지됩니다.
+
+- **CNSA 2.0·FIPS 140-3 PQC 키트 확장 (`lib/pqc-kit.cjs`, `lib/evidence-receipt.cjs`, `scripts/verify-postgres-pqc.cjs`).** `SecP256r1MLKEM768`·`SecP384r1MLKEM1024` 하이브리드 KEM(명시적 타원곡선 점 검증 포함), RFC 10073/10082 `MLDSA65-ECDSA-P384`·`MLDSA87-ECDSA-P384` 복합 서명, PQ-안전 블라인드 인덱스(`HMAC-SHA384`·`scrypt-sha384` + 다중 에폭 회전), 무테이블 상수시간 `GF(2^8)` Shamir `t-of-n` 시드 에스크로, 실험적 PQ-JWE(`draft-ietf-jose-hpke-pq-pqt-02`), RFC 9449 ML-DSA `AKP` DPoP, 서명 키 정기 대체(`superseded`)와 침해 폐기(`revoked`) 분리 평가, `pg-protocol` NUL 시작 파라미터 런타임 가드(`assertSafePgStartupConfig`), 선택형 PG 18+ v2 DDL(RLS·블라인드 인덱스·투명성 로그), RFC 9942 COSE 영수증/SCITT 바인딩, 그리고 PostgreSQL 19 및 `--group` 선택을 지원하는 `verify-postgres-pqc.cjs`를 추가했습니다.
+- **2026-12-30 권고·잠금 파일·PG 19/Pgpool-II·USG PQC 규칙 (`lib/advisories.cjs`, `lib/pqc-runtime-evidence.cjs`, `lib/pqc-scan.cjs`, `lib/config-scan.cjs`, `lib/js-scan.cjs`, `lib/workspace.cjs`).** OpenSSL 2026-12-22 CVE(`CVE-2026-120664`·`95690`·`120666`·`54872`, 총 19종), Node.js `CVE-2026-143937`, `@feathersjs/knex < 5.1.0`(`CVE-2026-162582`), `undici`(`CVE-2026-137980`·`133890`·`141997`), Adminer `< 6.3.4`(`GHSA-ppcf-545x-q33p`·`GHSA-g58q-jvwr-x3pg`), Pgpool-II(`CVE-2026-92867`..`92873`), KNVD PgBouncer 1.26 교차 근거를 추가했습니다. 선형 시간 `pnpm-lock.yaml`·`yarn.lock` 고정 버전 점검(부분 검사 표기 유지), PG 19 `md5_password_warnings = off`·`pg_hosts.conf`, Pgpool-II `pgpool.conf`, 2026-12-30 USG PQC 공동 성명(DSA·페어링 곡선·RFC 5114 IKE DH 22~24·단독 고전 신뢰 앵커), Sequelize 동적 `dialectModulePath`, Knex `.select($select)`, `pg` `options`/`replication`, MCP `DATABASE_URL` 읽기 전용 경계 점검을 추가했습니다.
+- **선택형 오프라인 인식론 계약 5종 (`lib/contracts.cjs`).** BioQ·AstroQ 패턴을 외부 호출 없이 오프라인 계약으로 흡수했습니다: 3축 신뢰도(`assessThreeAxisReliability`, v0.34.1 실측 기준선 `MEASURED_CORPUS_V034`), SQL 자리 제거 로그(`triageSqlSitesWithElimination`), 시드 고정 층화 귀무 대조군(`sampleMatchedNullControls`, `arXiv:2601.11415`), 스트림 청크 완전성 검증(`verifyChunkCompleteness`), 캐시 재사용 정직성 평가(`assessCacheReuseHonesty`).
+
+할 일: 필수 마이그레이션은 없습니다. 새로 추가된 권고·잠금 파일·PG 19/Pgpool-II·USG PQC 규칙에 해당하는 파일이 있으면 경고가 늘 수 있습니다.
+
 ## [0.34.1](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.34.1) · 2026-12-29
 
 보안 결함 두 건을 고쳤습니다. 0.1.0부터 0.34.0까지 모든 판에 있는 결함입니다. 남에게 받은 프로젝트에서 `check`나 `apply`를 실행하면 그 프로젝트에 든 `git.exe`(Windows)나 Git 설정에 적힌 프로그램이 실행될 수 있었습니다. 0.9.0부터는 `verify-pqc.cjs`도 같은 방식으로 `ssh.exe`나 `openssl.exe`를 실행할 수 있었습니다(Windows). `restore`는 프로젝트와 함께 온 `.node-pg-defense/`의 기록대로 소스 파일을 바꿀 수 있었습니다. `check`가 찾아내는 것은 그대로입니다.

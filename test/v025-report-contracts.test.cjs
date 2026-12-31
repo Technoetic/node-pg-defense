@@ -132,9 +132,9 @@ test('v0.25.0: driverCoverageCluster always emits the family census and exposes 
 });
 
 test('v0.25.0: freshnessRevisitLadder degrades on stale/unavailable layers and excludes revisit candidates', () => {
-  const nowMs = Date.parse('2026-12-18T00:00:00Z');
+  const nowMs = Date.parse('2026-12-30T00:00:00Z');
   const full = contracts.buildFreshnessRevisitLadder({
-    advisoryVintage: { asOf: '2026-12-16', status: 'fresh' },
+    advisoryVintage: { asOf: '2026-12-30', status: 'fresh' },
     nowMs,
   });
   assert.equal(full.schema, 'node-pg-defense/freshness-revisit-ladder/v1');

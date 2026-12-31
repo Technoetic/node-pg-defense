@@ -11,13 +11,15 @@ const crypto = require('node:crypto');
 const SCHEMA = 'node-pg-defense/postgres-pqc-tls/v1';
 const FIXTURE_NAME = 'npd-pg18-fixture';
 const HYBRID = 'X25519MLKEM768';
+const ALLOWED_HYBRID_GROUPS = Object.freeze([HYBRID, 'SecP256r1MLKEM768', 'SecP384r1MLKEM1024']);
+const ALLOWED_HYBRID_GROUP_SET = new Set(ALLOWED_HYBRID_GROUPS);
 const CLASSICAL = 'X25519';
 const CIPHER = 'TLS_AES_256_GCM_SHA384';
 const DRIVER_VERSION = '8.23.1';
 const TIMEOUT = 5000;
 const USAGE = [
-  'Usage: node scripts/verify-postgres-pqc.cjs --disposable postgres://USER@127.0.0.1:PORT/DATABASE --ca ABSOLUTE_PATH --pg-module ABSOLUTE_PATH [--probe-classical] [--json]',
-  'Use a temporary PostgreSQL 18 fixture with a certificate SAN of npd-pg18-fixture.',
+  'Usage: node scripts/verify-postgres-pqc.cjs --disposable postgres://USER@127.0.0.1:PORT/DATABASE --ca ABSOLUTE_PATH --pg-module ABSOLUTE_PATH [--group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024] [--probe-classical] [--json]',
+  'Use a temporary PostgreSQL 18+ fixture with a certificate SAN of npd-pg18-fixture.',
   'Use NPD_FIXTURE_PASSWORD for its password. No production database, proxy, or write is tested.',
   '--probe-classical is a negative control, never an accepted PQC result.',
 ].join('\n');
@@ -46,13 +48,16 @@ function parseOptions(args) {
     const key = args[i];
     if (Object.hasOwn(opts, key)) throw Error('invalid-arguments');
     if (key === '--probe-classical' || key === '--json') opts[key] = true;
-    else if (key === '--disposable' || key === '--ca' || key === '--pg-module') {
+    else if (key === '--disposable' || key === '--ca' || key === '--pg-module' || key === '--group') {
       const value = args[++i];
       if (!value || value.startsWith('--')) throw Error('invalid-arguments');
       opts[key] = value;
     } else throw Error('invalid-arguments');
   }
   if (!opts['--disposable'] || !opts['--ca'] || !opts['--pg-module']) throw Error('invalid-arguments');
+  const group = opts['--group'] ?? HYBRID;
+  if (!ALLOWED_HYBRID_GROUP_SET.has(group)) throw Error('invalid-arguments');
+  if (opts['--probe-classical'] && opts['--group']) throw Error('invalid-arguments');
   let target;
   try { target = new URL(opts['--disposable']); } catch { throw Error('invalid-fixture-url'); }
   // A literal loopback address and explicit port only. No URL SSL overrides.
@@ -74,7 +79,7 @@ function parseOptions(args) {
   }
   if (!path.isAbsolute(opts['--ca']) || !path.isAbsolute(opts['--pg-module'])) throw Error('invalid-arguments');
   return {
-    json: opts['--json'] === true, classical: opts['--probe-classical'] === true,
+    json: opts['--json'] === true, classical: opts['--probe-classical'] === true, group,
     host: target.hostname === '[::1]' ? '::1' : target.hostname,
     port, user, database, caPath: opts['--ca'], driverPath: opts['--pg-module'],
   };
@@ -211,7 +216,7 @@ function postgresObservation(rows, expectedPid) {
   };
 }
 
-function classify({ socket, postgres, sameSocket, classicalProbe = false }) {
+function classify({ socket, postgres, sameSocket, classicalProbe = false, expectedGroup = HYBRID }) {
   if (!socket || !postgres || sameSocket !== true) return { status: 'unmeasured', reason: 'same-session-evidence-missing' };
   if ([socket.authorized, socket.encrypted, socket.certificate?.hostnameVerified].some(v => typeof v !== 'boolean'))
     return { status: 'unmeasured', reason: 'tls-authentication-evidence-missing' };
@@ -224,14 +229,15 @@ function classify({ socket, postgres, sameSocket, classicalProbe = false }) {
     return { status: 'unmeasured', reason: 'sql-evidence-unavailable' };
   if (!postgres.sameBackend || !postgres.sqlMarkerMatched) return { status: 'fail', reason: 'same-backend-sql-mismatch' };
   if (!Number.isSafeInteger(postgres.serverVersionNum)) return { status: 'unmeasured', reason: 'postgres-version-missing' };
-  if (Math.floor(postgres.serverVersionNum / 10000) !== 18) return { status: 'fail', reason: 'postgres18-required' };
+  if (Math.floor(postgres.serverVersionNum / 10000) < 18) return { status: 'fail', reason: 'postgres18-required' };
   if ([postgres.ssl, socket.protocol, postgres.protocol, socket.cipher, postgres.cipher, postgres.bits].some(v => v == null))
     return { status: 'unmeasured', reason: 'tls-session-evidence-missing' };
   if (postgres.ssl !== true || socket.protocol !== 'TLSv1.3' || postgres.protocol !== socket.protocol ||
       socket.cipher !== CIPHER || postgres.cipher !== socket.cipher || postgres.bits !== 256)
     return { status: 'fail', reason: 'tls-session-policy-mismatch' };
   if (socket.groupObserved !== true) return { status: 'unmeasured', reason: 'negotiated-group-missing' };
-  if (socket.group !== HYBRID || classicalProbe) return { status: 'fail', reason: 'hybrid-group-required' };
+  if (!ALLOWED_HYBRID_GROUP_SET.has(expectedGroup) || socket.group !== expectedGroup || classicalProbe)
+    return { status: 'fail', reason: 'hybrid-group-required' };
   return { status: 'pass', reason: null };
 }
 
@@ -256,15 +262,20 @@ function validFixtureOptions(options) {
     options.user === 'fixture' && options.database === 'fixture' &&
     Number.isSafeInteger(options.port) && options.port >= 1 && options.port <= 65535 &&
     typeof options.classical === 'boolean' &&
+    (options.group === undefined || ALLOWED_HYBRID_GROUP_SET.has(options.group)) &&
     typeof options.caPath === 'string' && path.isAbsolute(options.caPath) &&
     typeof options.driverPath === 'string' && path.isAbsolute(options.driverPath);
 }
 
 async function verify(options) {
+  const requestedGroup =
+    options?.group === undefined
+      ? HYBRID
+      : (ALLOWED_HYBRID_GROUP_SET.has(options.group) ? options.group : null);
   const report = {
     schema: SCHEMA, scope: 'one-disposable-postgresql18-client-session',
     claim: 'hybrid-kex-with-authenticated-tls-and-sql-corroboration',
-    offeredGroup: options?.classical === true ? CLASSICAL : HYBRID,
+    offeredGroup: options?.classical === true ? CLASSICAL : requestedGroup,
     runtime: { node: process.versions.node, openssl: process.versions.openssl },
     socket: null, postgres: null, sameSocket: null,
     limitations: ['fresh-handshake-only-not-resumption', 'not-certificateverify-wire-algorithm', 'not-production-or-proxy-evidence', 'not-fips-certification'],
@@ -309,7 +320,7 @@ async function verify(options) {
     const result = await client.query(SQL);
     report.postgres = postgresObservation(result.rows, client.processID);
     report.sameSocket = stream instanceof tls.TLSSocket && stream === client.connection?.stream && !stream.destroyed;
-    return { ...report, ...classify({ ...report, classicalProbe: options.classical }) };
+    return { ...report, ...classify({ ...report, classicalProbe: options.classical, expectedGroup: requestedGroup }) };
   } catch (error) {
     const reason = errorReason(error, phase);
     return finish(reason.endsWith('-rejected') ? 'fail' : 'unmeasured', reason);
@@ -344,4 +355,4 @@ if (require.main === module) main(process.argv.slice(2)).then(code => { process.
 });
 
 module.exports = { parseOptions, runtimeSupported, readAnchor, certificateObservation, socketObservation,
-  postgresObservation, classify, verify, errorReason, SCHEMA, FIXTURE_NAME, HYBRID, CIPHER };
+  postgresObservation, classify, verify, errorReason, SCHEMA, FIXTURE_NAME, HYBRID, ALLOWED_HYBRID_GROUPS, CIPHER };
