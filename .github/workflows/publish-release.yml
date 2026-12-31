@@ -29,8 +29,6 @@ permissions: {}
 concurrency:
   group: npd-explicit-release
   cancel-in-progress: false
-  # Without this, a third run would push the waiting one out.
-  queue: max
 jobs:
   source:
     name: Choose the signed bundle
