@@ -61,7 +61,13 @@ jobs:
           set -euo pipefail
           [[ $COMMIT =~ ^[0-9a-f]{40}$ && $RUN =~ ^[1-9][0-9]{0,15}$ ]]
           if [[ $GITHUB_EVENT_NAME == workflow_run ]]; then
-            signed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?name=node-pg-defense-release" --jq .total_count)
+            # GitHub refuses some requests for a while. No number means that it is not known, and stops here.
+            for pause in 5 15 60 120 0; do
+              signed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?name=node-pg-defense-release" --jq .total_count) && break
+              signed=
+              sleep "$pause"
+            done
+            [[ $signed =~ ^[0-9]+$ ]]
             if [[ $signed == 0 ]]; then
               echo 'This merge did not raise the version. Nothing to publish.'
               exit 0
@@ -72,7 +78,8 @@ jobs:
     needs: source
     if: needs.source.outputs.commit != '' && github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Room for reads that GitHub refuses for some minutes.
+    timeout-minutes: 20
     permissions:
       actions: read
       attestations: read
@@ -132,7 +139,8 @@ jobs:
     if: (github.event_name == 'workflow_run' || inputs.publish) && github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main'
     needs: [preflight, verify, typescript, hosts, rls]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Room for reads that GitHub refuses for some minutes.
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: write

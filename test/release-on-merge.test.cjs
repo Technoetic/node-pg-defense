@@ -148,9 +148,9 @@ test('GitHub is asked again only for reading, and only after a passing problem',
   const ask = async (method, statuses) => {
     let calls = 0;
     global.fetch = async () => {
-      const status = statuses[Math.min(calls++, statuses.length - 1)];
+      const [status, headers, message = ''] = [statuses[Math.min(calls++, statuses.length - 1)]].flat();
       if (!status) throw Error('no connection');
-      return { ok: status < 300, status, json: async () => ({ status }) };
+      return new Response(JSON.stringify({ message }), { status, headers });
     };
     return github(method, '/example', 0).then(() => ['ok', calls], error => [Boolean(error.refused), calls]);
   };
@@ -160,6 +160,11 @@ test('GitHub is asked again only for reading, and only after a passing problem',
   assert.deepEqual(await ask('POST', [502]), [false, 1]);
   assert.deepEqual(await ask('POST', [403]), [true, 1]);
   assert.deepEqual(await ask('POST', [201]), ['ok', 1]);
+  // GitHub also answers 403 when it only wants fewer requests for a while. A lack of permission does not pass.
+  const limits = [[403, { 'retry-after': '60' }], [403, { 'x-ratelimit-remaining': '0' }], [403, {}, 'You have exceeded a secondary rate limit.']];
+  assert.deepEqual(await ask('GET', [...limits, 200]), ['ok', 4]);
+  for (const limit of limits) assert.deepEqual(await ask('POST', [limit]), [false, 1]);
+  assert.deepEqual(await ask('GET', [[403, { 'x-ratelimit-remaining': '4000' }, 'Resource not accessible by integration']]), [true, 1]);
 });
 
 test('a job that ran, or that a person cancelled, is not started again', async () => {
@@ -209,6 +214,12 @@ test('signing, publishing and restarting keep separate permissions, and none run
   assert.match(publish, /\n {4}needs: \[preflight, verify, typescript, hosts, rls\]\n/);
   assert.ok(publish.includes(`workflows: [${/^name: (.*)$/m.exec(sign)[1]}]`));
   assert.ok(again.includes(`workflows: [${/^name: (.*)$/m.exec(publish)[1]}]`));
+});
+
+test('a download that GitHub refuses for a moment does not fail a job that a release needs', () => {
+  for (const name of fs.readdirSync(path.join(root, '.github/workflows'))) {
+    for (const [line] of read('.github/workflows/' + name).matchAll(/^.*\bcurl .*$/gm)) assert.match(line, / --retry 5 --retry-all-errors /, name);
+  }
 });
 
 // What decides whether a merge publishes. A change here needs the same care as a change of the scripts.

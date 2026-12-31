@@ -123,7 +123,10 @@ async function github(method, path, pause = 5000) {
       });
       if (response.ok) return method === 'GET' ? await response.json() : null;
       problem = Error(`${method} ${path}: HTTP ${response.status}`);
-      problem.refused = response.status < 500 && response.status !== 429;
+      // GitHub also answers 403 when it only wants fewer requests for a while.
+      const limited = response.status === 429 || (response.status === 403 && (response.headers.has('retry-after') ||
+        response.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(await response.text())));
+      problem.refused = response.status < 500 && !limited;
     } catch (error) {
       problem = Error(`${method} ${path}: ${error.message}`);
     }
