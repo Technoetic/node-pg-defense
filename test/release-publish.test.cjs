@@ -14,11 +14,12 @@ const opts = { skip: !(process.platform === 'linux' && has('bash') && has('jq') 
 const repo = 'Technoetic/node-pg-defense';
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
-// Both programs keep their state in one file. STOP_AT names the first write that fails.
+// GitHub as curl, gh and git see it, with its state in one file. STOP_AT names a write that fails, LOSE_AT one that is
+// made but whose answer is lost. state.refuse holds how often a kind of request is refused, state.asked every request.
 const standIn = `#!${process.execPath}
 const fs = require('node:fs');
 const path = require('node:path');
-const { STATE, STOP_AT, BUNDLE } = process.env;
+const { STATE, STOP_AT, LOSE_AT, BUNDLE } = process.env;
 const state = JSON.parse(fs.readFileSync(STATE));
 const args = process.argv.slice(2);
 const save = () => fs.writeFileSync(STATE, JSON.stringify(state));
@@ -28,11 +29,36 @@ const write = name => {
   if (STOP_AT === name) { console.error('stopped at ' + name); process.exit(1); }
   state.writes.push(name);
 };
-if (path.basename(process.argv[1]) === 'curl') {
+const done = (name, answer) => {
+  save();
+  if (LOSE_AT === name) { console.error('no answer to ' + name); process.exit(1); }
+  if (answer) out(answer);
+};
+const program = path.basename(process.argv[1]);
+const refusal = JSON.stringify({ message: 'API rate limit exceeded', status: '403' });
+const refused = kind => {
+  state.asked.push(program + ' ' + kind);
+  const left = state.refuse[kind] || 0;
+  if (left) state.refuse[kind] = left - 1;
+  save();
+  return left > 0;
+};
+// Like the real gh, which prints the body of the refusal where the answer would be.
+const ask = kind => { if (refused(kind)) { out(refusal); console.error('gh: refused (HTTP 403)'); process.exit(1); } };
+if (program === 'git') {
+  if (refused(args[0])) { console.error('fatal: HTTP 403'); process.exit(128); }
+  process.exit(require('node:child_process').spawnSync(process.env.REAL_GIT, args, { stdio: 'inherit' }).status);
+} else if (program === 'curl') {
   const address = args.find(arg => arg.startsWith('https://'));
   const file = args.includes('-o') ? value('-o') : null;
   const put = bytes => file ? fs.writeFileSync(file, bytes) : process.stdout.write(bytes);
   const open = state.releases.find(release => !release.draft);
+  if (/authorization|oauth2|example/i.test(args.join(' '))) throw Error('curl must stay signed out');
+  if (refused(address.includes('/cli/cli/') ? 'gh' : address.includes('api.github.com') ? 'public lookup' : 'download')) {
+    if (args.includes('-w')) { put(refusal); out('403'); process.exit(); }
+    if (file) put('partial');
+    process.exit(22);
+  }
   if (address.includes('/cli/cli/')) put(fs.readFileSync(process.env.GH_ARCHIVE));
   else if (address.includes('/releases/tags/')) {
     put(JSON.stringify(open || {}));
@@ -40,6 +66,12 @@ if (path.basename(process.argv[1]) === 'curl') {
     else if (!open) process.exit(22);
   } else put(Buffer.from(open.assets.find(asset => address.endsWith('/' + asset.name)).bytes, 'base64'));
 } else if (args[0] === 'run') {
+  if (refused('bundle')) {
+    fs.mkdirSync(value('--dir'), { recursive: true });
+    fs.writeFileSync(path.join(value('--dir'), 'partial'), '');
+    process.exit(1);
+  }
+  if (fs.existsSync(value('--dir'))) throw Error('the folder is not empty');
   fs.cpSync(BUNDLE, value('--dir'), { recursive: true });
 } else {
   const address = args.find(arg => /^(repos|https:)/.test(arg));
@@ -47,22 +79,27 @@ if (path.basename(process.argv[1]) === 'curl') {
   const release = state.releases.find(item => item.id === id);
   const method = args.includes('--method') ? value('--method') : 'GET';
   const field = name => args.find(arg => arg.startsWith(name + '=')).slice(name.length + 1);
+  if (method === 'GET') ask(address.includes('/runs/') ? 'run' : address.includes('/tags/') ? 'tag' : address.includes('?') ? 'list' : 'id');
   if (address.includes('/actions/runs/')) out(state.run);
   else if (method === 'DELETE') {
     const asset = Number(address.split('/assets/')[1]);
     write('delete ' + asset);
     for (const item of state.releases) item.assets = item.assets.filter(file => file.id !== asset);
-    save();
+    done('delete ' + asset);
+  } else if (address.includes('/tags/')) {
+    // Drafts are not found by their tag.
+    const open = state.releases.find(item => !item.draft);
+    if (open) out(open);
+    else { out({ message: 'Not Found', status: '404' }); process.exit(1); }
   } else if (method === 'GET') out(address.includes('?') ? state.releases : release);
-  else if (method === 'PATCH') { write('publish'); release.draft = false; save(); out(release); }
+  else if (method === 'PATCH') { write('publish'); release.draft = false; done('publish', release); }
   else if (address.startsWith('https:')) {
     const name = address.split('name=')[1];
     write('upload ' + name);
     const bytes = fs.readFileSync(value('--input'));
     release.assets.push({ id: 900 + release.assets.length, name, state: 'uploaded', bytes: bytes.toString('base64'),
       digest: 'sha256:' + require('node:crypto').createHash('sha256').update(bytes).digest('hex') });
-    save();
-    out(release.assets.at(-1));
+    done('upload ' + name, release.assets.at(-1));
   } else {
     write('draft');
     const made = { id: 100 + state.releases.length, tag_name: field('tag_name'), target_commitish: field('target_commitish'),
@@ -70,8 +107,7 @@ if (path.basename(process.argv[1]) === 'curl') {
       author: { login: 'github-actions[bot]' }, assets: [] };
     made.upload_url = 'https://uploads.github.com/repos/${repo}/releases/' + made.id + '/assets{?name,label}';
     state.releases.push(made);
-    save();
-    out(made);
+    done('draft', made);
   }
 }
 `;
@@ -109,12 +145,14 @@ function setup(t) {
 
   const program = 'gh_2.108.0_linux_amd64/bin/gh';
   fs.mkdirSync(at('bin'));
+  fs.mkdirSync(at('net'));
   fs.mkdirSync(path.dirname(at(program)), { recursive: true });
-  for (const name of ['bin/curl', program]) fs.writeFileSync(at(name), standIn, { mode: 0o755 });
-  // The script insists on the public address of the repository.
+  for (const name of ['bin/curl', 'net/git', program]) fs.writeFileSync(at(name), standIn, { mode: 0o755 });
+  // The script insists on the public address of the repository, so git is a stand-in too.
   const real = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  fs.writeFileSync(at('bin/git'), `#!/bin/bash\nif [[ "$*" == 'remote get-url origin' ]]; then echo https://github.com/${repo}\nelse exec ${real} "$@"; fi\n`, { mode: 0o755 });
-  fs.writeFileSync(at('bin/sleep'), '#!/bin/bash\n', { mode: 0o755 });
+  fs.writeFileSync(at('bin/git'), `#!/bin/bash\ncase "$*" in\n'remote get-url origin') echo https://github.com/${repo} ;;\n` +
+    `fetch*|ls-remote*) exec ${at('net/git')} "$@" ;;\n*) exec ${real} "$@" ;;\nesac\n`, { mode: 0o755 });
+  fs.writeFileSync(at('bin/sleep'), '#!/bin/bash\necho "$1" >> "$SLEEPS"\n', { mode: 0o755 });
   execFileSync('tar', ['-czf', at('gh.tar.gz'), '-C', dir, program]);
   const source = fs.readFileSync(path.join(__dirname, '../scripts/release-workflow.sh'), 'utf8').replaceAll('\r', '');
   const pinned = /\b[0-9a-f]{64}\b/.exec(source)[0];
@@ -124,14 +162,15 @@ function setup(t) {
     event: 'push', status: 'completed', conclusion: 'success' };
   const state = () => JSON.parse(fs.readFileSync(at('state.json')));
   const change = edit => { const next = state(); edit(next); fs.writeFileSync(at('state.json'), JSON.stringify(next)); };
-  fs.writeFileSync(at('state.json'), JSON.stringify({ run, releases: [], writes: [] }));
+  fs.writeFileSync(at('state.json'), JSON.stringify({ run, releases: [], writes: [], asked: [], refuse: {} }));
   const publish = extra => {
+    fs.writeFileSync(at('sleeps'), '');
     const result = spawnSync('bash', [at('publish.sh'), 'publish'], { cwd: at('work'), encoding: 'utf8', env: { ...env,
-      PATH: at('bin') + path.delimiter + env.PATH, STATE: at('state.json'), BUNDLE: at('bundle'), GH_ARCHIVE: at('gh.tar.gz'),
+      PATH: at('bin') + path.delimiter + env.PATH, STATE: at('state.json'), SLEEPS: at('sleeps'), REAL_GIT: real, BUNDLE: at('bundle'), GH_ARCHIVE: at('gh.tar.gz'),
       GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main', GITHUB_SHA: commit, GITHUB_STEP_SUMMARY: at('summary'), GH_TOKEN: 'example',
       SOURCE_COMMIT: commit, BUNDLE_RUN: '5', TAG: 'v9.9.9', TAG_OBJECT: object, EXPECTED_MANIFEST_SHA: sha256(manifest),
       AFTER_MERGE: 'true', ...extra } });
-    return { status: result.status, error: result.stderr };
+    return { status: result.status, error: result.stderr, sleeps: fs.readFileSync(at('sleeps'), 'utf8').split('\n').filter(Boolean).map(Number) };
   };
   const remoteTag = () => git('ls-remote', '--refs', 'origin', 'refs/tags/v9.9.9').split('\t')[0];
   return { publish, state, change, merge, git, object, remoteTag, commit, files };
@@ -249,4 +288,93 @@ test('a manual run still asks for the release ID before it goes on with an exist
   const resumed = at.publish({ AFTER_MERGE: 'false', RESUME_RELEASE_ID: String(at.state().releases[0].id) });
   assert.equal(resumed.status, 0, resumed.error);
   assertPublished(at);
+});
+
+// What the job reads, in the order in which it first asks. A refused one must never pass for "there is no such release".
+const reads = ['gh', 'run', 'bundle', 'fetch', 'ls-remote', 'list', 'id', 'tag', 'download'];
+const count = (list, item) => list.filter(entry => entry === item).length;
+
+test('GitHub refusing every request without a sign-in to its API does not stop a release', opts, t => {
+  const at = setup(t);
+  at.change(state => { state.refuse['public lookup'] = 1000; });
+  const result = at.publish();
+  assert.equal(result.status, 0, result.error);
+  assertPublished(at);
+  assert.deepEqual(result.sleeps, []);
+  // The files are still fetched without a sign-in, which shows that everyone can.
+  assert.deepEqual([...new Set(at.state().asked.filter(name => name.startsWith('curl')))], ['curl gh', 'curl download']);
+  assert.equal(count(at.state().asked, 'curl download'), 8);
+});
+
+test('a refused read is tried five times, then stops the release, and no write is made twice', opts, t => {
+  for (const kind of reads) {
+    const at = setup(t);
+    // The first run is refused five times and gives up. The second is refused four times and gets its answer.
+    at.change(state => { state.refuse[kind] = 9; });
+    const result = at.publish();
+    assert.notEqual(result.status, 0, kind);
+    assert.deepEqual(result.sleeps, [5, 15, 60, 120], kind);
+    // Before the first write everything must be known. The last two only check what is already public.
+    if (reads.indexOf(kind) < reads.indexOf('id')) {
+      assert.deepEqual(at.state().writes, [], kind);
+      assert.equal(at.remoteTag(), '', kind);
+    }
+    assert.equal(at.state().releases.some(release => !release.draft), ['tag', 'download'].includes(kind), kind);
+    const again = at.publish();
+    assert.equal(again.status, 0, kind + again.error);
+    assert.deepEqual(again.sleeps, [5, 15, 60, 120], kind);
+    assertPublished(at);
+    assert.equal(at.state().writes.length, 10, kind);
+    assert.equal(new Set(at.state().writes).size, 10, kind);
+  }
+});
+
+test('a manual run does not take a refused lookup for a missing release either', opts, t => {
+  const at = setup(t);
+  at.change(state => { state.refuse.list = 5; });
+  assert.notEqual(at.publish({ AFTER_MERGE: 'false' }).status, 0);
+  assert.deepEqual(at.state().writes, []);
+  assert.equal(at.remoteTag(), '');
+  assert.equal(at.publish({ AFTER_MERGE: 'false' }).status, 0);
+  assertPublished(at);
+  // Now it is public, and a second manual run sees that.
+  const { writes } = at.state();
+  const second = at.publish({ AFTER_MERGE: 'false' });
+  assert.equal(second.status, 0, second.error);
+  assert.deepEqual(at.state().writes, writes);
+});
+
+test('a write whose answer was lost is not made again', opts, t => {
+  for (const name of ['draft', 'upload provenance.json', 'publish']) {
+    const at = setup(t);
+    assert.notEqual(at.publish({ LOSE_AT: name }).status, 0, name);
+    assert.equal(count(at.state().writes, name), 1, name);
+    const again = at.publish();
+    assert.equal(again.status, 0, name + again.error);
+    assertPublished(at);
+    assert.equal(at.state().writes.length, 10, name);
+  }
+});
+
+test('the job that chooses the bundle asks again, and never takes a refusal for "nothing to publish"', opts, t => {
+  const text = fs.readFileSync(path.join(__dirname, '../.github/workflows/publish-release.yml'), 'utf8').replaceAll('\r', '');
+  const step = /\n {8}id: choose\n[^]*?\n {8}run: \|\n([^]*?)\n {2}[a-z]/.exec(text)[1].replace(/^ {10}/gm, '');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-choose-'));
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  const choose = (refusals, total) => {
+    const output = path.join(dir, 'output');
+    fs.writeFileSync(output, '');
+    const result = spawnSync('bash', ['-c', `tries=0
+gh() { echo "$*" >> tries; if (( $(wc -l < tries) <= ${refusals} )); then echo '{"status":"403"}'; return 1; fi; echo ${total}; }
+sleep() { :; }
+rm -f tries
+${step}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, COMMIT: 'a'.repeat(40), RUN: '5', GITHUB_EVENT_NAME: 'workflow_run',
+      GITHUB_REPOSITORY: repo, GITHUB_OUTPUT: output } });
+    return [result.status === 0, fs.readFileSync(output, 'utf8'), fs.readFileSync(path.join(dir, 'tries'), 'utf8').split('\n').length - 1];
+  };
+  const chosen = `commit=${'a'.repeat(40)}\nrun=5\n`;
+  assert.deepEqual(choose(0, 1), [true, chosen, 1]);
+  assert.deepEqual(choose(4, 1), [true, chosen, 5]);
+  assert.deepEqual(choose(4, 0), [true, '', 5]);
+  assert.deepEqual(choose(9, 1), [false, '', 5]);
 });

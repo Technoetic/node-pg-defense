@@ -62,22 +62,25 @@ test('a complete second signing run cannot replace the trusted key', opts, t => 
   assert.throws(() => verify(second.dir, commit, first.pin), /public key/);
 });
 
-test('the check after publishing waits for the public address, and gives up when it never comes', () => {
+test('a read is tried five times, and only the answer of the try that worked is used', () => {
   const script = fs.readFileSync(path.join(__dirname, '../scripts/release-workflow.sh'), 'utf8').replaceAll('\r', '');
-  const [wait] = /^public_release\(\) \{\n[^]*?\n\}\n/m.exec(script);
-  assert.match(script, /public_release "\$public_url" \|/);
+  const [read] = /^try_read\(\) \{\n[^]*?\n\}\n/m.exec(script);
   const shell = process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'bash';
   const run = (ready) => spawnSync(shell, ['-c', `set -euo pipefail
-${wait}
+${read}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
 tries=0
-curl() { tries=$((tries + 1)); if [ "$tries" -lt ${ready} ]; then return 22; fi; printf 'found at %s' "$tries"; }
+ask() { tries=$((tries + 1)); if [ "$tries" -lt ${ready} ]; then echo refused; return 22; fi; printf '%s at %s' "$1" "$tries"; }
 sleep() { printf 'wait %s\\n' "$1" >&2; }
-public_release https://example.com`], { encoding: 'utf8' });
+try_read ask 'two words'`], { encoding: 'utf8' });
+  const waits = result => result.stderr.split('\n').filter(line => line.startsWith('wait')).join();
   const late = run(3);
   assert.equal(late.status, 0, late.stderr);
-  assert.equal(late.stdout, 'found at 3');
-  assert.equal(late.stderr, 'wait 5\nwait 5\n');
+  assert.equal(late.stdout, 'two words at 3');
+  assert.equal(waits(late), 'wait 5,wait 15');
   const never = run(1000);
   assert.equal(never.status, 1);
   assert.equal(never.stdout, '');
+  assert.equal(waits(never), 'wait 5,wait 15,wait 60,wait 120');
 });
