@@ -15,6 +15,7 @@ The Korean README and the documents in `docs/` are the reference; most of them a
 ## What it does
 
 - **It finds the places where a value enters SQL text.** It follows values from a request or from the database through functions, files and TypeScript to the SQL text, and lists the places in the order in which to look at them, with where the value comes from and where it goes. [How to read the list](docs/sql-sites.md) (Korean)
+- **It names queries that leave out the customer.** When a table has a column such as `org_id` and a query picks its row only by an id from the request, the query is listed as a place to check. It is not counted as a warning. [How to read this list](docs/row-scope.md) (Korean)
 - **It points to settings to review.** It warns about lines that match one of 73 controls in 12 groups: passwords in code, TLS checks that are switched off, dangerous role attributes and so on.
 - **It names versions with known holes.** It compares drivers, ORMs, PostgreSQL, PgBouncer and Node.js with the published fixed versions.
 - **It edits one kind of query.** It turns simple `pg` lookups into parameterized queries and keeps the originals, so that you can undo it.
@@ -179,6 +180,7 @@ So the queries of an application that creates its pool in one file and exports i
 | Question | Document |
 | --- | --- |
 | How to read the list of SQL places | [SQL places](docs/sql-sites.md) |
+| Which queries could show a row of another customer? | [Queries without the customer](docs/row-scope.md) |
 | What is read and what is not? | [Scope](docs/scope.md) |
 | What does each control ask for? | [73 controls](docs/controls.md) |
 | How do I use it in CI and compare two reports? | [Report comparison](docs/report-comparison.md) |

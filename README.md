@@ -78,6 +78,7 @@ Credentials and connection (1)
 <!-- md-viz:end:architecture -->
 
 - **SQL 글에 값이 들어가는 자리를 찾아 줍니다.** 요청이나 DB에서 온 값을 함수, 파일, TypeScript까지 따라가 SQL 글에 닿는 자리를 먼저 볼 순서로 늘어놓습니다. 값이 어디서 왔고 어디에 들어가는지 함께 적습니다. [읽는 법](docs/sql-sites.md)
+- **조직 조건이 빠진 쿼리를 알려 줍니다.** 표에 `org_id`가 있는데 요청에서 받은 번호로만 행을 고르는 쿼리를 확인할 곳으로 적습니다. 경고로는 세지 않습니다. [읽는 법](docs/row-scope.md)
 - **설정에서 살펴볼 곳을 알려 줍니다.** 12개 분류의 73개 항목에 맞는 줄을 경고로 보여 줍니다. 코드에 적힌 비밀번호, 꺼진 TLS 검증, 위험한 역할 권한 같은 것입니다.
 - **알려진 취약 버전을 알려 줍니다.** 드라이버, ORM, PostgreSQL, PgBouncer, Node.js의 버전을 공지된 수정 판과 견줍니다.
 - **한 가지 꼴의 쿼리를 고칩니다.** `pg`의 단순한 조회를 매개변수 쿼리로 바꾸고, 원본을 보관해 되돌릴 수 있게 합니다.
@@ -229,6 +230,7 @@ pool.query("SELECT id FROM people WHERE email = $1", [`${email}`]);
 | 알고 싶은 것 | 문서 |
 | --- | --- |
 | SQL 자리 목록 읽기 | [SQL 글을 만드는 자리의 목록](docs/sql-sites.md) |
+| 다른 고객의 행을 볼 수 있는 쿼리 찾기 | [조직 조건이 빠진 쿼리의 목록](docs/row-scope.md) |
 | 무엇을 읽고 무엇을 읽지 않나 | [보는 것과 보지 않는 것](docs/scope.md) |
 | 항목마다 할 일과 확인 방법 | [73개 항목](docs/controls.md) |
 | CI에 넣기, 두 보고서 견주기 | [보고서 비교](docs/report-comparison.md) |
