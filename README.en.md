@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.35.0"><img src="docs/art/badge-release.svg" alt="Release v0.35.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.35.1"><img src="docs/art/badge-release.svg" alt="Release v0.35.1"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 or newer"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT license"></a>
 </div>
@@ -31,7 +31,7 @@ The Korean README and the documents in `docs/` are the reference; most of them a
 You need Node.js 22.16.0 or newer and Git. Replace `../my-service` with the folder that holds the `package.json` of your application. `check` changes no file.
 
 ```sh
-git clone --branch v0.35.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.35.1 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 node scripts/pg-defense.cjs check --project "../my-service"
 ```
@@ -39,7 +39,7 @@ node scripts/pg-defense.cjs check --project "../my-service"
 This is the report for a small example application.
 
 ```text
-node-pg-defense 0.35.0 check | pg
+node-pg-defense 0.35.1 check | pg
 Read 4 files: 3 JavaScript, 1 settings, manifests and lock files.
 SQL text was followed through the functions and files of this package, but not into installed packages or other packages of the repository.
 

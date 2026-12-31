@@ -1,6 +1,6 @@
 {
   "name": "node-pg-defense",
-  "version": "0.35.0",
+  "version": "0.35.1",
   "description": "Review 73 Node.js and PostgreSQL defense controls (SQL injection, roles, TLS, credentials, versions, post-quantum cryptography) and apply one narrow, reversible query edit.",
   "author": {
     "name": "Technoetic"
