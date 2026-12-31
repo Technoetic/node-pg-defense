@@ -29,7 +29,7 @@ Rows picked by an id from the request, without the customer they belong to: 2 to
 
 - 웹 요청의 처리기에서, 앞에 놓인 미들웨어까지 모두 따라간 쿼리입니다.
 - `SELECT`, `UPDATE`, `DELETE`, `INSERT ... SELECT`가 `params`, `query`, `body`에서 온 번호로 행을 고릅니다.
-- 그 표나 그 표가 가리키는 표에 고객을 나타내는 열이 있습니다. `org_id`, `organization_id`, `tenant_id`, `workspace_id` 같은 이름은 그대로 알아봅니다. `company_id`처럼 다른 뜻일 수도 있는 이름은, 앱의 SQL이 그 열을 로그인한 사용자의 같은 이름의 값과 견줄 때만 고객의 열로 봅니다. 앱마다 열 이름 하나만 고객의 열로 봅니다. 열은 `.sql` 파일의 `CREATE TABLE`과 `ALTER TABLE`, 앱의 다른 쿼리에서 읽습니다.
+- 그 표나 그 표가 가리키는 표에 고객을 나타내는 열이 있습니다. `org_id`, `organization_id`, `tenant_id`, `workspace_id` 같은 이름은 그대로 알아봅니다. `company_id`처럼 다른 뜻일 수도 있는 이름은, 앱의 SQL이 그 열을 로그인한 사용자의 같은 이름의 값과 견줄 때만 고객의 열로 봅니다. 앱의 SQL이 이런 열을 로그인한 사용자의 값과 견주면, 주로 견준 열 이름 하나만 고객의 열로 봅니다. 열은 `.sql` 파일의 `CREATE TABLE`과 `ALTER TABLE`, 앱의 다른 쿼리에서 읽습니다.
 - 같은 요청에서 실행된 다른 코드에 조직을 확인하는 흔적이 없습니다.
 
 다음 가운데 하나라도 보이면 적지 않습니다.
