@@ -34,6 +34,8 @@ One person maintains this project. No time is promised for an answer or for a re
 
 GitHub locks the files and the tag of a published release (every release since v0.30.2), so they cannot be changed or exchanged. A new release with a higher number repairs the fault, and its notes begin with the versions that have it. The notes of an older release may not say that it has the fault, so look at the [newest release](https://github.com/Technoetic/node-pg-defense/releases/latest) from time to time.
 
+Published advisories: [GHSA-6227-4cf7-mc3g](https://github.com/Technoetic/node-pg-defense/security/advisories/GHSA-6227-4cf7-mc3g) and [GHSA-7c4g-4cf3-9f85](https://github.com/Technoetic/node-pg-defense/security/advisories/GHSA-7c4g-4cf3-9f85). v0.34.1 repairs both.
+
 ## When the maintainer is away
 
 - The licence is MIT. You may change the tool and pass it on.

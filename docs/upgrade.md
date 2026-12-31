@@ -57,9 +57,9 @@ v0.34.0 이하로 고친 것을 되돌릴 때는 `--own-history`를 붙입니다
 설치가 끝나면 목록에 이렇게 나옵니다.
 
 ```text
-agy      - node-pg-defense (enabled, 0.34.1)
-claude   Version: 0.34.1   Read from: <폴더>   Status: √ enabled
-codex    node-pg-defense@node-pg-defense-local  installed, enabled  0.34.1  <폴더>
+agy      - node-pg-defense (enabled, 0.35.1)
+claude   Version: 0.35.1   Read from: <폴더>   Status: √ enabled
+codex    node-pg-defense@node-pg-defense-local  installed, enabled  0.35.1  <폴더>
 ```
 
 ## 이전 판으로 돌아가기
