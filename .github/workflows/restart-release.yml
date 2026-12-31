@@ -1,0 +1,42 @@
+name: Restart a release that got no machine
+# GitHub sometimes has no macOS machine for a job and cancels it after some minutes, untried.
+# This starts such jobs again. A job that ran and failed is left alone and stops the release.
+on:
+  # Safe here: that workflow runs only on main, nothing from a pull request is read,
+  # and the token below cannot change code, tags or releases.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Verify or publish a signed release]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+concurrency:
+  group: npd-restart-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+jobs:
+  restart:
+    if: >-
+      github.repository == 'Technoetic/node-pg-defense' &&
+      github.event.workflow_run.event == 'workflow_run' &&
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    permissions:
+      # GitHub has no narrower permission to run jobs again.
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Start jobs again that never got a machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ github.event.workflow_run.id }}
+        run: node scripts/release-on-merge.cjs restart

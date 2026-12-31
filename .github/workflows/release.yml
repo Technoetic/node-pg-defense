@@ -1,11 +1,42 @@
 name: Signed release bundle
 on:
+  # A merge that raises the version in package.json is signed here and then published by
+  # publish-release.yml. Any other merge stops at the decide job or does not start this at all.
+  push:
+    branches: [main]
+    paths: [package.json]
   workflow_dispatch:
 
 permissions: {}
 jobs:
+  decide:
+    if: github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: See whether this merge raised the version
+        id: decide
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node scripts/release-on-merge.cjs decide
   bundle:
-    if: github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main'
+    needs: decide
+    # A manual run has no decide job, which counts as skipped.
+    if: >-
+      !cancelled() && github.repository == 'Technoetic/node-pg-defense' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || (needs.decide.result == 'success' && needs.decide.outputs.release == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
