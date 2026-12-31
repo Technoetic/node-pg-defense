@@ -17,7 +17,7 @@
 
 - **JWT만 필요합니다.** [jose](https://github.com/panva/jose)처럼 꾸준히 관리되는 라이브러리를 쓰십시오. jose는 [6.1.0(2025-08-27)](https://github.com/panva/jose/blob/main/CHANGELOG.md)부터 ML-DSA를 지원합니다.
 - **키를 KMS나 HSM에 둘 수 있습니다.** 그쪽을 쓰십시오. 이 키트는 개인키를 프로세스 메모리에서 다루며 키 보관, 접근 기록, 교체 일정은 맡지 않습니다. KMS가 없을 때 키를 파일로 저장하는 방법은 [3.3](#33-키-쌍을-한-번-만들어-저장하기)에 있습니다.
-- **다른 프로그램과 암호문을 주고받아야 합니다.** 하이브리드 KEM, 봉투, 디렉터리 항목, 백업 형식은 이 프로젝트가 정한 것이라 다른 도구가 읽지 못합니다. 변형 이름 `X25519MLKEM768`은 TLS 그룹 이름과 같지만 키를 섞는 방법이 다릅니다. HPKE 함수는 RFC 9180과 `draft-ietf-hpke-pq`, JWT 함수는 RFC 9964 형식을 따릅니다.
+- **다른 프로그램과 암호문을 주고받아야 합니다.** 하이브리드 KEM, 봉투, 디렉터리 항목, 백업, 복합 서명, 실험적 PQ-JWE(`draft-ietf-jose-hpke-pq-pqt-02`) 형식은 이 프로젝트가 정한 것이라 다른 도구가 읽지 못합니다. 변형 이름 `X25519MLKEM768`은 TLS 그룹 이름과 같지만 키를 섞는 방법이 다릅니다. HPKE 함수는 RFC 9180과 `draft-ietf-hpke-pq`, JWT 함수는 RFC 9964, DPoP 함수는 RFC 9449 형식을 따릅니다.
 - **큰 파일을 흘려 보내며 암호화해야 합니다.** 단일 버퍼 백업 함수(`wrapBackupArtifact`)는 자료 전체를 메모리에 올립니다. v0.33.0에서 추가된 `sealBackupStream` / `openVerifiedBackupStream`은 CRYPTO 2015 STREAM 청크 암호화와 RFC 9162 머클 루트로 청크 단위 스트리밍을 지원합니다([§5](#5-한계)). 다만 호환 도구가 없는 이 프로젝트 전용 형식입니다.
 - **인증받은 암호 모듈이 필요합니다.** 이 키트는 FIPS 140 인증 모듈이 아닙니다.
 
@@ -26,29 +26,29 @@
 | 하는 일 | 함수 (†는 `await` 필수) | 설명 |
 | --- | --- | --- |
 | 실행 환경 확인 | `isNativePqcSupported`, `requirePqSignatureApi` | 앞의 것은 KEM까지 쓸 수 있는지 `true`/`false`로 답합니다. 뒤의 것은 서명 API가 없으면 오류를 냅니다. |
-| 받는 쪽 키 | `generateHybridKemKeyPair`†, `importSeededKeyPair`, `verifyKeyPairConsistency` | X25519와 ML-KEM 키 쌍을 만들고, 시드에서 키를 만듭니다. 마지막 함수는 개인키와 공개키가 한 쌍이면 `true`, 아니면 `false`를 돌려줍니다. 만든 키를 저장하는 방법은 [3.3](#33-키-쌍을-한-번-만들어-저장하기)에 있습니다. |
+| 받는 쪽 키 | `generateHybridKemKeyPair`†, `importSeededKeyPair`, `verifyKeyPairConsistency` | `X25519MLKEM768`/`X25519MLKEM1024` 및 FIPS 140-3/CNSA 2.0용 `SecP256r1MLKEM768`/`SecP384r1MLKEM1024` 키 쌍을 만들고, 시드에서 키를 복원합니다. 마지막 함수는 개인키와 공개키가 한 쌍이면 `true`, 아니면 `false`를 돌려줍니다. 만든 키를 저장하는 방법은 [3.3](#33-키-쌍을-한-번-만들어-저장하기)에 있습니다. |
 | 키 지문 | `keyFingerprintSha256` | 공개키 하나 또는 공개키 묶음에서 지문을 직접 계산합니다. 묶음에 적힌 지문은 읽지 않습니다. |
-| 시드 검사 | `assertSeedEntropy` | 눈에 띄게 망가진 시드만 걸러 냅니다. 이름과 달리 엔트로피를 재지 않습니다. |
-| 공유 비밀 만들기 | `hybridEncapsulate`†, `hybridDecapsulate`, `assertValidX25519Point` | 아래 함수들이 쓰는 부품입니다. 보통은 직접 부르지 않습니다. `hybridDecapsulate`는 암호문이 바뀌어도 오류 없이 다른 비밀을 돌려줍니다. |
+| 시드 검사·에스크로 | `assertSeedEntropy`, `splitPqcSeed`, `combinePqcSeed` | 첫 함수는 눈에 띄게 망가진 시드만 걸러 냅니다(엔트로피를 재지 않음). 뒤 둘은 룩업 테이블 없는 상수시간 비트 연산 `GF(2^8)` Shamir `t-of-n`으로 FIPS 203/204 `raw-seed`(32/64B)를 SHA-384 커밋먼트와 함께 분할·복원합니다. |
+| 공유 비밀 만들기 | `hybridEncapsulate`†, `hybridDecapsulate`, `assertValidX25519Point`, `assertValidEcPoint` | 아래 함수들이 쓰는 부품입니다. `assertValidX25519Point`와 `assertValidEcPoint`(SEC1 비압축 P-256/P-384 곡선 검증)는 유효하지 않은 점을 거절합니다. `hybridDecapsulate`는 암호문이 바뀌어도 오류 없이 다른 비밀을 돌려줍니다. |
 | 키 디렉터리 | `signKeyDirectoryEntry`†, `verifyKeyDirectoryEntry`† | "이 공개키는 이 테넌트의 이 키"라는 항목에 서명하고 확인합니다. 확인 함수는 `{ ok, reason }`을 돌려줍니다. |
 | 테넌트 키 감싸기 | `wrapTenantDekForDirectoryEntry`†, `wrapTenantDek`†, `unwrapTenantDek` | 데이터 암호화 키(DEK) 32바이트를 받는 쪽 공개키로 감싸고 엽니다. 첫 번째 함수는 디렉터리 확인과 감싸기를 한 번에 합니다. |
-| 값 암호화 | `encryptEnvelope`, `decryptEnvelope`, `ctxCommitTag` | DEK로 값을 암호화하고 표·행·열·키 버전에 묶습니다. 마지막 함수는 앞의 둘이 쓰는 확인 태그입니다. |
-| 메시지 한 건 암호화 | `hpkeSeal`, `hpkeOpen`, `hpkeSealAuthenticated`†, `hpkeOpenAuthenticated`† | ML-KEM을 쓰는 HPKE 기본 모드와, Encrypt-then-Sign(ML-DSA 또는 복합 서명)으로 송신자·수신자 지문·AAD·info를 묶는 송신자 인증 모드입니다. |
+| 값 암호화·블라인드 인덱스 | `encryptEnvelope`, `decryptEnvelope`, `ctxCommitTag`, `deriveBlindIndexKey`, `computeBlindIndex`, `computeRotationBlindIndexes` | DEK로 값을 암호화하고 표·행·열·키 버전에 묶습니다. 블라인드 인덱스 3종은 암호화 열의 평문 없는 동등 검색용 키 기반 HMAC-SHA384 또는 저엔트로피용 `scrypt-sha384` 인덱스와 키 교체(rotation) 다중 에포크 조회 값을 생성합니다. |
+| 메시지 한 건 암호화·실험적 PQ-JWE | `hpkeSeal`, `hpkeOpen`, `hpkeSealAuthenticated`†, `hpkeOpenAuthenticated`†, `sealPqJwe`, `openPqJwe` | ML-KEM HPKE 기본 모드, Encrypt-then-Sign 송신자 인증 모드, 그리고 실험적 `draft-ietf-jose-hpke-pq-pqt-02` 통합 PQ-JWE(비표준 초안, `experimental: true`)입니다. |
 | 서명 | `signPqAsync`†, `verifyPqAsync`† | ML-DSA·SLH-DSA 서명입니다. 난수를 섞는 방식만 쓰고, 서명한 뒤 스스로 확인합니다. `verifyPqAsync`는 서명이 맞으면 `true`, 틀리면 `false`를 돌려줍니다. |
-| 복합 서명 | `generateCompositeSignKeyPair`†, `signCompositePqAsync`†, `verifyCompositePqAsync`† | `MLDSA65-Ed25519`·`MLDSA87-Ed25519` 하이브리드 복합 서명입니다. BUFF 도메인 분리 프리메시지와 엄격한 AND 검증(둘 다 통과해야 참)을 강제합니다. |
-| JWT | `signPqJwt`†, `verifyPqJwt`†, `exportAkpJwk`, `assertFullySpecifiedPqAlg` | ML-DSA JWT를 만들고 확인하며, 공개키를 JWK로 내보내고, RFC 9864에 따라 다형성 알고리즘(`EdDSA` 등)을 거절합니다. |
+| 복합 서명 | `generateCompositeSignKeyPair`†, `signCompositePqAsync`†, `verifyCompositePqAsync`† | `MLDSA65-Ed25519`·`MLDSA87-Ed25519` 및 RFC 10073/10082 `MLDSA65-ECDSA-P384`·`MLDSA87-ECDSA-P384` 하이브리드 복합 서명입니다. BUFF 도메인 분리 프리메시지와 엄격한 AND 검증(둘 다 통과해야 참)을 강제합니다. |
+| JWT·DPoP | `signPqJwt`†, `verifyPqJwt`†, `exportAkpJwk`, `computeAkpJwkThumbprint`, `signPqDpopProof`†, `verifyPqDpopProof`†, `assertFullySpecifiedPqAlg` | RFC 9964 ML-DSA JWT, RFC 7638 AKP JWK 지문(`jkt`), RFC 9449 ML-DSA DPoP 송신자 구속 증명(`dpop+jwt`, `htm`/`htu`/`ath`/`nonce`/리플레이 차단)을 처리하며 RFC 9864 다형성 알고리즘(`EdDSA` 등)을 거절합니다. |
 | 세션 쿠키 | `generateOpaqueSessionToken`, `hashOpaqueSessionToken`, `verifyOpaqueSessionToken` | ML-DSA 토큰은 쿠키 한도(4,096바이트)를 넘을 수 있어, 쿠키에는 짧은 난수 토큰을 둡니다. 마지막 함수는 쿠키의 토큰이 저장해 둔 해시와 맞으면 `true`, 틀리면 `false`를 돌려줍니다. |
 | 백업 | `wrapBackupArtifact`†, `signBackupArtifact`†, `openVerifiedBackupArtifact`† | 암호화하고, 서명하고, 서명을 확인한 뒤에 엽니다. |
 | 백업 (스트리밍) | `sealBackupStream`†, `openVerifiedBackupStream`† | CRYPTO 2015 STREAM(청크별 12 B 논스 + CTX 키 커밋)과 증분 RFC 9162 머클 프런티어로 대용량 백업을 청크 단위(`O(chunkSize + log chunkCount)` 메모리)로 암호화·서명·검증합니다. 누락·재정렬·잘림·후속 프레임을 거절합니다. |
 | 백업 (나누어 하기) | `verifyBackupArtifact`†, `unwrapBackupArtifact` | 서명 확인과 열기를 따로 합니다. 앞의 것은 서명이 맞으면 `true`, 틀리면 `false`를 돌려주고, 뒤의 것은 서명을 보지 않습니다. |
 | 투명성 로그 (`lib/pqc-transparency.cjs`) | `AntiRollbackLog`, `signCheckpoint`†, `verifyCheckpoint`†, `verifyCheckpointExtension`† | 별도 무의존 모듈로 RFC 9162 포함·일관성 증명과 C2SP 형식 ML-DSA/복합 서명 체크포인트를 검증해 롤백·분할 뷰를 탐지합니다. |
 | 키 캐시 | `ZeroizingDekCache` | DEK를 정한 시간만 메모리에 두고, 내보낼 때 0으로 덮어씁니다. |
-| PostgreSQL | `buildPg18PqcDdl`, `canTransitionKeyState` | 위 결과를 담을 표와 키 상태 트리거의 SQL을 만들고, 허용된 상태 변경인지 답합니다. |
-| 상수 | `HYBRID_VARIANTS`, `HPKE_KEMS`, `HPKE_AEADS`, `PQ_JWT_ALGS`, `COMPOSITE_SIG_VARIANTS`, `BACKUP_STREAM_SCHEMA`, `KEY_LIFECYCLE_STATES` | 지원하는 이름과 크기입니다. |
+| PostgreSQL·수명주기·연결 가드 | `buildPg18PqcDdl`, `canTransitionKeyState`, `evaluateSigningKeyAtTime`, `assertSafePgStartupConfig` | PQC 테이블·트리거(옵션: `includeEcHybrids`, `withBlindIndex`, `withRls`, `withTransparencyLog`) DDL 생성, 암호화/서명 키 상태(정기 대체 `superseded` vs 침해 폐기 `revoked` 분리) 평가, `pg-protocol` NUL 바이트 시작 파라미터 주입(`CVE-2026-142201`) 런타임 차단을 제공합니다. |
+| 상수 | `HYBRID_VARIANTS`, `HPKE_KEMS`, `HPKE_AEADS`, `PQ_JWE_DRAFT`, `PQ_JWE_ALGS`, `PQ_JWT_ALGS`, `COMPOSITE_SIG_VARIANTS`, `BACKUP_STREAM_SCHEMA`, `SHAMIR_SHARE_SCHEMA`, `KEY_LIFECYCLE_STATES`, `SIGNING_KEY_LIFECYCLE_STATES` | 지원하는 알고리즘·초안·스키마·키 상태 이름과 크기입니다. |
 
 **†가 붙은 함수는 반드시 `await`를 붙여 부르십시오.** 이 함수들은 답 대신 Promise를 먼저 돌려줍니다. `if (!kit.verifyBackupArtifact(...))`처럼 `await`를 빠뜨리면 서명이 틀려도 늘 통과합니다. `if`는 Promise를 언제나 참으로 보기 때문입니다. `verifyPqAsync`도 같습니다.
 
-확인에 실패했을 때 `verifyPqAsync`, `verifyCompositePqAsync`, `verifyBackupArtifact`, `verifyOpaqueSessionToken`, `verifyKeyPairConsistency`는 `false`를, `verifyKeyDirectoryEntry`는 `{ ok: false, reason }`을 돌려주고, 나머지는 오류를 던집니다. **이 여섯 함수는 서명이나 값이 틀렸을 때 오류를 내지 않으니 돌려받은 값을 꼭 확인하십시오.** 다만 `verifyPqAsync`는 서명이나 데이터가 아예 없으면 `PQC_INVALID_INPUT` 오류를 냅니다. 예를 들어 `verifyOpaqueSessionToken`의 답을 보지 않는 로그인 코드는 지어낸 쿠키도 통과시킵니다.
+확인에 실패했을 때 `verifyPqAsync`, `verifyCompositePqAsync`, `verifyBackupArtifact`, `verifyOpaqueSessionToken`, `verifyKeyPairConsistency`는 `false`를, `verifyKeyDirectoryEntry`는 `{ ok: false, reason }`을 돌려주고, 나머지는 오류를 던집니다. **이 여섯 함수는 서명이나 값이 틀렸을 때 오류를 내지 않으니 돌려받은 값을 꼭 확인하십시오.** 상태 평가 함수 `evaluateSigningKeyAtTime`도 폐기된 키에서 오류 대신 `{ canSignNow, canVerifyHistorical, reason }` 평가 객체를 돌려줍니다. 다만 `verifyPqAsync`는 서명이나 데이터가 아예 없으면 `PQC_INVALID_INPUT` 오류를 냅니다. 예를 들어 `verifyOpaqueSessionToken`의 답을 보지 않는 로그인 코드는 지어낸 쿠키도 통과시킵니다.
 
 키트가 거절하며 던지는 오류에는 `PQC_`로 시작하는 `code`가 있습니다. 암호문이 바뀌거나 잘렸으면 `PQC_AUTHENTICATION_FAILED`, 봉투를 다른 키나 다른 행의 값으로 열면 `PQC_COMMITMENT_MISMATCH`입니다. `hpkeOpen`은 키, `aad`, `info`가 다를 때도 `PQC_AUTHENTICATION_FAILED`를 냅니다. 옵션 자리에 `null`을 넘기는 것처럼 호출 자체가 틀리면 `PQC_` 코드가 없는 Node.js의 `TypeError`가 나올 수도 있습니다. 모르는 오류도 실패로 다루십시오.
 
@@ -460,7 +460,7 @@ main();
 5. **용도마다 서명 키를 나누십시오.** 디렉터리, 백업, JWT는 서로 다른 문맥(context)으로 서명하지만, 키 하나가 새면 그 키로 하는 일이 모두 무너집니다.
 6. **시드는 `crypto.randomBytes()`로만 만드십시오.** `assertSeedEntropy`는 길이가 틀리거나, 모두 0이거나, 바이트 종류가 8가지보다 적거나, 짧은 바이트 묶음을 되풀이하거나, 1씩 커지거나 작아지는 시드를 거절합니다. 비밀번호나 시각에서 만든 시드는 통과시킵니다.
 7. **캐시에서 받은 사본은 쓴 뒤 `fill(0)`으로 지우고, 끝낼 때 `dispose()`를 부르십시오.** 시간이 지난 키는 `set`, `get`, `size`를 쓸 때와 타이머가 지웁니다. 시간은 `performance.now()`로 재므로 시스템 시계를 되돌려도 키가 더 오래 남지 않습니다. `now`를 직접 넣으면 타이머가 없으므로 이 셋 중 하나를 불러야 지워집니다. DEK를 감싸는 함수와 `wrapBackupArtifact`는 부르는 순간의 값을 쓰므로, 부른 뒤에는 원본을 지우거나 그 버퍼를 다시 써도 됩니다. 이미 지워서 모두 0인 DEK는 `PQC_DEGENERATE_SECRET`으로 거절합니다.
-8. **PostgreSQL 권한은 직접 정하십시오.** 앱 역할에는 `GRANT USAGE ON SCHEMA pqc_vault`, `GRANT SELECT, INSERT, UPDATE (state) ON pqc_vault.pqc_key_lifecycle`, `GRANT SELECT, INSERT, UPDATE ON pqc_vault.pqc_envelopes`, `GRANT SELECT ON pqc_vault.pqc_recipient_keys`만 줍니다. `pqc_recipient_keys`에 쓰는 권한은 키를 관리하는 역할에만 주십시오. 트리거는 `UPDATE`로 상태를 되돌리는 것만 막습니다. `pqc_key_lifecycle`의 `DELETE`나 `TRUNCATE` 권한이 있으면 폐기한 행을 지우고 다시 넣을 수 있고, 다른 열의 `UPDATE` 권한이 있으면 그 행의 `epoch`을 바꾼 뒤 같은 키를 `ACTIVE`로 새로 넣을 수 있습니다. 표의 소유자는 트리거를 끌 수 있으므로 표는 앱 역할이 아닌 역할로 만드십시오. 행 단위 보안(RLS)은 만들어 주지 않습니다.
+8. **PostgreSQL 권한은 직접 정하십시오.** 앱 역할에는 `GRANT USAGE ON SCHEMA pqc_vault`, `GRANT SELECT, INSERT, UPDATE (state) ON pqc_vault.pqc_key_lifecycle`, `GRANT SELECT, INSERT, UPDATE ON pqc_vault.pqc_envelopes`, `GRANT SELECT ON pqc_vault.pqc_recipient_keys`만 줍니다. `pqc_recipient_keys`에 쓰는 권한은 키를 관리하는 역할에만 주십시오. 트리거는 `UPDATE`로 상태를 되돌리는 것만 막습니다. `pqc_key_lifecycle`의 `DELETE`나 `TRUNCATE` 권한이 있으면 폐기한 행을 지우고 다시 넣을 수 있고, 다른 열의 `UPDATE` 권한이 있으면 그 행의 `epoch`을 바꾼 뒤 같은 키를 `ACTIVE`로 새로 넣을 수 있습니다. 표의 소유자는 트리거를 끌 수 있으므로 표는 앱 역할이 아닌 역할로 만드십시오. 기본 `buildPg18PqcDdl()`은 행 단위 보안(RLS)을 만들지 않으며, `withRls: true` 옵션을 켜면 `FORCE ROW LEVEL SECURITY` 정책과 역할별 최소 권한(`pqc_key_lifecycle`는 `UPDATE (state)` 한정)이 함께 생성됩니다.
 9. **키 상태는 앱이 지켜야 합니다.** 키트는 `state` 칸을 읽지 않으므로 `RETIRED`인 키도 넘기면 엽니다. 새 값은 `ACTIVE`인 키로만 암호화하고, 저장한 값은 `ACTIVE`나 `DECRYPT_ONLY`인 키로만 여십시오. `PENDING`은 아직 쓰지 않는 키이고, `RETIRED`는 더는 쓰지 않는 키입니다. `retire_after`가 지나도 상태가 저절로 바뀌지는 않습니다. `RETIRED`로 바꾸기 전에 그 키로 암호화한 값을 새 키로 옮기십시오.
 10. **개인키는 한 번 만들어 저장하고, 되돌리기를 해 보십시오.** [3.3](#33-키-쌍을-한-번-만들어-저장하기)처럼 저장한 파일로 새 프로세스에서 백업 하나를 열어 본 뒤에야 그 백업을 믿을 수 있습니다.
 

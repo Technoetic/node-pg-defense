@@ -116,7 +116,8 @@
     "TLS options pin an explicit group list that is classical-only; an expl"
   ],
   "50": [
-    "CNSA 2.0 / high-value boundary uses mid-tier ML-KEM-768 or ML-DSA-65; "
+    "CNSA 2.0 / high-value boundary uses mid-tier ML-KEM-768 or ML-DSA-65; ",
+    "Standalone classical P-256 or Ed25519 long-lived trust anchor detected"
   ],
   "51": [
     "Composite ML-DSA X.509 identifier detected (RFC 10073, OID 1.3.6.1.5.5"
@@ -129,7 +130,8 @@
     "sshd_config disables WarnWeakCrypto; non-PQ key exchange then negotiat"
   ],
   "54": [
-    "Classical fallback after a PQC algorithm retirement is permitted (allo"
+    "Classical fallback after a PQC algorithm retirement is permitted (allo",
+    "Pairing-friendly curve (BN254 / BLS12-381) detected; the 2026-12-30 US"
   ],
   "55": [
     "SLH-DSA {} signature is {} B; store it as BYTEA STORAGE EXTERNAL, inde"

@@ -188,15 +188,15 @@ test('v0.17.0: runtime KEM MAL-BIND pk/ct binding, encrypted public PEM guard, a
 });
 
 test('v0.17.0: advisoryVintage, ADVISORY_NOT_ANSWERED, buildReadinessGate, and CBOM RFC baseline', (t) => {
-  assert.equal(ADVISORY_BASELINE_AS_OF, '2026-12-16');
+  assert.equal(ADVISORY_BASELINE_AS_OF, '2026-12-30');
   assert.ok(Array.isArray(ADVISORY_NOT_ANSWERED) && ADVISORY_NOT_ANSWERED.length >= 3);
   assert.deepEqual(NODE_MIN_VERSION_BY_MAJOR[22], { major: 22, minor: 24, patch: 0 });
   assert.deepEqual(NODE_MIN_VERSION_BY_MAJOR[24], { major: 24, minor: 24, patch: 0 });
   assert.deepEqual(NODE_MIN_VERSION_BY_MAJOR[26], { major: 26, minor: 15, patch: 1 });
 
-  const fresh = assessAdvisoryVintage(Date.parse('2026-12-16T00:00:00Z'));
+  const fresh = assessAdvisoryVintage(Date.parse('2026-12-30T00:00:00Z'));
   assert.equal(fresh.status, 'fresh');
-  assert.equal(fresh.asOf, '2026-12-16');
+  assert.equal(fresh.asOf, '2026-12-30');
   assert.equal(fresh.notAnswered.length, ADVISORY_NOT_ANSWERED.length);
 
   const stale = assessAdvisoryVintage(Date.parse('2027-04-01T00:00:00Z'));
@@ -278,7 +278,7 @@ test('v0.17.0: advisoryVintage, ADVISORY_NOT_ANSWERED, buildReadinessGate, and C
   fs.writeFileSync(path.join(dir, 'tls.js'), `const o = { padding: crypto.constants.RSA_PKCS1_PADDING }; // ${canary}\n`);
   const report = runDefense('check', dir);
   assert.equal(report.controls.length, 73);
-  assert.equal(report.advisoryVintage.asOf, '2026-12-16');
+  assert.equal(report.advisoryVintage.asOf, '2026-12-30');
   assert.ok(report.findings.some((f) => f.control === '30' && /CVE-2026-143942/.test(f.message)));
   assert.ok(report.findings.some((f) => f.control === '56'));
   assert.ok(!JSON.stringify(report).includes(canary));

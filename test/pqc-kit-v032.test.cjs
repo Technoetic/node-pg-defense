@@ -1202,6 +1202,10 @@ test('the document says rightly which checks answer with a value and which ones 
     recipientPublicBundle: kp.publicBundle, signerPrivateKey: signer.privateKey, source: Buffer.from('x'), backupId: 's-1', chunkSize: 4096,
   });
   const { token } = await kit.signPqJwt({ sub: 'u', aud: 'orders' }, signer.privateKey, { alg: 'ML-DSA-65' });
+  const jweSealed = kit.sealPqJwe('x', kp.publicBundle.mlkemPublicKey, { alg: 'HPKE-ML-KEM-768-A256GCM' });
+  const dpopSigned = await kit.signPqDpopProof({
+    privateKey: signer.privateKey, alg: 'ML-DSA-65', htm: 'POST', htu: 'https://api.example/orders',
+  });
   const request = { signerPublicKey: stranger.publicKey, signature, recipientPrivateBundle: kp.privateBundle, bundle, backupId: 'b-1' };
   const changed = { ...bundle, payload: { ...bundle.payload, ciphertext: flip(bundle.payload.ciphertext) } };
   // One wrong value for every function that checks something.
@@ -1214,6 +1218,12 @@ test('the document says rightly which checks answer with a value and which ones 
     verifyKeyPairConsistency: () => kit.verifyKeyPairConsistency(stranger.privateKey, signer.publicKey),
     verifyKeyDirectoryEntry: async () => check(await entry(), { tenantId: 'other' }),
     verifyPqJwt: () => kit.verifyPqJwt(token, stranger.publicKey, { algorithms: ['ML-DSA-65'], audience: 'orders' }),
+    verifyPqDpopProof: () => kit.verifyPqDpopProof(dpopSigned.proof, {
+      algorithms: ['ML-DSA-65'], htm: 'GET', htu: 'https://api.example/orders',
+    }),
+    openPqJwe: () => kit.openPqJwe(jweSealed.jwe, kp.privateBundle.mlkemPrivateKey, {
+      algorithms: ['HPKE-ML-KEM-768-A256GCM'], aad: 'wrong-aad',
+    }),
     openVerifiedBackupArtifact: () => kit.openVerifiedBackupArtifact(request),
     openVerifiedBackupStream: () => kit.openVerifiedBackupStream({
       signerPublicKey: stranger.publicKey, signature: streamSealed.signature, recipientPrivateBundle: kp.privateBundle,
@@ -1228,7 +1238,9 @@ test('the document says rightly which checks answer with a value and which ones 
       enc: authSealed.enc, ciphertext: authSealed.ciphertext, signature: authSealed.signature,
     }),
     assertFullySpecifiedPqAlg: () => kit.assertFullySpecifiedPqAlg('EdDSA'),
+    assertSafePgStartupConfig: () => kit.assertSafePgStartupConfig({ user: 'alice\x00options=-c' }),
     assertSeedEntropy: () => kit.assertSeedEntropy(Buffer.alloc(32), { asymmetricKeyType: 'ml-dsa-65' }),
+    assertValidEcPoint: () => kit.assertValidEcPoint(Buffer.alloc(65), 'P-256'),
     assertValidX25519Point: () => kit.assertValidX25519Point(Buffer.alloc(32)),
   };
   const checking = Object.keys(kit).filter((name) => /^(verify|assert|open|unwrap|decrypt|hpkeOpen)/.test(name));
