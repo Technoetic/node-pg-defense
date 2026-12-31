@@ -101,7 +101,7 @@ jobs:
 
 ### SARIF로 내보내기
 
-`--sarif`는 경고를 SARIF 2.1.0으로 쓴다. 규칙 번호는 `NPD01`처럼 항목 번호에서 온다. 양자내성암호 항목이 찾은 보통 암호화와 TLS의 실수에는 `NPD42/encryption`처럼 따로 된 규칙을 쓰고, 이미지 태그에서 버전을 알 수 없다는 경고에는 `NPD30/version-not-seen`을 쓴다. 파일 경로는 Git 저장소의 루트를 기준으로 적고, 이 PC의 절대 경로는 넣지 않는다. `--all`을 함께 붙이면 SQL 목록의 확인할 곳(`check`)도 수준이 `note`인 결과로 들어가고, 그 문구는 `To check:`로 시작한다.
+`--sarif`는 경고를 SARIF 2.1.0으로 쓴다. 규칙 번호는 `NPD01`처럼 항목 번호에서 온다. 양자내성암호 항목이 찾은 보통 암호화와 TLS의 실수에는 `NPD42/encryption`처럼 따로 된 규칙을 쓰고, 이미지 태그에서 버전을 알 수 없다는 경고에는 `NPD30/version-not-seen`을 쓴다. 파일 경로는 Git 저장소의 루트를 기준으로 적고, 이 PC의 절대 경로는 넣지 않는다. `--all`을 함께 붙이면 SQL 목록의 확인할 곳(`check`)과 [조직 조건이 빠진 쿼리](row-scope.md)도 수준이 `note`인 결과로 들어가고, 그 문구는 `To check:`로 시작한다.
 
 ```sh
 node scripts/pg-defense.cjs check --project "../my-service" --sarif > pg-defense.sarif

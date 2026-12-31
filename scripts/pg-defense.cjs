@@ -405,7 +405,7 @@ function runDefense(command, project, opts = {}) {
     throw err;
   }
   let heldBack = 0; // edits that apply would make if the driver, the lock file and the workspace were clear
-  const { sqlSites, covers, replaces, followed, markAutomaticEdits } = buildSqlSites(files);
+  const { sqlSites, rowScope, covers, replaces, followed, markAutomaticEdits } = buildSqlSites(files);
   // Packages of a monorepo often get the driver from another package. Their SQL is read all the same.
   if (stack === null && !sqlSites.sites.length && !sqlSites.calls.found && !files.some((f) => /\.sql$/i.test(f.path)))
     throw missingDriver(null);
@@ -569,6 +569,7 @@ function runDefense(command, project, opts = {}) {
     controlFindings.push({ file, control, line });
   }
   for (const s of sqlSites.sites) if (s.level === 'check') controlFindings.push({ file: s.file, control: s.control, line: s.line });
+  for (const { file, control, line } of rowScope.places) controlFindings.push({ file, control, line });
   // The short report folds these warnings. The mark tells readers of the JSON report which ones they are.
   for (const f of findings) if (kindOf(f) === 'post_quantum') f.kind = 'post_quantum';
   const warnings = findings.filter((f) => f.kind !== 'notice');
@@ -677,6 +678,7 @@ function runDefense(command, project, opts = {}) {
       historyNotUsed: leftAlone,
     }),
     sqlSites,
+    rowScope,
     advisoryVintage,
     positiveControl,
     absenceProof,
