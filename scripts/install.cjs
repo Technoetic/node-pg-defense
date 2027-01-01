@@ -14,8 +14,8 @@ const usage = [
 function defend(command, project, before = '', willEdit = false) {
   try {
     const report = runDefense(command, project);
-    if (willEdit && !report.overview.postgresqlConfirmed) throw missingDriver(null);
     if (willEdit && report.internalErrors) throw notAnalysed(report.internalErrors, filesOf(report.internalErrors));
+    if (willEdit && !report.overview.postgresqlConfirmed) throw missingDriver(null);
     return report;
   } catch (e) {
     const err = Error(before + e.message + '\nNext legal steps: ' + nextLegalStepsFor(e.code).join(' '));

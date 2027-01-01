@@ -53,7 +53,7 @@ Published advisories: [GHSA-6227-4cf7-mc3g](https://github.com/Technoetic/node-p
 
 `check` reads UTF-8 text files inside the package folder that you name. It never runs code of that package and never loads its `node_modules`. It opens no database or network connection; the one exception, on Windows, is named under [Known limits](#known-limits).
 
-These modules read files, apply the rules and write the report: `lib/workspace.cjs`, `lib/controls.cjs`, `lib/unicode.cjs`, `lib/js-scan.cjs`, `lib/js-parse.cjs`, `lib/sql-scan.cjs`, `lib/config-scan.cjs`, `lib/conninfo.cjs`, `lib/advisories.cjs`, `lib/pqc-scan.cjs`, `lib/tls-groups.cjs`, `lib/contracts.cjs`, `lib/evidence-triangulation.cjs`, `lib/warning-kind.cjs`, `lib/report-text.cjs`, `lib/sarif.cjs`.
+These modules read files, apply the rules and write the report: `lib/workspace.cjs`, `lib/controls.cjs`, `lib/unicode.cjs`, `lib/js-scan.cjs`, `lib/js-parse.cjs`, `lib/sql-scan.cjs`, `lib/config-scan.cjs`, `lib/conninfo.cjs`, `lib/advisories.cjs`, `lib/pqc-scan.cjs`, `lib/tls-groups.cjs`, `lib/contracts.cjs`, `lib/evidence-triangulation.cjs`, `lib/warning-kind.cjs`, `lib/report-text.cjs`, `lib/report-plain.cjs`, `lib/sarif.cjs`, `lib/json-texts.cjs`.
 
 These make the list of SQL places: `lib/sql-sites.cjs`, `lib/site-findings.cjs`, `lib/internal-errors.cjs`, `lib/test-file.cjs`, `lib/sites/project.cjs`, `lib/sites/parse.cjs`, `lib/sites/values.cjs`, `lib/sites/interp.cjs`, `lib/sites/library.cjs`, `lib/sites/validators.cjs`, `lib/sites/guards.cjs`, `lib/sites/entries.cjs`, `lib/sites/events.cjs`, `lib/sites/graphql.cjs`, `lib/sites/lodash.cjs`, `lib/sites/replace.cjs`, `lib/sites/pg-promise.cjs`, `lib/sites/marks.cjs`, `lib/sites/text-safety.cjs`, `lib/sites/judge.cjs`, `lib/sites/plpgsql.cjs`, `lib/sites/row-scope.cjs`.
 
@@ -76,7 +76,7 @@ Git also reads the configuration that lies in the project folder, and that can c
 - `GIT_TERMINAL_PROMPT=0`: no question that waits for an answer.
 - `safe.bareRepository=explicit`: no configuration from a repository that lies in the project as ordinary files.
 
-When the project folder, or one above it, is itself such a repository, Git is not started. When Git lacks an object that the list needs, `check` lists the files without Git. In both cases the report says that the ignore rules of Git were not used. `lib/workspace.cjs` holds this part.
+When the project folder, or one above it, is itself such a repository, Git is not started. When Git lacks an object that the list needs, or this tool fails while it asks Git, `check` lists the files without Git. In all these cases the report says that the ignore rules of Git were not used. `lib/workspace.cjs` holds this part.
 
 Git has no setting against one more way: it opens the files that `.git` names, and on Windows such a file can lie on another computer ([Known limits](#known-limits)).
 
@@ -88,7 +88,7 @@ Git has no setting against one more way: it opens the files that `.git` names, a
 
 A file of more than 1 MiB and what lies beyond 24 MiB in one package are not analysed. One run has 8,000,000 steps, one starting point 200,000. The report names what met a limit (`sqlSites.files.notAnalysed`, `finished`, `complete`). A value that lies behind a limit counts as unknown, not as harmless.
 
-An error that nobody expected is a fault of this tool. In `check` it costs the step that met it: the report names the file (`internalErrors`), and when the list of SQL places was hit, no place of that run counts as harmless. `apply` then changes nothing. `lib/internal-errors.cjs` keeps the kind of the error and the places in this tool, never its message, which can repeat the inspected code.
+An error that nobody expected is a fault of this tool. In `check` it costs the step or the part of the report that met it: the report names the file or the part (`internalErrors`), and when the list of SQL places was hit or a file could not be read because of it, no place of that run counts as harmless. `apply` then changes nothing. Without a file to read there is no report. `lib/internal-errors.cjs` keeps the kind of the error and the places in this tool, never its message, which can repeat the inspected code.
 
 ### What a report shows
 

@@ -149,7 +149,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json
 | `--fail-on-candidate` | 2 | An automatic edit is possible. |
 | `diff --fail-on-new-warning` | 4 | There is a warning that the earlier report does not have. |
 
-With several options the upper row wins. An error ends with 1, everything else with 0. When this tool fails on one file because of an internal error, `check` names the file at the top of the report and shows what it found in the others. With any of the options above the run then ends with 3. Without them the exit code is 0, so look for the line `INTERNAL ERROR` ([details](docs/scope.md#이-도구가-내부-오류를-내면), Korean). Exit code 0 means that none of the chosen conditions was met, not that the application is safe. For an application that already has many warnings, start with `diff --fail-on-new-warning`. [CI example and comparison](docs/report-comparison.md) (Korean, with commands)
+With several options the upper row wins. An error ends with 1, everything else with 0. When this tool meets an internal error, `check` names the file or the part of the report that it cost at the top and shows everything else. With any of the options above the run then ends with 3. Without them the exit code is 0, so look for the line `INTERNAL ERROR` ([details](docs/scope.md#이-도구가-내부-오류를-내면), Korean). Exit code 0 means that none of the chosen conditions was met, not that the application is safe. For an application that already has many warnings, start with `diff --fail-on-new-warning`. [CI example and comparison](docs/report-comparison.md) (Korean, with commands)
 
 ## The automatic edit
 

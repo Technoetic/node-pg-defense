@@ -35,10 +35,11 @@ const {
 } = require('../lib/contracts.cjs');
 const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
 const { buildOverview, commandLine, formatReport, formatDiff, historyNote, internalErrorLines } = require('../lib/report-text.cjs');
-const { kindOf } = require('../lib/warning-kind.cjs');
+const { errorLines, plainSarif, plainText } = require('../lib/report-plain.cjs');
+const { HELD_BACK_MESSAGE, kindOf } = require('../lib/warning-kind.cjs');
 const { LIST_ONLY, buildSqlSites, siteWarnings } = require('../lib/site-findings.cjs');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
-const { InternalErrors, READ_ONLY_SETTING } = require('../lib/internal-errors.cjs');
+const { FILE_LIST, InternalErrors, OUTPUT, READ_ONLY_SETTING, REPORT, arePackagesHidden, readsAllFiles } = require('../lib/internal-errors.cjs');
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
 const { scanProject, missingDriver, atomicApply, editBlocker, restoreLatest, historyNotUsed, sizeLimit } = require('../lib/workspace.cjs');
 
@@ -436,8 +437,14 @@ function runDefense(command, project, opts = {}) {
     err.code = 'INVALID_OPTIONS';
     throw err;
   }
-  const { root, files, skipped, notRead, stack, otherDatabase, canTransformPg, rulesNotUsed } = scanProject(path.resolve(project));
-  if (stack === null && (command === 'apply' || otherDatabase)) throw missingDriver(otherDatabase);
+  // An error in one step of one file costs that step, and the report names the file. An error while the report is put
+  // together costs that part of it.
+  const errors = new InternalErrors();
+  // canTransformPg: null when such an error hid whether apply can edit this package.
+  const { root, files, skipped, notRead, stack, otherDatabase, canTransformPg, rulesNotUsed } = scanProject(path.resolve(project), errors);
+  // Where an error kept the packages from being recognised, nobody knows that the driver is missing.
+  const isWithoutDriver = stack === null && !arePackagesHidden(errors.list);
+  if (isWithoutDriver && (command === 'apply' || otherDatabase)) throw missingDriver(otherDatabase);
   if (command === 'apply' && rulesNotUsed === 'missing_object') {
     // git diff would not show an edit of a file that Git ignores.
     const err = new Error('Nothing was changed. An object is missing in this Git repository, so its ignore rules cannot be used.');
@@ -445,15 +452,14 @@ function runDefense(command, project, opts = {}) {
     throw err;
   }
   let heldBack = 0; // edits that apply would make if the driver, the lock file and the workspace were clear
-  // An error in one step of one file costs that step, and the report names the file. What is no such step still ends the run.
-  const errors = new InternalErrors();
   const { sqlSites, rowScope, reads, replaces, followed, markAutomaticEdits } = buildSqlSites(files, { errors });
   // Packages of a monorepo often get the driver from another package. Their SQL is read all the same.
   if (stack === null && !errors.list.length && !sqlSites.sites.length && !sqlSites.calls.found && !files.some((f) => /\.sql$/i.test(f.path)))
     throw missingDriver(null);
   // Server/session-wide read-only surface declared by configuration files (default_transaction_read_only=on).
   // It applies to SQL files scanned in the same project; per-file JS surfaces are detected in js-scan.cjs.
-  const projectReadOnlySurface = files.some((f) => {
+  // A file that an error kept from being read can hold it as well.
+  const projectReadOnlySurface = errors.list.some((e) => e.step === FILE_LIST) || files.some((f) => {
     if (!f || typeof f.text !== 'string' || typeof f.path !== 'string') return false;
     if (/\.(?:[cm]?[jt]sx?)$/i.test(f.path)) return false;
     // Such a setting adds warnings to SQL files. When nobody knows whether it is there, they are shown.
@@ -467,7 +473,7 @@ function runDefense(command, project, opts = {}) {
   const parseFailedPaths = new Set();
   function pushFinding(file, control, line, message, detail) {
     // The list of SQL-building places says more about this call than a rule that sees only the call.
-    if (replaces(message, file, line)) return;
+    if (errors.attempt(file, 'rules', () => replaces(message, file, line), false)) return;
     findings.push({ file, control, line, message });
     controlFindings.push(detail ? { file, control, line, detail } : { file, control, line });
   }
@@ -477,7 +483,7 @@ function runDefense(command, project, opts = {}) {
     findings.push({ file, control, line, message, kind: 'notice' });
     controlFindings.push({ file, control, line, evidence: false });
   }
-  for (const f of files) {
+  function inspect(f) {
     const attempt = (run, otherwise) => errors.attempt(f.path, 'rules', run, otherwise);
     const unicodeHits = attempt(() => scanInvisibleUnicode(f.text), null);
     const hasUnicodeHazard = unicodeHits?.length > 0;
@@ -507,9 +513,9 @@ function runDefense(command, project, opts = {}) {
       for (const sf of attempt(sqlFindings, [])) {
         pushFinding(sf.file, sf.control, sf.line, sf.message, sf.detail);
       }
-      continue;
+      return;
     }
-    if (!/\.(?:[cm]?[jt]sx?)$/i.test(f.path)) continue;
+    if (!/\.(?:[cm]?[jt]sx?)$/i.test(f.path)) return;
     const jsSec = attempt(() => inspectJsSecurity(f.text, f.path), { findings: [], parsed: true });
     for (const jf of jsSec.findings) {
       pushFinding(jf.file, jf.control, jf.line, jf.message, jf.detail);
@@ -534,8 +540,8 @@ function runDefense(command, project, opts = {}) {
     if (!jsSec.parsed && f.text !== '' && !result.findings.some((r) => r.kind === 'notice')) {
       pushNotice(f.path, '01', 1, 'The JavaScript source could not be parsed; review it manually.');
     }
-    if (!result.edits.length) continue;
-    if (unicodeHits === null) continue;
+    if (!result.edits.length) return;
+    if (unicodeHits === null) return;
     if (hasUnicodeHazard) {
       pushFinding(
         f.path,
@@ -543,25 +549,20 @@ function runDefense(command, project, opts = {}) {
         result.edits[0].line,
         'Automatic edit skipped because the file contains hidden bidirectional or invisible Unicode control characters; inspect raw bytes and edit manually.',
       );
-      continue;
+      return;
     }
-    if (!canTransformPg) {
+    if (canTransformPg === false) {
       heldBack += result.edits.length;
       // A place to look at first is a warning of the list already. One warning for a place is enough.
       const isWarning = (line) => sqlSites.sites.some((s) => s.level === 'first' && s.runs?.file === f.path && s.runs.line === line);
       const open = result.edits.find((e) => !isWarning(e.line));
-      if (!open) continue;
-      pushFinding(
-        f.path,
-        '01',
-        open.line,
-        'Resolve the driver identity, lockfile and enclosing workspace before editing this package.',
-      );
-      continue;
+      if (!open) return;
+      pushFinding(f.path, '01', open.line, HELD_BACK_MESSAGE);
+      return;
     }
     const edited = errors.attempt(f.path, 'automatic_edit', () => editedSource(f, result.edits), {});
     if (edited.problem) pushFinding(f.path, '01', result.edits[0].line, edited.problem);
-    if (edited.after === undefined) continue;
+    if (edited.after === undefined) return;
     // A hard-linked or protected file is named and left alone; the other files are still edited.
     const blocker = editBlocker(root, f.path);
     if (blocker) {
@@ -571,139 +572,151 @@ function runDefense(command, project, opts = {}) {
         result.edits[0].line,
         'Automatic edit skipped (' + blocker + '); edit this file by hand.',
       );
-      continue;
+      return;
     }
     changes.push({ path: f.path, before: f.text, after: edited.after });
     for (const e of result.edits)
       edits.set({ file: f.path, control: e.control, line: e.line, values: e.values, check: 'value_not_already_quote_doubled' }, e.call);
   }
+  for (const f of files) errors.attempt(f.path, 'rules', () => inspect(f));
   const locations = [...edits.keys()];
-  markAutomaticEdits(edits);
-  for (const { file, control, line, message, site } of siteWarnings(sqlSites)) {
+  errors.attempt(null, 'automatic_edit', () => markAutomaticEdits(edits));
+  for (const { file, control, line, message, site } of siteWarnings(sqlSites, errors)) {
     findings.push({ file, control, line, message, site });
     controlFindings.push({ file, control, line });
   }
   for (const s of sqlSites.sites) if (s.level === 'check') controlFindings.push({ file: s.file, control: s.control, line: s.line });
   for (const { file, control, line } of rowScope.places) controlFindings.push({ file, control, line });
   // The short report folds these warnings. The mark tells readers of the JSON report which ones they are.
-  for (const f of findings) if (kindOf(f) === 'post_quantum') f.kind = 'post_quantum';
+  for (const f of findings) if (errors.attempt(f.file, REPORT, () => kindOf(f)) === 'post_quantum') f.kind = 'post_quantum';
   const warnings = findings.filter((f) => f.kind !== 'notice');
-  const controls = errors.withoutFailing(files, 'checklist', (list) => {
-    // What was found in a file can set off an error as well as the file itself, so they are left out together.
-    const among = new Set(list.map((f) => f.path));
-    const [changes, found] = [locations, controlFindings].map((all) => (list.length === files.length ? all : all.filter((f) => among.has(f.file))));
-    return assessControls(list, { changes, findings: found });
-  });
-  const inventoryOf = (build) => errors.withoutFailing(files, 'inventory', build);
-  const hndlInventory = inventoryOf(buildHndlInventory);
-  const advisoryVintage = assessAdvisoryVintage();
-  const cbom = { ...inventoryOf(buildCbom), tlsHybridGroupSettings: inventoryOf(hybridGroupSettings) };
-  const positiveControl = runPositiveControlCanary({
-    analyzeSource,
-    inspectJsSecurity,
-    inspectPqcSecurity,
-    inspectAdvisories,
-    listSqlSites,
-  });
-  const driverCoverageCluster = inventoryOf((list) => buildDriverCoverageCluster({ files: list }));
+  // A part that cannot be made is null, and the others stay. Without the checklist every control asks for a review.
+  const part = errors.part.bind(errors);
+  const controls =
+    errors.withoutFailing(files, 'checklist', 'controls', (list) => {
+      // What was found in a file can set off an error as well as the file itself, so they are left out together.
+      const among = new Set(list.map((f) => f.path));
+      const [changes, found] = [locations, controlFindings].map((all) => (list.length === files.length ? all : all.filter((f) => among.has(f.file))));
+      return assessControls(list, { changes, findings: found });
+    }) ?? part('controls', () => assessControls([]), []);
+  const inventoryOf = (name, build) => errors.withoutFailing(files, 'inventory', name, build);
+  const hndlInventory = inventoryOf('hndlInventory', buildHndlInventory);
+  const advisoryVintage = part('advisoryVintage', () => assessAdvisoryVintage());
+  const cbom = { ...inventoryOf('pqcFeasibility', buildCbom), tlsHybridGroupSettings: inventoryOf('pqcFeasibility', hybridGroupSettings) ?? [] };
+  const positiveControl = part('positiveControl', () =>
+    runPositiveControlCanary({ analyzeSource, inspectJsSecurity, inspectPqcSecurity, inspectAdvisories, listSqlSites }),
+  );
+  const driverCoverageCluster = inventoryOf('driverCoverageCluster', (list) => buildDriverCoverageCluster({ files: list }));
   // All files that an error was named for. From here on the report is put together from what was found.
-  const internalErrorPaths = [...new Set([...errors.files, ...sqlSites.files.notAnalysed.filter((p) => p.reason === 'internal_error').map((p) => p.file)])].sort();
+  const internalErrorPaths = [
+    ...new Set([
+      ...errors.files,
+      ...sqlSites.files.notAnalysed.filter((p) => p.reason === 'internal_error').map((p) => p.file),
+      ...(errors.list.some(readsAllFiles) ? files.map((f) => f.path) : []),
+    ]),
+  ].sort();
   for (const file of internalErrorPaths) parseFailedPaths.delete(file);
-  const coverageFingerprint = computeCoverageFingerprint({ files, skipped, parseFailedPaths, internalErrorPaths });
+  const coverageFingerprint = part('coverageFingerprint', () => computeCoverageFingerprint({ files, skipped, parseFailedPaths, internalErrorPaths }));
   const absenceProof = {
-    ...assessAbsenceProof({ files, skipped, parseFailedFiles: parseFailedPaths.size, internalErrorPaths }),
-    coverageSha256: coverageFingerprint.sha256,
+    ...part('absenceProof', () => assessAbsenceProof({ files, skipped, parseFailedFiles: parseFailedPaths.size, internalErrorPaths })),
+    coverageSha256: coverageFingerprint?.sha256 ?? null,
   };
-  const scanFingerprint = computeScanFingerprint({
-    files,
-    version: PKG_VERSION,
-    advisoryBaselineAsOf: advisoryVintage.asOf,
-  });
-  const pqcFeasibility = assessPqcFeasibility({ cbom, findings: warnings, isIncomplete: errors.list.length > 0 });
-  const evidenceTruncation = computeEvidenceTruncation(controls, [...locations, ...controlFindings]);
+  const scanFingerprint = part(
+    'scanFingerprint',
+    () => computeScanFingerprint({ files, version: PKG_VERSION, advisoryBaselineAsOf: advisoryVintage?.asOf }),
+    { sha256: null, fileCount: files.length, rulesetVersion: PKG_VERSION },
+  );
+  const pqcFeasibility = part('pqcFeasibility', () => assessPqcFeasibility({ cbom, findings: warnings, isIncomplete: errors.list.length > 0 }));
+  const evidenceTruncation = part('evidenceTruncation', () => computeEvidenceTruncation(controls, [...locations, ...controlFindings]));
   // v0.24.0 offline report contracts: every one is computed from the scan result alone and makes
   // no network or runtime probe. `measured` stays empty here because check has no measurement
   // channel; verify-pqc --kat/--runtime output is the source of measured evidence.
-  const replacementChain = buildReplacementChain({ cbom, findings: warnings });
-  const crossLayerConvergence = assessCrossLayerConvergence({ findings: warnings, cbom });
-  const measuredVsPredicted = compareMeasuredAndPredicted({ findings: warnings, measured: [] });
-  const neighbourDensityAnomaly = scoreNeighbourDensity({ findings: warnings, cbom });
+  const replacementChain = part('replacementChain', () => buildReplacementChain({ cbom, findings: warnings }));
+  const crossLayerConvergence = part('crossLayerConvergence', () => assessCrossLayerConvergence({ findings: warnings, cbom }));
+  const measuredVsPredicted = part('measuredVsPredicted', () => compareMeasuredAndPredicted({ findings: warnings, measured: [] }));
+  const neighbourDensityAnomaly = part('neighbourDensityAnomaly', () => scoreNeighbourDensity({ findings: warnings, cbom }));
   // v0.25.0 contracts (BioQ /pathway·/ot_target·/gdsc·/tox_measured·/eggnog·/hprc and AstroQ
   // /freshness·/revisit/ladder shapes). All inputs are the scan result; no network or runtime probe.
-  const specificFirstPathway = buildSpecificFirstPathway({ findings: warnings, cbom, controls });
-  const unitConsensusEnvelope = buildUnitConsensusEnvelope({
-    findings: warnings,
-    measurements: listAdvisoryMeasurements(),
-    advisoryVintage,
-    evidenceTruncation,
-  });
-  const freshnessRevisitLadder = buildFreshnessRevisitLadder({ advisoryVintage });
+  const specificFirstPathway = part('specificFirstPathway', () => buildSpecificFirstPathway({ findings: warnings, cbom, controls }));
+  const unitConsensusEnvelope = part('unitConsensusEnvelope', () =>
+    buildUnitConsensusEnvelope({ findings: warnings, measurements: listAdvisoryMeasurements(), advisoryVintage, evidenceTruncation }),
+  );
+  const freshnessRevisitLadder = part('freshnessRevisitLadder', () => buildFreshnessRevisitLadder({ advisoryVintage }));
   // v0.27.0 contracts (BioQ /ot_evidence·/gtex_demography·/codon/health and AstroQ /periodogram·/health
   // shapes). All inputs come from this scan or an explicit offline --timing-series file; no network.
-  const evidenceTriangulation = buildEvidenceTriangulation({
-    findings: warnings, measured: [], cbom, controls,
-    subject: { scanSha256: scanFingerprint.sha256, coverageSha256: coverageFingerprint.sha256 },
-  });
-  const cohortBiasSlice = buildCohortBiasSlice({
-    files,
-    findings: warnings,
-    controls,
-    skipped,
-    parseFailed: [...parseFailedPaths],
-    minCohortSize: 10,
-  });
-  const periodicTimingSignal = buildPeriodicTimingSignal({ series: opts.timingSeries || [] });
+  const evidenceTriangulation = part('evidenceTriangulation', () =>
+    buildEvidenceTriangulation({
+      findings: warnings, measured: [], cbom, controls,
+      subject: { scanSha256: scanFingerprint.sha256, coverageSha256: coverageFingerprint?.sha256 },
+    }),
+  );
+  const cohortBiasSlice = part('cohortBiasSlice', () =>
+    buildCohortBiasSlice({
+      files,
+      findings: warnings,
+      controls,
+      skipped,
+      parseFailed: [...parseFailedPaths],
+      minCohortSize: 10,
+    }),
+  );
+  const periodicTimingSignal = part('periodicTimingSignal', () => buildPeriodicTimingSignal({ series: opts.timingSeries || [] }));
   const runtimeProbe = opts.runtimeProbe || null;
-  const operationalWarnings = collectOperationalWarnings({
-    runtime: runtimeProbe,
-    baseline:
-      advisoryVintage.status === 'stale'
-        ? { reason: 'baseline_stale' }
-        : advisoryVintage.status === 'future'
-          ? { reason: 'baseline_date_in_future' }
-          : null,
-    loopbackTls: null,
-  });
-  const surfaceMarkers = {
-    proxy: files.some((f) => PROXY_FILE.test(f.path)),
-    auth: files.some((f) => /(?:^|\/)(?:pg_hba\.conf|postgresql(?:\.auto)?\.conf)$/i.test(f.path)),
-  };
-  const surfaceHealthGate = buildSurfaceHealthGate({
-    positiveControl,
-    coverageFingerprint,
-    scanFingerprint,
-    advisoryVintage,
-    operationalWarnings,
-    evidenceTruncation,
-    pqcFeasibility,
-    runtimeProbe,
-    surfaceMarkers,
-  });
-  if (command === 'apply' && errors.list.length) throw notAnalysed(errors.list, internalErrorPaths);
-  const leftAlone = historyNotUsed(root, command);
-  const tx = command === 'apply' ? atomicApply(root, changes) : null;
-  return {
-    schemaVersion: 1,
-    command,
-    stack: stack ?? 'unconfirmed',
-    driverEligibleForAutomaticEdit: canTransformPg,
-    assessment: 'source-before-edit',
-    ...(errors.list.length ? { internalErrors: errors.list } : {}),
-    overview: buildOverview({
+  // Before apply writes anything: an error behind it would hide what was changed.
+  const overview = part('overview', () =>
+    buildOverview({
       files,
       skipped,
       notRead,
       parseFailedPaths,
       findings,
       candidates: locations,
-      applied: tx !== null,
+      applied: command === 'apply',
       heldBack,
       sqlSites,
       postgresqlConfirmed: stack !== null,
       rulesNotUsed,
-      historyNotUsed: leftAlone,
+      historyNotUsed: historyNotUsed(root, command),
       internalErrors: errors.list,
     }),
+  );
+  // It says whether this tool worked, so it comes last.
+  const surfaceHealthGate = part('surfaceHealthGate', () =>
+    buildSurfaceHealthGate({
+      positiveControl,
+      coverageFingerprint,
+      scanFingerprint,
+      advisoryVintage,
+      operationalWarnings: collectOperationalWarnings({
+        runtime: runtimeProbe,
+        baseline:
+          advisoryVintage?.status === 'stale'
+            ? { reason: 'baseline_stale' }
+            : advisoryVintage?.status === 'future'
+              ? { reason: 'baseline_date_in_future' }
+              : null,
+        loopbackTls: null,
+      }),
+      evidenceTruncation,
+      pqcFeasibility,
+      runtimeProbe,
+      surfaceMarkers: {
+        proxy: files.some((f) => PROXY_FILE.test(f.path)),
+        auth: files.some((f) => /(?:^|\/)(?:pg_hba\.conf|postgresql(?:\.auto)?\.conf)$/i.test(f.path)),
+      },
+      hasInternalError: errors.list.length > 0,
+    }),
+  );
+  if (command === 'apply' && errors.list.length) throw notAnalysed(errors.list, internalErrorPaths);
+  const tx = command === 'apply' ? atomicApply(root, changes) : null;
+  return {
+    schemaVersion: 1,
+    command,
+    stack: stack ?? 'unconfirmed',
+    driverEligibleForAutomaticEdit: canTransformPg === true,
+    assessment: 'source-before-edit',
+    ...(errors.list.length ? { internalErrors: errors.list } : {}),
+    overview,
     sqlSites,
     rowScope,
     advisoryVintage,
@@ -757,10 +770,28 @@ function formatRestore(report, ownHistory) {
   }
   return lines.join('\n');
 }
+// An error while the results are written in their usual form leaves a plain list of them, which names the error as well.
+function orPlain(report, write, writePlain) {
+  if (report.overview === null) return writePlain();
+  try {
+    return write();
+  } catch (error) {
+    const errors = new InternalErrors();
+    errors.add(error, null, OUTPUT);
+    report.internalErrors = [...(report.internalErrors ?? []), ...errors.list];
+    return writePlain();
+  }
+}
+
 function format(report, options) {
   if (report.command === 'diff') return formatDiff(report, options);
   if (report.command === 'restore') return formatRestore(report, options?.ownHistory);
-  return formatReport(report, options);
+  return orPlain(report, () => formatReport(report, options), () => plainText(report, options));
+}
+
+function sarif(report, { project, ...options }) {
+  const write = () => toSarif(report, { ...options, prefix: repositoryPrefix(path.resolve(project)) });
+  return orPlain(report, write, () => plainSarif(report, options));
 }
 
 // JSON in ASCII. The values stay the same, and neither the code page of a console nor a character that is
@@ -818,6 +849,7 @@ function main(argv) {
     return;
   }
   const [command, ...rest] = argv;
+  let report;
   try {
     const opts = parseOptions(
       rest,
@@ -825,7 +857,6 @@ function main(argv) {
       ['--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-new-warning', '--fail-on-candidate', '--fail-on-incomplete', '--own-history'],
     );
     requireAllowed(command, opts);
-    let report;
     if (command === 'diff') report = runDiff(opts['--before'], opts['--after']);
     else {
       const timingSeries = opts['--timing-series'] ? loadTimingSeriesFile(path.resolve(opts['--timing-series'])) : undefined;
@@ -833,24 +864,24 @@ function main(argv) {
     }
     const postQuantum = Boolean(opts['--pqc']);
     if (opts['--json']) console.log(toJson(report));
-    else if (opts['--sarif']) {
-      const prefix = repositoryPrefix(path.resolve(opts['--project']));
-      console.log(toJson(toSarif(report, { postQuantum, prefix, all: Boolean(opts['--all']) })));
-    }
+    else if (opts['--sarif']) console.log(toJson(sarif(report, { postQuantum, project: opts['--project'], all: Boolean(opts['--all']) })));
     else console.log(format(report, { all: Boolean(opts['--all']), postQuantum, project: opts['--project'], ownHistory: opts['--own-history'] }));
     // The text report begins with this. A program that reads the other two can miss it, and the exit code can be 0.
-    if (report.internalErrors && (opts['--json'] || opts['--sarif'])) console.error(internalErrorLines(report.internalErrors).join('\n'));
+    if (report.internalErrors && (opts['--json'] || opts['--sarif'])) console.error(errorLines(report).join('\n'));
     process.exitCode = exitCodeFor(report, opts);
   } catch (e) {
     const errorCode = typeof e.code === 'string' ? e.code : 'ENGINE_ERROR';
-    const nextLegalSteps = nextLegalStepsFor(errorCode);
+    // When apply has edited files and only what it says about them fails, its reader has to know.
+    const edited = report?.transaction && command === 'apply' ? { transaction: report.transaction, changedFiles: report.changedFiles } : null;
+    if (edited) e.message += `. The files were edited before that: ${edited.changedFiles.join(', ')}. Change set ${edited.transaction}.`;
+    const nextLegalSteps = edited ? ['Look at the edits with git diff. The restore command takes them back.'] : nextLegalStepsFor(errorCode);
     console.error(
       argv.includes('--json')
-        ? toJson({ error: e.message, errorCode, ...(Array.isArray(e.files) ? { files: e.files } : {}), nextLegalSteps }, 0)
+        ? toJson({ error: e.message, errorCode, ...(Array.isArray(e.files) ? { files: e.files } : {}), ...edited, nextLegalSteps }, 0)
         : e.message + '\nNext legal steps: ' + nextLegalSteps.join(' '),
     );
     process.exitCode = 1;
   }
 }
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { notAnalysed, runDefense, runDiff, parseOptions, format, toJson, exitCodeFor, nextLegalStepsFor, NEXT_LEGAL_STEPS, buildHndlInventory, loadTimingSeriesFile };
+module.exports = { notAnalysed, runDefense, runDiff, parseOptions, format, sarif, toJson, exitCodeFor, nextLegalStepsFor, NEXT_LEGAL_STEPS, buildHndlInventory, loadTimingSeriesFile };
