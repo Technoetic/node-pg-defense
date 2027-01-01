@@ -12,7 +12,7 @@
 
 ## [0.39.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.39.0) · 2027-01-01
 
-`package.json`이나 lock 파일을 읽다가, 또는 보고서를 만들다가 이 도구의 예상하지 못한 오류가 나도 `check`가 나머지 결과를 보여 줍니다. 전에는 보고서가 통째로 나오지 않았습니다. 못 만든 부분은 `--json`에서 `null`이거나 비어 있고, `internalErrors`의 `part`에 이름이 나옵니다. `overrides`가 수천 겹인 `package.json`과, PostgreSQL 드라이버의 버전이 `{"toString": 1}` 같은 객체인 `package.json`에서 멈추던 문제도 고쳤습니다. 이런 오류가 없던 앱의 경고와 종료 코드는 그대로입니다.
+`package.json`이나 lock 파일을 읽다가, 또는 보고서를 만들다가 이 도구의 예상하지 못한 오류가 나도 `check`가 나머지 결과를 보여 줍니다. 전에는 보고서가 통째로 나오지 않았습니다. 못 만든 부분은 `--json`에서 `null`이거나, 비어 있거나, 온전하지 않고, `internalErrors`의 `part`에 이름이 나옵니다. `overrides`가 수천 겹인 `package.json`과, PostgreSQL 드라이버의 버전이 `{"toString": 1}` 같은 객체인 `package.json`에서 멈추던 문제도 고쳤습니다. 이런 오류가 없던 앱의 경고와 종료 코드는 그대로입니다.
 
 할 일: 이런 오류의 종료 코드가 1에서, `--fail-on-`으로 시작하는 옵션을 붙였으면 3으로, 붙이지 않았으면 0으로 바뀝니다. CI에서 옵션 없이 `check`만 쓰고 있었다면 옵션을 붙이세요. 자세한 내용은 [릴리스 안내](docs/releases/v0.39.0.md)에 있습니다.
 
