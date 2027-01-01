@@ -365,3 +365,72 @@ test('apply says what it edited when the report about it fails', (t) => {
   assert.equal(run('report-text.cjs#buildOverview', 'apply', '--project', second).status, 1);
   assert.equal(fs.readFileSync(path.join(second, 'src/edit.js'), 'utf8'), EDITABLE);
 });
+
+test('what goes to standard error beside JSON and SARIF cannot end the run', (t) => {
+  const dir = project(t, { ...APP, 'src/hunter2.js': ROUTES });
+  for (const flag of ['--json', '--sarif']) {
+    const { status, stdout, stderr } = run('unicode.cjs#showHidden', 'check', '--project', dir, flag);
+    // JSON needs nothing of it but the text of a warning.
+    assert.equal(status, 0, stderr);
+    assert.ok(JSON.parse(stdout));
+    assert.match(stderr, /^INTERNAL ERROR/);
+    assert.doesNotMatch(stderr, /Unexpected token|ENGINE_ERROR/);
+    assert.equal(run('unicode.cjs#showHidden', 'check', '--project', dir, flag, '--fail-on-warning').status, 3);
+  }
+});
+
+test('apply names its edits also when the JSON cannot be written', (t) => {
+  const dir = project(t, APP);
+  const preload = path.join(project(t, { 'preload.cjs': "const real = JSON.stringify;\nJSON.stringify = (value, ...rest) => {\n  if (value?.command === 'apply' && value.transaction) throw new RangeError('Invalid string length');\n  return real(value, ...rest);\n};\n" }), 'preload.cjs');
+  const env = { ...process.env, GIT_CEILING_DIRECTORIES: os.tmpdir() };
+  const { status, stderr } = spawnSync(process.execPath, ['-r', preload, cli, 'apply', '--project', dir, '--json'], { encoding: 'utf8', env });
+  assert.equal(status, 1);
+  const error = JSON.parse(stderr);
+  assert.deepEqual(error.changedFiles, ['src/edit.js']);
+  assert.ok(fs.existsSync(path.join(dir, '.node-pg-defense', error.transaction)));
+  assert.match(error.error, /The files were edited before that: src\/edit\.js\./);
+  assert.match(fs.readFileSync(path.join(dir, 'src/edit.js'), 'utf8'), /name = \$1/);
+});
+
+test('a schema or a lock file that an error kept from being read leaves the driver and the edit open', (t) => {
+  const schema = { 'schema.prisma': 'datasource db {\n  provider = "postgresql"\n}\n', 'src/a.js': 'exports.a = 1;\n' };
+  const isSchema = (p) => p.endsWith('/schema.prisma');
+  for (const dependencies of [{ mysql2: '3.0.0' }, {}]) {
+    const dir = project(t, schema, { dependencies });
+    const report = withBroken(isSchema, () => runDefense('check', dir));
+    assert.deepEqual([report.stack, report.internalErrors[0].file], ['unconfirmed', 'schema.prisma']);
+    assert.match(format(report, {}), /^An internal error kept this tool from telling which packages/m);
+    assert.throws(() => withBroken(isSchema, () => runDefense('apply', dir)), { code: 'FILE_NOT_ANALYSED' });
+  }
+  const dir = project(t, { ...APP, 'package-lock.json': '{"lockfileVersion":3,"packages":{}}' });
+  const clean = runDefense('check', dir);
+  const report = withBroken((p) => p.endsWith('/package-lock.json') && p.startsWith(dir.replaceAll('\\', '/')), () => runDefense('check', dir));
+  assert.deepEqual([report.driverEligibleForAutomaticEdit, report.candidates], [false, clean.candidates]);
+  assert.doesNotMatch(format(report, {}), /Resolve the driver identity/);
+});
+
+test('an answer of the file system or of the permissions of Node.js is no fault of this tool', (t) => {
+  const dir = project(t, APP);
+  const real = fs.lstatSync;
+  for (const extra of [{ code: 'EACCES', syscall: 'lstat' }, { code: 'ERR_ACCESS_DENIED' }]) {
+    fs.lstatSync = (p, ...rest) => {
+      if (String(p).endsWith('pnpm-workspace.yaml')) throw Object.assign(new Error('denied'), extra);
+      return real(p, ...rest);
+    };
+    try {
+      assert.throws(() => runDefense('check', dir), { code: extra.code });
+    } finally {
+      fs.lstatSync = real;
+    }
+  }
+});
+
+test('diff takes no control for a new one when the earlier report lost its checklist', (t) => {
+  const dir = project(t, APP);
+  const before = json('controls.cjs#assessControls', dir).report;
+  assert.deepEqual(before.controls, []);
+  fs.writeFileSync(path.join(dir, 'src/more.js'), ROUTES);
+  const { diff } = compare(t, before, json(null, dir).report);
+  assert.deepEqual([diff.addedControlIds, diff.revealed], [[], []]);
+  assert.ok(diff.newWarnings.total > 0);
+});

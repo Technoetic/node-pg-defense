@@ -35,11 +35,11 @@ const {
 } = require('../lib/contracts.cjs');
 const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
 const { buildOverview, commandLine, formatReport, formatDiff, historyNote, internalErrorLines } = require('../lib/report-text.cjs');
-const { plainSarif, plainText } = require('../lib/report-plain.cjs');
+const { errorLines, plainSarif, plainText } = require('../lib/report-plain.cjs');
 const { HELD_BACK_MESSAGE, kindOf } = require('../lib/warning-kind.cjs');
 const { LIST_ONLY, buildSqlSites, siteWarnings } = require('../lib/site-findings.cjs');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
-const { FILE_LIST, InternalErrors, OUTPUT, PACKAGES, READ_ONLY_SETTING, REPORT, readsAllFiles } = require('../lib/internal-errors.cjs');
+const { FILE_LIST, InternalErrors, OUTPUT, READ_ONLY_SETTING, REPORT, arePackagesHidden, readsAllFiles } = require('../lib/internal-errors.cjs');
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
 const { scanProject, missingDriver, atomicApply, editBlocker, restoreLatest, historyNotUsed, sizeLimit } = require('../lib/workspace.cjs');
 
@@ -443,7 +443,7 @@ function runDefense(command, project, opts = {}) {
   // canTransformPg: null when such an error hid whether apply can edit this package.
   const { root, files, skipped, notRead, stack, otherDatabase, canTransformPg, rulesNotUsed } = scanProject(path.resolve(project), errors);
   // Where an error kept the packages from being recognised, nobody knows that the driver is missing.
-  const isWithoutDriver = stack === null && !errors.list.some((e) => e.step === PACKAGES);
+  const isWithoutDriver = stack === null && !arePackagesHidden(errors.list);
   if (isWithoutDriver && (command === 'apply' || otherDatabase)) throw missingDriver(otherDatabase);
   if (command === 'apply' && rulesNotUsed === 'missing_object') {
     // git diff would not show an edit of a file that Git ignores.
@@ -849,6 +849,7 @@ function main(argv) {
     return;
   }
   const [command, ...rest] = argv;
+  let report;
   try {
     const opts = parseOptions(
       rest,
@@ -856,7 +857,6 @@ function main(argv) {
       ['--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-new-warning', '--fail-on-candidate', '--fail-on-incomplete', '--own-history'],
     );
     requireAllowed(command, opts);
-    let report;
     if (command === 'diff') report = runDiff(opts['--before'], opts['--after']);
     else {
       const timingSeries = opts['--timing-series'] ? loadTimingSeriesFile(path.resolve(opts['--timing-series'])) : undefined;
@@ -867,14 +867,17 @@ function main(argv) {
     else if (opts['--sarif']) console.log(toJson(sarif(report, { postQuantum, project: opts['--project'], all: Boolean(opts['--all']) })));
     else console.log(format(report, { all: Boolean(opts['--all']), postQuantum, project: opts['--project'], ownHistory: opts['--own-history'] }));
     // The text report begins with this. A program that reads the other two can miss it, and the exit code can be 0.
-    if (report.internalErrors && (opts['--json'] || opts['--sarif'])) console.error(internalErrorLines(report.internalErrors).join('\n'));
+    if (report.internalErrors && (opts['--json'] || opts['--sarif'])) console.error(errorLines(report).join('\n'));
     process.exitCode = exitCodeFor(report, opts);
   } catch (e) {
     const errorCode = typeof e.code === 'string' ? e.code : 'ENGINE_ERROR';
-    const nextLegalSteps = nextLegalStepsFor(errorCode);
+    // When apply has edited files and only what it says about them fails, its reader has to know.
+    const edited = report?.transaction && command === 'apply' ? { transaction: report.transaction, changedFiles: report.changedFiles } : null;
+    if (edited) e.message += `. The files were edited before that: ${edited.changedFiles.join(', ')}. Change set ${edited.transaction}.`;
+    const nextLegalSteps = edited ? ['Look at the edits with git diff. The restore command takes them back.'] : nextLegalStepsFor(errorCode);
     console.error(
       argv.includes('--json')
-        ? toJson({ error: e.message, errorCode, ...(Array.isArray(e.files) ? { files: e.files } : {}), nextLegalSteps }, 0)
+        ? toJson({ error: e.message, errorCode, ...(Array.isArray(e.files) ? { files: e.files } : {}), ...edited, nextLegalSteps }, 0)
         : e.message + '\nNext legal steps: ' + nextLegalSteps.join(' '),
     );
     process.exitCode = 1;
