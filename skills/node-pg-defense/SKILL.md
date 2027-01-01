@@ -57,13 +57,13 @@ Write in the user's language and start with the answer. Keep it to about one pag
 - each confirmed hole: file and line, how text from outside gets there, what it allows, and the fix or the proposed fix
 - warnings that you checked and dismissed, grouped, with the reason
 - changed files, tests that ran, and their results
-- what was not looked at: take the lines "but not into", "not followed", "Not parsed", "Skipped" and "Not read" from the report and add what you left out yourself
+- what was not looked at: take the lines "INTERNAL ERROR", "but not into", "not followed", "Not parsed", "Skipped" and "Not read" from the report and add what you left out yourself
 
 Do not list all 73 controls and do not quote field names of the JSON report unless the user asks. Do not call the application safe, passed or proven. Mention post-quantum findings in one sentence unless the request is about them. Keep customer data, credentials and bound values out of the report. Use synthetic values in examples.
 
 ## Other commands
 
-- CI: `check --project "<application-root>" --fail-on-warning` exits 4 when there is a warning; `--fail-on-incomplete` exits 3 when a selected file was skipped or not analysed; `--sarif` writes SARIF 2.1.0. `diff --before before.json --after after.json --fail-on-new-warning` compares two `check --json` reports and exits 4 for a warning that the earlier one does not have. A warning that disappeared is no proof of a fix. See `docs/report-comparison.md`.
+- CI: `check --project "<application-root>" --fail-on-warning` exits 4 when there is a warning; `--fail-on-incomplete` exits 3 when a selected file was skipped or not analysed; every `--fail-on-` option exits 3 when the report has a line `INTERNAL ERROR`; `--sarif` writes SARIF 2.1.0. `diff --before before.json --after after.json --fail-on-new-warning` compares two `check --json` reports and exits 4 for a warning that the earlier one does not have. A warning that disappeared is no proof of a fix. See `docs/report-comparison.md`.
 - Control 30, versions: `docs/dependency-evidence.md`. Controls 19 and 26, row-level security on a disposable database: `docs/rls-verification.md`. Control 24, JavaScript and TypeScript comparison: `docs/ts-coverage.md`.
 - Post-quantum cryptography, controls 39 to 69 and 72 to 73: `check --pqc`, then `docs/pqc-verification.md` with `node "<plugin-root>/scripts/verify-pqc.cjs" --runtime --kat --json` or `--cbom --project "<application-root>" --cbom-format cyclonedx-1.6 --json`. Server settings and vendor backports have to be confirmed separately.
 - Signed evidence files: `docs/evidence-file-verification.md`. Policy, `--issuer-spki` key and acceptance come from the reviewer; require exit 0 plus `accepted: true`, never ask for a private key and never retry a signed check as unsigned. One-time admission: `docs/evidence-admission.md`; leave issuing, revoking and admitting to the reviewer and require `admitted: true`.

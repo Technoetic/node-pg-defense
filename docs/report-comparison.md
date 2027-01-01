@@ -33,15 +33,17 @@ Windows PowerShell 5.1에서 `>`로 저장하면 파일이 UTF-16이 된다. v0.
 | `moved` | 일치하는 관찰을 먼저 제외하고 같은 파일·통제·문구로 전후에 한 건씩 남아 줄이 바뀐 쌍의 수. |
 | `ambiguous` | 전후 경고를 유일하게 연결할 수 없는 **묶음 수**. `multiple_candidates`는 같은 문구의 후보가 복수인 경우, `message_changed`는 같은 파일·통제에 서로 다른 문구만 남은 경우다. 각 묶음의 `before[]`, `after[]`에서 줄과 문구를 확인한다. |
 | `revealed` | 이전 통제 목록에 없던 통제에서 새로 관찰된 경고 수. |
-| `unassessed` | 상대 보고서에 비교 근거가 부족한 단독 경고 수. `side`는 근거가 부족한 쪽이다. 새 통제에서 발견한 항목은 `revealed`가 우선한다. SQL 목록이 이유이면 `reason`은 `sql_list:not_finished`(분석이 한도에 닿음), `sql_list:not_analysed`(그 파일을 끝까지 읽지 못함), `sql_list:test_file`(시험 파일로 보고 뺌) 가운데 하나다. |
+| `unassessed` | 상대 보고서에 비교 근거가 부족한 단독 경고 수. `side`는 근거가 부족한 쪽이다. 새 통제에서 발견한 항목은 `revealed`가 우선한다. SQL 목록이 이유이면 `reason`은 `sql_list:not_finished`(분석이 한도에 닿았거나 내부 오류를 냄), `sql_list:not_analysed`(그 파일을 끝까지 읽지 못함), `sql_list:test_file`(시험 파일로 보고 뺌) 가운데 하나다. |
 | `appeared` / `disappeared` | 상대편에 알려진 검사 제한이 없고 한쪽에서만 관찰된 경고 수. 실제 회귀나 수정은 코드 변경과 실행 증거를 함께 검토한다. 값을 `clean(x)`나 `Number(x)`로 감싸면 경고는 사라져도 자리는 SQL 목록에 남는다. 그래서 같은 파일·통제에서 출처가 같은 값의 자리가 `check`나 `low`에 앞 보고서보다 많으면 `stillListed`에 그 단계가 나온다. 매개변수로 넘겼거나 지운 자리에는 나오지 않는다. 다만 같은 값을 쓰는 다른 자리가 그 사이에 `check`나 `low`로 새로 들어왔으면, 두 보고서만으로는 구별할 수 없어 넘겼거나 지운 자리에도 나올 수 있다. |
+
+두 보고서 가운데 하나라도 `internalErrors`가 있으면 `diff`가 그 사실을 알리고 `diff.internalErrors`에 양쪽의 건수를 적는다. 분석하지 못한 파일에서 사라진 경고는 `disappeared`가 아니라 `unassessed`다. 내부 오류 때문에 SQL 목록이 온전하지 않은 보고서에만 있는 SQL 경고도 `unassessed`다. 오류가 값의 검사를 못 보게 했을 수 있고, 예전 규칙이 목록을 대신한 것일 수도 있기 때문이다. 데이터베이스가 읽기 전용인지 정하는 설정 파일을 못 읽은 보고서에만 있는 SQL 파일의 31번 경고도 `unassessed`다. 그런 경고가 뒤 보고서에 있으면 `diff.newWarnings`에는 들어간다. 뒤 보고서에 내부 오류가 있으면 새 경고가 빠졌을 수 있으므로 `--fail-on-new-warning`은 종료 코드 3으로 끝난다.
 
 `diff.summary`의 건수와 같은 이름의 배열을 함께 읽는다. `unchanged`는 건수만 제공한다. `ambiguous`는 묶음 단위이므로 모든 건수를 더해 경고 총수를 계산할 수 없다. 경로는 구분자만 `/`로 통일하며 대소문자를 구분한다. 파일 이름 변경, 경로 이동, 문구의 의미상 동등성은 추정하지 않는다.
 
 ## 검사 범위와 한계
 
 - `scanFingerprint`는 읽은 경로·내용, 규칙 버전, 자문 기준일로 계산한다. `coverageFingerprint`는 경로와 각 경로의 검사 상태로 계산한다. 파일 내용만 바뀌면 범위 지문은 유지될 수 있다. 건너뛴 파일이 늘면 읽은 내용이 같아도 범위 지문이 달라진다.
-- `coverageFingerprint.paths`의 키는 구분자를 통일한 패키지 상대 경로의 UTF-8 SHA-256이다. 값은 `read`, `skipped:<reasonCode>`, `js_parse_incomplete`, `typescript_token_fallback_only` 또는 `unchecked_pnpm_or_yarn_lockfile`이다. `complete`는 이 목록의 모든 상태가 `read`일 때만 참이다. 선택된 패키지·지원 형식·Git 무시 규칙 밖의 파일이나 운영 환경까지 보증하지 않는다.
+- `coverageFingerprint.paths`의 키는 구분자를 통일한 패키지 상대 경로의 UTF-8 SHA-256이다. 값은 `read`, `skipped:<reasonCode>`, `js_parse_incomplete`, `typescript_token_fallback_only`, `unchecked_pnpm_or_yarn_lockfile` 또는 `internal_error`(이 도구가 그 파일에서 내부 오류를 냄)이다. `complete`는 이 목록의 모든 상태가 `read`일 때만 참이다. 선택된 패키지·지원 형식·Git 무시 규칙 밖의 파일이나 운영 환경까지 보증하지 않는다.
 - `not_in_scan`은 상대 목록에 경로 자체가 없음을 뜻한다. 파일 추가·삭제, 제외 설정 변경, 다른 패키지를 비교한 경우를 구분할 수 없다. `control_not_evaluated`는 이전 통제가 새 목록에서 빠졌다는 뜻이다. 검사에 제한이 있어도 실제로 양쪽에서 관찰된 경고는 먼저 비교한다.
 - `diff.coverage.before`와 `after`에는 각 지문의 SHA-256을 담는다. 양쪽 모두 지문이 있을 때만 `changed`가 참·거짓이다. v0.26.0부터 `absenceProof.coverageSha256`를 검사 범위 지문과 대조한다. 같은 수의 파일에 같은 종류의 검사 실패가 있어도 실패한 경로가 다른 지문이 섞이면 감지한다. 지문·파일 수·건너뛴 경로 등 제공된 검증 값이 서로 모순되면 `INVALID_REPORT`로 거부한다. 원본을 다시 검사해 보고서를 재생성한다.
 - 경로 해시는 추측할 수 있다. 보고서에 경고와 건너뛴 파일의 경로가 계속 들어간다. 접근 권한이 있는 사람끼리 공유한다. 지문은 서명이 아니며 출처나 동일 프로젝트 여부를 인증할 수 없다. 검사 결과를 보관하는 별도 캐시는 만들지 않는다.
@@ -56,13 +58,13 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json --fail-
 
 | 종료 코드 | 조건 |
 | --- | --- |
-| `1` | 실행 또는 입력 오류. 명령이 쓰지 않는 옵션을 붙여도 변경 전에 거부한다. |
-| `3` | `check --fail-on-incomplete`가 켜져 있고 `coverageFingerprint.complete`나 `sqlSites.complete`가 거짓이다. `4`와 `2`보다 우선한다. |
+| `1` | 실행 또는 입력 오류. 파일 하나를 읽다가 난 내부 오류는 `check`에서는 여기에 들지 않는다. 명령이 쓰지 않는 옵션을 붙여도 변경 전에 거부한다. |
+| `3` | `check --fail-on-incomplete`가 켜져 있고 `coverageFingerprint.complete`나 `sqlSites.complete`가 거짓이다. 또는 `--fail-on-`으로 시작하는 옵션이 켜져 있고 보고서(`diff`에서는 뒤 보고서)에 `internalErrors`가 있다. `4`와 `2`보다 우선한다. |
 | `4` | `check --fail-on-warning`이 켜져 있고 경고가 있다. 또는 `diff --fail-on-new-warning`이 켜져 있고 앞 보고서에 없던 경고가 있다. 양자내성암호로 접은 경고는 `--pqc`를 함께 붙였을 때만 센다. |
 | `2` | `check --fail-on-candidate`가 켜져 있고 자동으로 고칠 수 있는 곳이 있다. |
 | `0` | 위 조건에 해당하지 않는다. 경고가 남았을 수 있고, 안전하다는 뜻이 아니다. |
 
-종료 코드 `2`, `3`, `4`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`, `skipped`, `sqlSites.files.notAnalysed`, `sqlSites.finished`를 확인한다. TypeScript를 포함한 패키지에서는 SQL 목록 밖의 규칙이 이름만 견주므로 늘 `3`이 나온다. `pnpm-lock.yaml`이나 `yarn.lock`이 있는 패키지도 그 안의 버전을 확인하지 않으므로 늘 `3`이다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
+종료 코드 `2`, `3`, `4`에서도 보고서가 출력된다. 부분 검사 때 `absenceProof.incompleteReasons`, `skipped`, `sqlSites.files.notAnalysed`, `sqlSites.finished`, `internalErrors`를 확인한다. TypeScript를 포함한 패키지에서는 SQL 목록 밖의 규칙이 이름만 견주므로 늘 `3`이 나온다. `pnpm-lock.yaml`이나 `yarn.lock`이 있는 패키지도 그 안의 버전을 확인하지 않으므로 늘 `3`이다. `apply`가 제공하는 검사 범위는 수정 전 기준이다. 수정 후에는 `check`를 다시 실행한다.
 
 `absenceProof.absentEverywhereIsProven`은 v0.32.0부터 늘 `false`다. 소스를 훑어 인젝션이 없다는 것을 증명할 수는 없다. 고른 파일을 모두 분석했는지는 `absenceProof.noKnownGapInSelectedFiles`가 알려 준다. SQL 글을 끝까지 따라갔는지는 `sqlSites.finished`와 `sqlSites.complete`에 있다.
 

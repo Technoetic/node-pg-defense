@@ -1692,7 +1692,7 @@ function editCheckChild() {
   };
   const { runDefense } = require(process.argv[2]);
   const report = runDefense('check', process.argv[3]);
-  process.stdout.write(JSON.stringify({ findings: report.findings, candidates: report.candidates }));
+  process.stdout.write(JSON.stringify({ findings: report.findings, candidates: report.candidates, internalErrors: report.internalErrors }));
 }
 
 test('R3H-2: when the parse that checks a planned edit stops at a limit, the edit is skipped with a review finding and the run goes on', (t) => {
@@ -1738,9 +1738,12 @@ test('R3H-2: when the parse that checks a planned edit stops at a limit, the edi
   assert.ok(!limitedReport.candidates.some((c) => c.file === 'src/q.js'));
   assert.equal(limitedReport.findings.filter(skipped).length, 1);
 
+  // A fault of the edit costs the edit, and the report names the file.
   const fault = run('fault');
-  assert.notEqual(fault.status, 0);
-  assert.ok(fault.stderr.includes('Edit validation failed for src/q.js'), fault.stderr.slice(0, 400));
+  assert.equal(fault.status, 0, fault.stderr);
+  const faultReport = JSON.parse(fault.stdout);
+  assert.deepEqual(faultReport.internalErrors.map(({ file, step, error }) => [file, step, error]), [['src/q.js', 'automatic_edit', 'Error']]);
+  assert.deepEqual(faultReport.candidates, []);
 });
 
 // Runs in a child process: replaces the scanner by one that reports it could not parse, then
@@ -1924,6 +1927,7 @@ test('LIN-5: one scope with many names, one export list, one regex of same-named
 
 test('LIN-5: lib/js-parse.cjs is the only module under lib/ and scripts/ that loads or drives the parser', () => {
   assert.deepEqual(Object.keys(jsParse), [
+    'isAboutText',
     'parse',
     'isParseLimit',
     'tokensForReview',

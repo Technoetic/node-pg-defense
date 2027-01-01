@@ -2,7 +2,8 @@
 'use strict';
 const path = require('node:path');
 const { installHost, launchReview } = require('./install-host.cjs');
-const { runDefense, parseOptions, format, nextLegalStepsFor } = require('./pg-defense.cjs');
+const { notAnalysed, runDefense, parseOptions, format, nextLegalStepsFor } = require('./pg-defense.cjs');
+const { filesOf } = require('../lib/internal-errors.cjs');
 const { missingDriver } = require('../lib/workspace.cjs');
 const usage = [
   'node scripts/install.cjs --host agy|claude|codex --project <package-directory> [--start-agent]',
@@ -10,10 +11,11 @@ const usage = [
 ].join('\n');
 
 // Runs check or apply and puts the next steps under an error, as the pg-defense command does.
-function defend(command, project, before = '', needsDriver = false) {
+function defend(command, project, before = '', willEdit = false) {
   try {
     const report = runDefense(command, project);
-    if (needsDriver && !report.overview.postgresqlConfirmed) throw missingDriver(null);
+    if (willEdit && !report.overview.postgresqlConfirmed) throw missingDriver(null);
+    if (willEdit && report.internalErrors) throw notAnalysed(report.internalErrors, filesOf(report.internalErrors));
     return report;
   } catch (e) {
     const err = Error(before + e.message + '\nNext legal steps: ' + nextLegalStepsFor(e.code).join(' '));
@@ -44,7 +46,8 @@ async function installAndApply(
     }
     if (contains(distribution, selected) || contains(selected, distribution))
       throw Error('Keep the plugin checkout separate from the application package');
-    // check also reads a package that names no PostgreSQL driver, but apply refuses it. Say so before the host is changed.
+    // check also reads a package that names no PostgreSQL driver, and goes on after an internal error, but apply refuses
+    // both. Say so before the host is changed.
     preview = defend('check', selected, '', apply);
   }
   await register(host, { root });
