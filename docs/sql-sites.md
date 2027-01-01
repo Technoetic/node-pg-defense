@@ -82,7 +82,7 @@ express-validator의 검사를 `run()`으로 직접 실행하는 코드에서는
 - express-validator의 검사를 `run()`으로 직접 실행하면서, 검사 함수를 목록이나 표에서 골라 부르거나, 반복문을 `break`로 빠져나오거나, `catch` 다음으로 계속 가는 코드. 실행되지 않은 검사도 실행한 것으로 보므로 직접 읽으세요.
 - `a || b`를 변수에 담아 두고 그 변수로 요청을 돌려보내는 코드(`const invalid = errors.length || req.fileValidationError; if (invalid) return …`). 앞에서 검사한 값도 먼저 볼 곳에 나올 수 있습니다. 조건을 `if` 안에 바로 쓰면 알아봅니다.
 - 잘못된 값을 모은 목록을 객체나 배열에 담아 읽지 않은 코드에 넘기고(`report({ unknown })`), 그 뒤에 목록이 비었는지로 검사하는 코드. 그 코드가 목록을 비웠을 수 있는데도 거른 곳(`low`)으로 둡니다. 목록을 바로 넘기면(`report(unknown)`) 검사한 것으로 치지 않습니다.
-- `await`를 빠뜨린 약속에서 안쪽 필드를 보는 검사(`const r = parse(x); if (r.a?.error) return;`). 이런 검사는 아무것도 막지 못하는데 거른 곳(`low`)으로 둘 수 있습니다.
+- `await`를 빠뜨려 Promise를 그대로 검사하면서 필드 안의 필드를 보는 코드(`const r = parse(x); if (r.a?.error) return;`). 이런 검사는 아무것도 막지 못하는데 거른 곳(`low`)으로 둘 수 있습니다.
 - `EXECUTE` 말고 다른 언어(PL/Python 등)로 쓴 저장 함수.
 - 이름이 시험 파일인 파일. 다른 코드가 불러 쓰면 읽고, 빠뜨린 파일은 보고서에 적습니다.
 - 1 MiB를 넘는 파일. 다만 읽은 파일이 불러 쓰면 따라갑니다.
