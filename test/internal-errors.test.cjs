@@ -166,16 +166,23 @@ test('anything can be thrown', () => {
   }
 });
 
-test('a step for all files goes on without the one that fails, and an error that no file sets off is thrown', () => {
+test('a step for all files goes on without the one that fails, and gives nothing when no single file is the cause', () => {
   const errors = new InternalErrors();
   const texts = (list) => list.map((f) => JSON.parse(f.text));
   const list = [{ path: 'a', text: '1' }, { path: 'b', text: '{' }, { path: 'c', text: '3' }];
-  assert.deepEqual(errors.withoutFailing(list, 'inventory', texts), [1, 3]);
+  assert.deepEqual(errors.withoutFailing(list, 'inventory', 'part', texts), [1, 3]);
   assert.deepEqual(errors.files, ['b']);
-  const other = new Error('not about a file');
-  assert.throws(() => errors.withoutFailing(list, 'inventory', (x) => {
-    if (x.length > 1) throw other;
-  }), other);
+  assert.equal(errors.list[0].part, undefined);
+  const together = (most) => (x) => {
+    if (x.length > most || x[0]?.path === 'b') throw new Error('not about one file');
+    return x.length;
+  };
+  for (const most of [1, 2]) {
+    const all = new InternalErrors();
+    const out = all.withoutFailing(list, 'inventory', 'part', together(most), 'nothing');
+    assert.equal(out, most === 1 ? 'nothing' : 2);
+    assert.deepEqual(all.list.map(({ file, part }) => [file, part]), [['b', undefined], ...(most === 1 ? [[null, 'part']] : [])]);
+  }
 });
 
 test('the SQL list goes on behind a handler that sets off a fault', () => {
