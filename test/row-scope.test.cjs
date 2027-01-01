@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 
 const { listSqlSites } = require('../lib/sql-sites.cjs');
 const { readStatement } = require('../lib/sites/row-scope.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 const SCHEMA = `
 CREATE TABLE users (id bigint PRIMARY KEY, org_id bigint NOT NULL, name text);
@@ -191,11 +192,12 @@ test('a listener of a socket and a function without a route are not judged: what
   assert.deepEqual(app("module.exports.load = async (id) => pool.query('SELECT * FROM invoices WHERE id = $1', [id]);"), []);
 });
 
-test('the reader of statements takes time in proportion to the text', () => {
-  const parts = ['(', "'", '$', '-', '/*', 'a.', 'and ', '${ '].map((part) => part.repeat(9_000 / part.length));
-  for (const part of [...parts, '('.repeat(9_000) + 'id = $1' + ')'.repeat(9_000)]) {
-    const began = process.hrtime.bigint();
-    readStatement('select * from t where ' + part);
-    assert.ok(Number(process.hrtime.bigint() - began) / 1e6 < 250, part.slice(0, 9));
+testLinear('the reader of statements takes time in proportion to the text', 18_000, (size, measure) => {
+  const parts = ['(', "'", '$', '-', '/*', 'a.', 'and ', '${ '].map((part) => part.repeat(size / part.length));
+  for (const part of [...parts, '('.repeat(size / 2) + 'id = $1' + ')'.repeat(size / 2)]) {
+    // Longer statements are not read at all, so this one is read often enough to be compared.
+    measure(part.slice(0, 9), () => {
+      for (let i = 0; i < 20; i++) readStatement('select * from t where ' + part);
+    });
   }
 });

@@ -19,6 +19,7 @@ const {
 } = require('../lib/advisories.cjs');
 const { inspectJsSecurity } = require('../lib/js-scan.cjs');
 const { inspectPqcSecurity } = require('../lib/pqc-scan.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 const BELOW_FLOOR = '보안 공지 수정 하한 미만 또는 주의 버전 표식';
 const UNRESOLVED = '정확한 실행 패치 미확인';
@@ -665,8 +666,7 @@ test('no warning text of the rule modules is longer than 300 characters', () => 
   }
 });
 
-test('the new line readers stay linear on 128 KiB adversarial input', () => {
-  const size = 128 * 1024;
+testLinear('the new line readers stay linear on 128 KiB adversarial input', 128 * 1024, (size, measure) => {
   const fill = (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
   const inputs = [
     ['Dockerfile', 'FROM ' + fill('${A}/') + 'postgres'],
@@ -690,9 +690,6 @@ test('the new line readers stay linear on 128 KiB adversarial input', () => {
   ];
   for (const [file, text] of inputs) {
     const inspect = /docker/i.test(file) ? inspectAdvisories : inspectPqcSecurity;
-    const started = process.hrtime.bigint();
-    inspect(text, file);
-    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-    assert.ok(elapsedMs < 2000, file + ' ' + JSON.stringify(text.slice(0, 40)) + ' took ' + Math.round(elapsedMs) + ' ms');
+    measure(file + ' ' + JSON.stringify(text.slice(0, 40)), () => inspect(text, file));
   }
 });
