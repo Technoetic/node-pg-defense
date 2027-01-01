@@ -15,8 +15,10 @@ const { spawnSync } = childProcess;
 const bareOption = 'safe.bareRepository=explicit';
 const calls = [];
 let older = false;
+let ending = null; // how ls-files ends instead of running
 childProcess.spawnSync = (file, args, options) => {
   calls.push({ file, args, env: options.env, cwd: options.cwd });
+  if (ending && args.includes('ls-files')) return ending;
   if (!older) return spawnSync(file, args, options);
   const at = args.indexOf(bareOption);
   const { GIT_NO_LAZY_FETCH, ...env } = options.env;
@@ -180,6 +182,18 @@ test('a list that lacks an object is not taken for complete', { skip }, (t) => {
   const steps = nextLegalStepsFor('GIT_REQUIRED').join(' ');
   assert.match(steps, /If you trust the project, run git status .* this tool does not let Git fetch it\. Then run this command again/);
   assert.match(steps, /After check or apply: otherwise work in a copy in which every \.git was deleted, also in subfolders/);
+});
+
+test('an older Git that ends over the fetch that it was refused counts as one that lacks an object', { skip }, (t) => {
+  const { root } = project(t);
+  wantsToFetch(root);
+  ending = { status: null, signal: 'SIGPIPE', stdout: '', stderr: "fatal: transport 'http' not allowed\n" };
+  t.after(() => (ending = null));
+  const report = runDefense('check', root);
+  assert.equal(report.overview.gitIgnoreRulesNotUsed, 'missing_object');
+  assert.equal(report.overview.filesRead, 2);
+  ending = { status: null, signal: 'SIGKILL', stdout: '', stderr: '' };
+  assert.throws(() => runDefense('check', root), { code: 'GIT_REQUIRED' });
 });
 
 test('git status brings the missing object of a partial clone, as the printed step says', { skip }, (t) => {
