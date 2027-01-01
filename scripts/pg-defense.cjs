@@ -609,7 +609,7 @@ function runDefense(command, project, opts = {}) {
     version: PKG_VERSION,
     advisoryBaselineAsOf: advisoryVintage.asOf,
   });
-  const pqcFeasibility = assessPqcFeasibility({ cbom, findings: warnings });
+  const pqcFeasibility = assessPqcFeasibility({ cbom, findings: warnings, isIncomplete: errors.list.length > 0 });
   const evidenceTruncation = computeEvidenceTruncation(controls, [...locations, ...controlFindings]);
   // v0.24.0 offline report contracts: every one is computed from the scan result alone and makes
   // no network or runtime probe. `measured` stays empty here because check has no measurement

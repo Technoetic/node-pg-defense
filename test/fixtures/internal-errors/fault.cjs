@@ -8,15 +8,18 @@
 
 const path = require('node:path');
 
-const [file, name] = process.env.NPD_FAULT.split('#');
-const target = require(path.resolve(__dirname, '../../../lib', file));
-const { owner, key } = name.includes('.') ? { owner: target[name.split('.')[0]].prototype, key: name.split('.')[1] } : { owner: target, key: name };
-const kinds = { RangeError, SyntaxError, TypeError };
-const only = process.env.NPD_FAULT_WITH;
-const real = owner[key];
-owner[key] = function (...args) {
-  const text = typeof args[0] === 'string' ? args[0] : Array.isArray(args[0]) ? args[0].map((f) => f?.text).join('\n') : '';
-  const isSetOff = text.includes('SET_OFF') || args.includes('explode') || args[1]?.findings?.some((f) => f.file.includes('SET_OFF'));
-  if (isSetOff && (!only || JSON.stringify(args[1]).includes(only))) throw new kinds[process.env.NPD_FAULT_KIND ?? 'SyntaxError'](`Unexpected token in ${text}`);
-  return real.apply(this, args);
-};
+// node --test runs every file below test/ by itself as well, and then there is nothing to do.
+if (process.env.NPD_FAULT) {
+  const [file, name] = process.env.NPD_FAULT.split('#');
+  const target = require(path.resolve(__dirname, '../../../lib', file));
+  const { owner, key } = name.includes('.') ? { owner: target[name.split('.')[0]].prototype, key: name.split('.')[1] } : { owner: target, key: name };
+  const kinds = { RangeError, SyntaxError, TypeError };
+  const only = process.env.NPD_FAULT_WITH;
+  const real = owner[key];
+  owner[key] = function (...args) {
+    const text = typeof args[0] === 'string' ? args[0] : typeof this?.input === 'string' ? this.input : Array.isArray(args[0]) ? args[0].map((f) => f?.text).join('\n') : '';
+    const isSetOff = text.includes('SET_OFF') || args.includes('explode') || args[1]?.findings?.some((f) => f.file.includes('SET_OFF'));
+    if (isSetOff && (!only || JSON.stringify(args[1]).includes(only))) throw new kinds[process.env.NPD_FAULT_KIND ?? 'SyntaxError'](`Unexpected token in ${text}`);
+    return real.apply(this, args);
+  };
+}

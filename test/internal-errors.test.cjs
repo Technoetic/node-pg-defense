@@ -14,6 +14,7 @@ const { InternalErrors, describe, isStackFull } = require('../lib/internal-error
 const { buildSqlSites } = require('../lib/site-findings.cjs');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
 const { Analysis } = require('../lib/sites/interp.cjs');
+const { Graph } = require('../lib/sites/graphql.cjs');
 const { Library } = require('../lib/sites/library.cjs');
 const { Sites } = require('../lib/sites/judge.cjs');
 const { Project } = require('../lib/sites/project.cjs');
@@ -150,6 +151,19 @@ test('what is kept of an error is its kind and the places in this tool', () => {
   named.stack = '';
   assert.deepEqual(describe(named), { error: 'Error', at: [] });
   for (const thrown of [null, undefined, 'text', 4]) assert.deepEqual(describe(thrown), { error: 'Error', at: [] });
+});
+
+test('anything can be thrown', () => {
+  const fail = () => {
+    throw new Error('from a getter');
+  };
+  const odd = Object.defineProperties(new RangeError('x'), { stack: { get: fail }, message: { get: fail }, name: { get: fail } });
+  for (const thrown of [odd, null, undefined, 'text', Symbol('s')]) {
+    assert.deepEqual(describe(thrown), { error: 'Error', at: [] });
+    assert.equal(isStackFull(thrown), false);
+    const { problems } = broken(Library.prototype, 'method', explodes, () => listSqlSites(files(APP)), () => thrown);
+    assert.deepEqual(problems, [{ file: 'src/bad.js', reason: 'internal_error' }]);
+  }
 });
 
 test('a step for all files goes on without the one that fails, and an error that no file sets off is thrown', () => {
@@ -293,6 +307,43 @@ test('a database function that cannot be read is left out, and its file is named
   assert.deepEqual(out.sites.map((s) => s.file), ['db/a.sql']);
 });
 
+test('a fault that one SQL function sets off when all are put together costs that one only', () => {
+  const sql = (name, body) => `CREATE FUNCTION ${name}(p text, q odd_${name}) RETURNS void LANGUAGE plpgsql AS $$ BEGIN ${body} END $$;\n`;
+  const list = [...files({ 'src/db.js': DB }), { path: 'db/a.sql', text: sql('one', "EXECUTE 'SELECT ' || p;") }, { path: 'db/b.sql', text: sql('two', 'PERFORM one(p, q);') }];
+  const from = (name) => new Error().stack.includes(` ${name} (`);
+  const both = [
+    [String.prototype, 'replace', function () { return String(this) === 'odd_two' && from('signature'); }, { 'db/a.sql': 'check', 'src/db.js': 'check' }],
+    // What two() passes on to one() is not known then.
+    [Map.prototype, 'get', function (key) { return this.size === 0 && key === 'p' && from('passOn'); }, { 'db/a.sql': 'check', 'src/db.js': 'check' }],
+  ];
+  for (const [owner, name, when, levels] of both) {
+    const { sites, problems } = broken(owner, name, when, () => listSqlSites(list));
+    assert.deepEqual(problems, [{ file: 'db/b.sql', reason: 'internal_error' }], name);
+    assert.deepEqual(Object.fromEntries(sites.map((s) => [s.file, s.level])), levels, name);
+  }
+});
+
+test('an error names the file that was being read, and not only the one that asked for it', () => {
+  const app = {
+    'src/schema.js': 'const typeDefs = `enum Sort { NAME ID } type Query { items(sort: Sort!): [String] }`;\nmodule.exports = { typeDefs };\n',
+    'src/db.js': DB,
+    'src/api.js': "const { ApolloServer } = require('graphql-tools');\nconst { run } = require('./db');\nconst { typeDefs } = require('./schema');\nconst resolvers = { Query: { items: (_, { sort }) => run(`SELECT id FROM t ORDER BY ${sort}`) } };\nmodule.exports = new ApolloServer({ typeDefs, resolvers });\n",
+  };
+  const errors = new InternalErrors();
+  const { sites } = broken(Graph.prototype, 'readFile', () => true, () => listSqlSites(files(app), { errors }));
+  assert.ok(errors.files.includes('src/schema.js'), errors.files.join());
+  assert.ok(sites.every((s) => s.level !== 'low'));
+});
+
+test('the report also says it when the steps were used up', () => {
+  const limits = { steps: 20 };
+  const list = files(APP);
+  assert.equal('usedUpSteps' in buildSqlSites(list, { limits }).sqlSites, false);
+  const made = broken(Analysis.prototype, 'indexFunctions', (m) => m.file === 'src/bad.js', () => buildSqlSites(list, { limits }));
+  assert.equal(made.sqlSites.usedUpSteps, true);
+  assert.equal(made.reads('src/good.js'), false);
+});
+
 const LIST_LOST = 'sites/plpgsql.cjs#scanSqlFunctions'; // is called once, with all files
 
 test('without the list the older rules look at every file, and the report does not say that nothing was found', (t) => {
@@ -364,6 +415,16 @@ test('only a full stack is a limit, and any other RangeError is a fault', (t) =>
     assert.ok(errorOf(body) instanceof RangeError);
     assert.equal(isStackFull(errorOf(body)), false);
   }
+});
+
+test('a RangeError of the older parser is a fault too, and apply does not go on', (t) => {
+  const dir = project(t, { 'src/edit.js': EDITABLE, 'src/other.js': "require('pg'); // SET_OFF\n" });
+  const env = { NPD_FAULT_KIND: 'RangeError' };
+  const faulty = '../vendor/acorn.cjs#Parser.parseTopLevel';
+  const out = run(faulty, 'check', '--project', dir, '--json', env);
+  assert.deepEqual([...new Set(JSON.parse(out.stdout).internalErrors.map((e) => e.file))], ['src/other.js']);
+  assert.equal(run(faulty, 'apply', '--project', dir, env).status, 1);
+  assert.equal(fs.readFileSync(path.join(dir, 'src/edit.js'), 'utf8'), EDITABLE);
 });
 
 test('a text that code repeats again and again does not hide what stands behind it', () => {
