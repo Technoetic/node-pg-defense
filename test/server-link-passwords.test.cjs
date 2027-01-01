@@ -13,6 +13,7 @@ const { spawnSync } = require('node:child_process');
 const { extractSqlStatements, inspectSqlSecurity } = require('../lib/sql-scan.cjs');
 const { inspectConfigSecurity } = require('../lib/config-scan.cjs');
 const { allowsPlaintext, passwordsIn, readConninfo } = require('../lib/conninfo.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 const CLI = path.join(__dirname, '..', 'scripts', 'pg-defense.cjs');
 const FAKE = 'Zq9canary';
@@ -175,9 +176,8 @@ test('no form of the report repeats the password', (t) => {
   }
 });
 
-test('the time to read a password grows with the length of the string', () => {
-  // At this length a reader that searches again at every opener takes seconds.
-  const n = 500000;
+// At this length a reader that searches again at every opener takes seconds.
+testLinear('the time to read a password grows with the length of the string', 500000, (n, measure) => {
   for (const [name, text] of [
     ['URI user', 'postgres://' + '${'.repeat(n) + '@h'],
     ['URI password', 'postgres://u:' + '{%'.repeat(n) + '@h'],
@@ -185,12 +185,6 @@ test('the time to read a password grows with the length of the string', () => {
     ['open template blocks', "password='" + '{% a '.repeat(n) + "'"],
     ['passwords', 'password=x '.repeat(n)],
   ]) {
-    let best = Infinity;
-    for (let i = 0; i < 3; i++) {
-      const start = process.hrtime.bigint();
-      passwordsIn(text);
-      best = Math.min(best, Number(process.hrtime.bigint() - start) / 1e6);
-    }
-    assert.ok(best < 1500, `${name} took ${best} ms`);
+    measure(name, () => passwordsIn(text));
   }
 });

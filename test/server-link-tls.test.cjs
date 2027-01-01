@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const { extractSqlStatements, inspectSqlSecurity } = require('../lib/sql-scan.cjs');
 const { inspectConfigSecurity } = require('../lib/config-scan.cjs');
 const { allowsPlaintext, readConninfo } = require('../lib/conninfo.cjs');
+const { testLinear } = require('./linear-time.test.cjs');
 
 const SERVER_LINK = /^Connection to another PostgreSQL server /;
 const STANDBY = /^primary_conninfo sets sslmode /;
@@ -202,17 +203,7 @@ test('no warning repeats the text of the setting', () => {
   assert.doesNotMatch(JSON.stringify(found), /canary/);
 });
 
-test('the time to read a connection grows with its length', () => {
-  const time = (run, text) => {
-    let best = Infinity;
-    for (let i = 0; i < 3; i++) {
-      const start = process.hrtime.bigint();
-      run(text);
-      best = Math.min(best, Number(process.hrtime.bigint() - start) / 1e6);
-    }
-    return best;
-  };
-  const n = 50000;
+testLinear('the time to read a connection grows with its length', 50000, (n, measure) => {
   for (const [name, run, text] of [
     ['unclosed templates', readConninfo, '{{ '.repeat(n)],
     ['unclosed templates in a value', readConninfo, 'a=' + '${{%<%'.repeat(n)],
@@ -229,6 +220,6 @@ test('the time to read a connection grows with its length', () => {
     ['expansions', (t) => inspectConfigSecurity(t, 'compose.yml'), 'SSLKEYLOGFILE: ' + '${a'.repeat(n)],
     ['container lines', (t) => inspectConfigSecurity(t, 'Dockerfile'), 'ENV ' + 'SSLKEYLOGFILE= '.repeat(n / 8)],
   ]) {
-    assert.ok(time(run, text) < 1500, `${name} took ${time(run, text)} ms`);
+    measure(name, () => run(text));
   }
 });

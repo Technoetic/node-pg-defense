@@ -18,6 +18,10 @@ const SHORT_MS = 300;
 // Growth is measured again, because a pause can look like it: first as it is, then with the garbage
 // collected before every piece of work. Without that, what earlier pieces left behind can be
 // collected during the same piece in every round.
+// From the second round on, a quarter counts with the middle of PARTS runs, which together take as
+// long as the whole input. The best of several short runs is too good: it fits into a quiet moment,
+// or between two steps of the clock, and the whole input never does. In their average, one pause
+// would hide growth.
 const ROUNDS = 3;
 const COLLECTED_ROUNDS = 3;
 // When the whole input takes this long, one look is enough, and the failing test ends early.
@@ -29,12 +33,23 @@ const PART_STOP_MS = STOP_MS / PARTS ** 2;
 // Ends a program under test that hangs. It is no limit on speed.
 const HANG_STOP_MS = 120000;
 
+// The time that this thread has stood still for the garbage collector. It can grow much faster than the
+// input although the code is fine: the collector copies what is still in use again and again.
+const collector = new v8.GCProfiler();
+collector.start();
+let collectorMs = 0;
+function collectorTime() {
+  for (const { cost } of collector.stop().statistics) collectorMs += cost / 1000;
+  collector.start();
+  return collectorMs;
+}
+
 // Each clock alone also counts something that is not the work: the wall clock the time that other
 // programs take, the CPU time of the process the threads that collect garbage. The smaller of the
 // two is used.
 function clocks() {
   const { user, system } = process.cpuUsage();
-  return [performance.now(), (user + system) / 1000];
+  return [performance.now() - collectorTime(), (user + system) / 1000];
 }
 
 // node --test does not offer gc(); this makes it available when it is needed.
@@ -47,7 +62,11 @@ function collectGarbage() {
   gc();
 }
 
-const between = (start, end) => Math.min(...end.map((ms, i) => ms - start[i]));
+// The mean of the two values in the middle.
+function median(values) {
+  const sorted = values.toSorted((a, b) => a - b);
+  return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
+}
 
 const grows = (piece) => piece.whole >= SHORT_MS && piece.whole >= GROWTH_LIMIT * piece.part;
 
@@ -62,27 +81,34 @@ function reportGrowth(pieces) {
 // same for every size; every other check in body runs for every size too.
 function assertLinear(size, body, clock = clocks, collect = collectGarbage) {
   const pieces = [];
-  const pass = (key, n, stopMs, collected) => {
-    let next = 0;
-    body(n, (label, work) => {
-      if (collected) collect();
-      const started = clock();
-      const result = work();
-      const ms = between(started, clock());
-      const piece = (pieces[next++] ??= { label, part: Infinity, whole: Infinity });
-      piece[key] = Math.min(piece[key], ms);
-      assert.ok(ms < stopMs, label + ' took ' + Math.round(ms) + ' ms at size ' + n);
-      if (ms >= CLEAR_MS && grows(piece)) reportGrowth([piece]);
-      return result;
-    });
+  const pass = (key, n, stopMs, collected, runs = 1) => {
+    const spent = [];
+    for (let run = 1; run <= runs; run++) {
+      let next = 0;
+      body(n, (label, work) => {
+        if (collected) collect();
+        const started = clock();
+        const result = work();
+        const times = clock().map((ms, i) => ms - started[i]);
+        const ms = Math.min(...times);
+        const byClock = (spent[next] ??= times.map(() => []));
+        times.forEach((time, i) => byClock[i].push(time));
+        const piece = (pieces[next++] ??= { label, part: Infinity, whole: Infinity });
+        if (run === runs) piece[key] = Math.min(piece[key], ...byClock.map(median));
+        assert.ok(ms < stopMs, label + ' took ' + Math.round(ms) + ' ms at size ' + n);
+        if (ms >= CLEAR_MS && grows(piece)) reportGrowth([piece]);
+        return result;
+      });
+    }
   };
   const part = Math.ceil(size / PARTS);
   let growing = [];
   // One run more than needed: the first one includes compiling the code, which would hide growth.
   pass('part', part, PART_STOP_MS);
   for (let round = 0; round < ROUNDS + COLLECTED_ROUNDS; round++) {
+    if (round === 1) for (const piece of pieces) piece.part = Infinity;
     // The part goes first, so that work that explodes does not run on the whole input.
-    pass('part', part, PART_STOP_MS, round >= ROUNDS);
+    pass('part', part, PART_STOP_MS, round >= ROUNDS, round ? PARTS : 1);
     pass('whole', size, STOP_MS, round >= ROUNDS);
     growing = pieces.filter(grows);
     if (!growing.length) return;
@@ -151,6 +177,45 @@ if (require.main === module) {
 
   test('one pause during a run is not taken for growth', () => {
     run((n, call) => n + (call === 3 ? 3000 : 0));
+  });
+
+  test('a quarter that fits between two steps of the clock is not taken for growth', () => {
+    // The clock of Windows, and about the times of two runs that were reported although the code was fine.
+    const runWithSteps = (whole) => {
+      let now = 0;
+      const body = (size, measure) => measure('work', () => (now += size === 1000 ? whole : 46));
+      assertLinear(1000, body, () => [Math.floor(now / 15.625) * 15.625]);
+    };
+    runWithSteps(320);
+    assert.throws(() => runWithSteps(16 * 46), /work took 7\d\d ms, and 4\d ms for a quarter/);
+  });
+
+  test('a quarter that is lucky once is not taken for growth', () => {
+    // Every run is slowed down, except for a few short ones.
+    const luck = (n, call) => (n === 250 && (call === 1 || call % 4 === 0) ? 1 / 3 : 1);
+    run((n, call) => luck(n, call) * n);
+    assert.throws(() => run((n, call) => (luck(n, call) * n * n) / 1000), /grows faster/);
+  });
+
+  test('a pause during the quarters does not hide growth', () => {
+    // The first round makes three runs, and every later one four of the quarter and one of the whole.
+    for (const paused of [4, 5, 6, 7]) {
+      assert.throws(() => run((n, call) => (n * n) / 1000 + (call === paused ? 300 : 0)), /grows faster/);
+    }
+    // Quarters that are slow from the third round on do not replace the better ones of the second.
+    assert.throws(() => run((n, call) => ((n === 250 && call > 8 ? 3 : 1) * n * n) / 1000), /grows faster/);
+  });
+
+  test('the wall clock stands still while garbage is collected', () => {
+    // A pause outside of the collector can spoil one try.
+    const counted = Array.from({ length: 5 }, () => {
+      const wall = performance.now();
+      const [started] = clocks();
+      for (let i = 0; i < 20; i++) collectGarbage();
+      const [ended] = clocks();
+      return (ended - started) / (performance.now() - wall);
+    });
+    assert.ok(Math.min(...counted) < 0.5, counted.join(' '));
   });
 
   test('the garbage of earlier work is collected before growth is reported', () => {
