@@ -53,7 +53,7 @@ Published advisories: [GHSA-6227-4cf7-mc3g](https://github.com/Technoetic/node-p
 
 `check` reads UTF-8 text files inside the package folder that you name. It never runs code of that package and never loads its `node_modules`. It opens no database or network connection; the one exception, on Windows, is named under [Known limits](#known-limits).
 
-These modules read files, apply the rules and write the report: `lib/workspace.cjs`, `lib/controls.cjs`, `lib/unicode.cjs`, `lib/js-scan.cjs`, `lib/js-parse.cjs`, `lib/sql-scan.cjs`, `lib/config-scan.cjs`, `lib/advisories.cjs`, `lib/pqc-scan.cjs`, `lib/tls-groups.cjs`, `lib/contracts.cjs`, `lib/evidence-triangulation.cjs`, `lib/warning-kind.cjs`, `lib/report-text.cjs`, `lib/sarif.cjs`.
+These modules read files, apply the rules and write the report: `lib/workspace.cjs`, `lib/controls.cjs`, `lib/unicode.cjs`, `lib/js-scan.cjs`, `lib/js-parse.cjs`, `lib/sql-scan.cjs`, `lib/config-scan.cjs`, `lib/conninfo.cjs`, `lib/advisories.cjs`, `lib/pqc-scan.cjs`, `lib/tls-groups.cjs`, `lib/contracts.cjs`, `lib/evidence-triangulation.cjs`, `lib/warning-kind.cjs`, `lib/report-text.cjs`, `lib/sarif.cjs`.
 
 These make the list of SQL places: `lib/sql-sites.cjs`, `lib/site-findings.cjs`, `lib/test-file.cjs`, `lib/sites/project.cjs`, `lib/sites/parse.cjs`, `lib/sites/values.cjs`, `lib/sites/interp.cjs`, `lib/sites/library.cjs`, `lib/sites/validators.cjs`, `lib/sites/guards.cjs`, `lib/sites/entries.cjs`, `lib/sites/events.cjs`, `lib/sites/graphql.cjs`, `lib/sites/lodash.cjs`, `lib/sites/replace.cjs`, `lib/sites/pg-promise.cjs`, `lib/sites/marks.cjs`, `lib/sites/text-safety.cjs`, `lib/sites/judge.cjs`, `lib/sites/plpgsql.cjs`, `lib/sites/row-scope.cjs`.
 

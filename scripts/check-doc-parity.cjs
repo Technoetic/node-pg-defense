@@ -39,6 +39,7 @@ const REQUIRED_SECURITY_MODULES = Object.freeze([
   'lib/js-parse.cjs',
   'lib/sql-scan.cjs',
   'lib/config-scan.cjs',
+  'lib/conninfo.cjs',
   'lib/advisories.cjs',
   'lib/pqc-scan.cjs',
   'lib/pqc-kit.cjs',

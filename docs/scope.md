@@ -119,7 +119,7 @@ Git 작업 폴더에서는 Git이 무시하는 파일을 읽지 않습니다. �
 
 항목마다 할 일과 확인 방법은 [73개 항목](controls.md)에 있습니다. 10번과 12번 분류(33개 항목)는 기본 보고서에서 한 줄로 접히고 `--pqc`를 붙이면 펼쳐집니다. 다만 이 항목들이 찾은 것 가운데 지금의 TLS나 암호 설정이 잘못됐다는 경고는 접지 않습니다.
 
-35번은 연결 문자열과 컨테이너 설정의 비밀번호, 패키지 루트나 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `.pgpass`와 `pg_service.conf`, `package.json` 스크립트의 `PGPASSWORD`를 봅니다. 36번은 `rejectUnauthorized: false`, 약한 `sslmode`, 그리고 node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값을 봅니다.
+35번은 연결 문자열과 컨테이너 설정의 비밀번호, 패키지 루트나 경로에 점(`.`)으로 시작하는 디렉터리가 없는 하위 디렉터리에 커밋된 `.pgpass`와 `pg_service.conf`, `package.json` 스크립트의 `PGPASSWORD`를 봅니다. 36번은 `rejectUnauthorized: false`, 약한 `sslmode`, 그리고 node-postgres가 인식하지 못해 TLS 없이 연결하게 되는 `PGSSLMODE` 값을 봅니다. 복제, 구독, `postgres_fdw`, dblink처럼 PostgreSQL 서버끼리 잇는 연결의 약한 `sslmode`와, TLS 키를 파일로 남기는 `--tls-keylog`·`SSLKEYLOGFILE`도 봅니다. 무엇을 보고 무엇을 보지 않는지는 [규칙이 파일을 읽는 방법](controls.md#규칙이-파일을-읽는-방법)에 있습니다.
 
 ## 코드를 읽는 한도
 
