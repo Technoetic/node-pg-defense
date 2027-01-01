@@ -34,10 +34,11 @@ const {
   collectOperationalWarnings,
 } = require('../lib/contracts.cjs');
 const { hybridGroupSettings } = require('../lib/tls-groups.cjs');
-const { buildOverview, commandLine, formatReport, formatDiff, historyNote } = require('../lib/report-text.cjs');
+const { buildOverview, commandLine, formatReport, formatDiff, historyNote, internalErrorLines } = require('../lib/report-text.cjs');
 const { kindOf } = require('../lib/warning-kind.cjs');
 const { LIST_ONLY, buildSqlSites, siteWarnings } = require('../lib/site-findings.cjs');
 const { listSqlSites } = require('../lib/sql-sites.cjs');
+const { InternalErrors, READ_ONLY_SETTING } = require('../lib/internal-errors.cjs');
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
 const { scanProject, missingDriver, atomicApply, editBlocker, restoreLatest, historyNotUsed, sizeLimit } = require('../lib/workspace.cjs');
 
@@ -196,6 +197,10 @@ const NEXT_LEGAL_STEPS = Object.freeze(
     ],
     OVERSIZED_EDIT: [
       'Keep refactored source files within the 4 MiB recoverable size limit or edit the file manually.',
+    ],
+    FILE_NOT_ANALYSED: [
+      'Run node scripts/pg-defense.cjs check --project <package-directory>. It shows what was found in the other files, and what to put into a bug report.',
+      'Until this is fixed, edit the places that check names by hand.',
     ],
     INVALID_APPEND_LINE: [
       'Ensure append-only event log lines are non-empty UTF-8 without embedded newlines, CR, or NUL bytes.',
@@ -376,6 +381,31 @@ function runDiff(beforePath, afterPath) {
   };
 }
 
+// The source with its edits, or why it is not edited. An edit that cannot be right is a fault of this tool.
+function editedSource(f, edits) {
+  let after = '',
+    last = 0;
+  for (const e of edits) {
+    if (e.start < last || e.end <= e.start || e.end > f.text.length)
+      throw Error('Overlapping or invalid edit in ' + f.path);
+    after += f.text.slice(last, e.start) + e.replacement;
+    last = e.end;
+  }
+  after += f.text.slice(last);
+  if (Buffer.byteLength(after) > sizeLimit)
+    return { problem: 'The result would exceed the recoverable file size; review manually.' };
+  const replay = analyzeSource(after, f.path);
+  // The edited text is parsed again to check the edit. That parse can stop at a limit, at the
+  // step budget or at the stack where the parse of the original did not, because the edit
+  // adds a few tokens. The edit is then not planned and the file is left for a manual review;
+  // any other failure of the check is a fault of the edit.
+  if (replay.parseLimit)
+    return { problem: 'Automatic edit skipped because the edited source could not be checked within the parser limits; review it manually.' };
+  if (replay.edits.length || replay.parseFailed || replay.findings.some((x) => x.kind === 'notice'))
+    throw Error('Edit validation failed for ' + f.path);
+  return { after };
+}
+
 function runDefense(command, project, opts = {}) {
   if (!project) {
     const err = new Error('Choose an explicit application package with --project');
@@ -405,16 +435,19 @@ function runDefense(command, project, opts = {}) {
     throw err;
   }
   let heldBack = 0; // edits that apply would make if the driver, the lock file and the workspace were clear
-  const { sqlSites, rowScope, covers, replaces, followed, markAutomaticEdits } = buildSqlSites(files);
+  // An error in one step of one file costs that step, and the report names the file. What is no such step still ends the run.
+  const errors = new InternalErrors();
+  const { sqlSites, rowScope, reads, replaces, followed, markAutomaticEdits } = buildSqlSites(files, { errors });
   // Packages of a monorepo often get the driver from another package. Their SQL is read all the same.
-  if (stack === null && !sqlSites.sites.length && !sqlSites.calls.found && !files.some((f) => /\.sql$/i.test(f.path)))
+  if (stack === null && !errors.list.length && !sqlSites.sites.length && !sqlSites.calls.found && !files.some((f) => /\.sql$/i.test(f.path)))
     throw missingDriver(null);
   // Server/session-wide read-only surface declared by configuration files (default_transaction_read_only=on).
   // It applies to SQL files scanned in the same project; per-file JS surfaces are detected in js-scan.cjs.
   const projectReadOnlySurface = files.some((f) => {
     if (!f || typeof f.text !== 'string' || typeof f.path !== 'string') return false;
     if (/\.(?:[cm]?[jt]sx?)$/i.test(f.path)) return false;
-    return detectConfigReadOnlySurface(f.text);
+    // Such a setting adds warnings to SQL files. When nobody knows whether it is there, they are shown.
+    return errors.attempt(f.path, READ_ONLY_SETTING, () => detectConfigReadOnlySurface(f.text), true);
   });
   const changes = [],
     findings = [],
@@ -435,9 +468,10 @@ function runDefense(command, project, opts = {}) {
     controlFindings.push({ file, control, line, evidence: false });
   }
   for (const f of files) {
-    const unicodeHits = scanInvisibleUnicode(f.text);
-    const hasUnicodeHazard = unicodeHits.length > 0;
-    for (const hit of unicodeHits) {
+    const attempt = (run, otherwise) => errors.attempt(f.path, 'rules', run, otherwise);
+    const unicodeHits = attempt(() => scanInvisibleUnicode(f.text), null);
+    const hasUnicodeHazard = unicodeHits?.length > 0;
+    for (const hit of unicodeHits ?? []) {
       unicodeFindings++;
       pushFinding(
         f.path,
@@ -446,37 +480,38 @@ function runDefense(command, project, opts = {}) {
         'Hidden bidirectional or invisible Unicode control character detected; inspect raw bytes before approving this file.',
       );
     }
-    for (const adv of inspectAdvisories(f.text, f.path)) {
+    for (const adv of attempt(() => inspectAdvisories(f.text, f.path), [])) {
       pushFinding(adv.file, adv.control, adv.line, adv.message, adv.detail);
     }
-    for (const cfg of inspectConfigSecurity(f.text, f.path)) {
+    for (const cfg of attempt(() => inspectConfigSecurity(f.text, f.path), [])) {
       pushFinding(cfg.file, cfg.control, cfg.line, cfg.message, cfg.detail);
     }
-    for (const pqc of inspectPqcSecurity(f.text, f.path)) {
+    for (const pqc of attempt(() => inspectPqcSecurity(f.text, f.path), [])) {
       pushFinding(pqc.file, pqc.control, pqc.line, pqc.message, pqc.detail);
     }
     if (/\.(?:sql|prisma)$/i.test(f.path)) {
-      const cleanSql = stripInvisibleUnicode(f.text);
-      const sqlStatements = extractSqlStatements(cleanSql);
-      const sqlCleanLines = cleanSql.split(/\r\n|\r|\n/);
-      for (const sf of inspectSqlSecurity(sqlStatements, sqlCleanLines, f.path, { readOnlySurface: projectReadOnlySurface })) {
+      const sqlFindings = () => {
+        const cleanSql = stripInvisibleUnicode(f.text);
+        return inspectSqlSecurity(extractSqlStatements(cleanSql), cleanSql.split(/\r\n|\r|\n/), f.path, { readOnlySurface: projectReadOnlySurface });
+      };
+      for (const sf of attempt(sqlFindings, [])) {
         pushFinding(sf.file, sf.control, sf.line, sf.message, sf.detail);
       }
       continue;
     }
     if (!/\.(?:[cm]?[jt]sx?)$/i.test(f.path)) continue;
-    const jsSec = inspectJsSecurity(f.text, f.path);
+    const jsSec = attempt(() => inspectJsSecurity(f.text, f.path), { findings: [], parsed: true });
     for (const jf of jsSec.findings) {
       pushFinding(jf.file, jf.control, jf.line, jf.message, jf.detail);
     }
-    const result = analyzeSource(f.text, f.path);
+    const result = attempt(() => analyzeSource(f.text, f.path), { findings: [], edits: [] });
     if (f.text !== '' && !/\.[cm]?tsx?$/i.test(f.path) && (!jsSec.parsed || result.parseFailed)) {
       parseFailedPaths.add(f.path);
     }
     for (const r of result.findings) {
       if (r.kind === 'notice') {
-        if (/\.[cm]?tsx?$/i.test(f.path) && covers(f.path)) continue;
-        const listOnly = /\.jsx$/i.test(f.path) && covers(f.path) && followed(f.path);
+        if (/\.[cm]?tsx?$/i.test(f.path) && reads(f.path)) continue;
+        const listOnly = /\.jsx$/i.test(f.path) && reads(f.path) && followed(f.path);
         pushNotice(f.path, r.control, r.line, listOnly ? LIST_ONLY : r.message);
       }
       else pushFinding(f.path, r.control, r.line, r.message);
@@ -490,6 +525,7 @@ function runDefense(command, project, opts = {}) {
       pushNotice(f.path, '01', 1, 'The JavaScript source could not be parsed; review it manually.');
     }
     if (!result.edits.length) continue;
+    if (unicodeHits === null) continue;
     if (hasUnicodeHazard) {
       pushFinding(
         f.path,
@@ -513,40 +549,9 @@ function runDefense(command, project, opts = {}) {
       );
       continue;
     }
-    let after = '',
-      last = 0;
-    for (const e of result.edits) {
-      if (e.start < last || e.end <= e.start || e.end > f.text.length)
-        throw Error('Overlapping or invalid edit in ' + f.path);
-      after += f.text.slice(last, e.start) + e.replacement;
-      last = e.end;
-    }
-    after += f.text.slice(last);
-    if (Buffer.byteLength(after) > sizeLimit) {
-      pushFinding(
-        f.path,
-        '01',
-        result.edits[0].line,
-        'The result would exceed the recoverable file size; review manually.',
-      );
-      continue;
-    }
-    const replay = analyzeSource(after, f.path);
-    // The edited text is parsed again to check the edit. That parse can stop at a limit, at the
-    // step budget or at the stack where the parse of the original did not, because the edit
-    // adds a few tokens. The edit is then not planned and the file is left for a manual review;
-    // any other failure of the check is a fault of the edit and stops the run.
-    if (replay.parseLimit) {
-      pushFinding(
-        f.path,
-        '01',
-        result.edits[0].line,
-        'Automatic edit skipped because the edited source could not be checked within the parser limits; review it manually.',
-      );
-      continue;
-    }
-    if (replay.edits.length || replay.parseFailed || replay.findings.some((x) => x.kind === 'notice'))
-      throw Error('Edit validation failed for ' + f.path);
+    const edited = errors.attempt(f.path, 'automatic_edit', () => editedSource(f, result.edits), {});
+    if (edited.problem) pushFinding(f.path, '01', result.edits[0].line, edited.problem);
+    if (edited.after === undefined) continue;
     // A hard-linked or protected file is named and left alone; the other files are still edited.
     const blocker = editBlocker(root, f.path);
     if (blocker) {
@@ -558,7 +563,7 @@ function runDefense(command, project, opts = {}) {
       );
       continue;
     }
-    changes.push({ path: f.path, before: f.text, after });
+    changes.push({ path: f.path, before: f.text, after: edited.after });
     for (const e of result.edits)
       edits.set({ file: f.path, control: e.control, line: e.line, values: e.values, check: 'value_not_already_quote_doubled' }, e.call);
   }
@@ -573,10 +578,16 @@ function runDefense(command, project, opts = {}) {
   // The short report folds these warnings. The mark tells readers of the JSON report which ones they are.
   for (const f of findings) if (kindOf(f) === 'post_quantum') f.kind = 'post_quantum';
   const warnings = findings.filter((f) => f.kind !== 'notice');
-  const controls = assessControls(files, { changes: locations, findings: controlFindings });
-  const hndlInventory = buildHndlInventory(files);
+  const controls = errors.withoutFailing(files, 'checklist', (list) => {
+    // What was found in a file can set off an error as well as the file itself, so they are left out together.
+    const among = new Set(list.map((f) => f.path));
+    const [changes, found] = [locations, controlFindings].map((all) => (list.length === files.length ? all : all.filter((f) => among.has(f.file))));
+    return assessControls(list, { changes, findings: found });
+  });
+  const inventoryOf = (build) => errors.withoutFailing(files, 'inventory', build);
+  const hndlInventory = inventoryOf(buildHndlInventory);
   const advisoryVintage = assessAdvisoryVintage();
-  const cbom = { ...buildCbom(files), tlsHybridGroupSettings: hybridGroupSettings(files) };
+  const cbom = { ...inventoryOf(buildCbom), tlsHybridGroupSettings: inventoryOf(hybridGroupSettings) };
   const positiveControl = runPositiveControlCanary({
     analyzeSource,
     inspectJsSecurity,
@@ -584,9 +595,13 @@ function runDefense(command, project, opts = {}) {
     inspectAdvisories,
     listSqlSites,
   });
-  const coverageFingerprint = computeCoverageFingerprint({ files, skipped, parseFailedPaths });
+  const driverCoverageCluster = inventoryOf((list) => buildDriverCoverageCluster({ files: list }));
+  // All files that an error was named for. From here on the report is put together from what was found.
+  const internalErrorPaths = [...new Set([...errors.files, ...sqlSites.files.notAnalysed.filter((p) => p.reason === 'internal_error').map((p) => p.file)])].sort();
+  for (const file of internalErrorPaths) parseFailedPaths.delete(file);
+  const coverageFingerprint = computeCoverageFingerprint({ files, skipped, parseFailedPaths, internalErrorPaths });
   const absenceProof = {
-    ...assessAbsenceProof({ files, skipped, parseFailedFiles: parseFailedPaths.size }),
+    ...assessAbsenceProof({ files, skipped, parseFailedFiles: parseFailedPaths.size, internalErrorPaths }),
     coverageSha256: coverageFingerprint.sha256,
   };
   const scanFingerprint = computeScanFingerprint({
@@ -612,7 +627,6 @@ function runDefense(command, project, opts = {}) {
     advisoryVintage,
     evidenceTruncation,
   });
-  const driverCoverageCluster = buildDriverCoverageCluster({ files });
   const freshnessRevisitLadder = buildFreshnessRevisitLadder({ advisoryVintage });
   // v0.27.0 contracts (BioQ /ot_evidence·/gtex_demography·/codon/health and AstroQ /periodogram·/health
   // shapes). All inputs come from this scan or an explicit offline --timing-series file; no network.
@@ -655,6 +669,13 @@ function runDefense(command, project, opts = {}) {
     runtimeProbe,
     surfaceMarkers,
   });
+  if (command === 'apply' && errors.list.length) {
+    // What apply reports is what its reader checks the edits against, and a part of it is missing.
+    const err = new Error(internalErrorLines(errors.list, command).join(' '));
+    err.code = 'FILE_NOT_ANALYSED';
+    err.files = internalErrorPaths;
+    throw err;
+  }
   const leftAlone = historyNotUsed(root, command);
   const tx = command === 'apply' ? atomicApply(root, changes) : null;
   return {
@@ -663,6 +684,7 @@ function runDefense(command, project, opts = {}) {
     stack: stack ?? 'unconfirmed',
     driverEligibleForAutomaticEdit: canTransformPg,
     assessment: 'source-before-edit',
+    ...(errors.list.length ? { internalErrors: errors.list } : {}),
     overview: buildOverview({
       files,
       skipped,
@@ -676,6 +698,7 @@ function runDefense(command, project, opts = {}) {
       postgresqlConfirmed: stack !== null,
       rulesNotUsed,
       historyNotUsed: leftAlone,
+      internalErrors: errors.list,
     }),
     sqlSites,
     rowScope,
@@ -806,6 +829,8 @@ function main(argv) {
       console.log(toJson(toSarif(report, { postQuantum, prefix, all: Boolean(opts['--all']) })));
     }
     else console.log(format(report, { all: Boolean(opts['--all']), postQuantum, project: opts['--project'], ownHistory: opts['--own-history'] }));
+    // The text report begins with this. A program that reads the other two can miss it, and the exit code can be 0.
+    if (report.internalErrors && (opts['--json'] || opts['--sarif'])) console.error(internalErrorLines(report.internalErrors).join('\n'));
     process.exitCode = exitCodeFor(report, opts);
   } catch (e) {
     const errorCode = typeof e.code === 'string' ? e.code : 'ENGINE_ERROR';

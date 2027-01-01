@@ -57,7 +57,7 @@ Write in the user's language and start with the answer. Keep it to about one pag
 - each confirmed hole: file and line, how text from outside gets there, what it allows, and the fix or the proposed fix
 - warnings that you checked and dismissed, grouped, with the reason
 - changed files, tests that ran, and their results
-- what was not looked at: take the lines "but not into", "not followed", "Not parsed", "Skipped" and "Not read" from the report and add what you left out yourself
+- what was not looked at: take the lines "INTERNAL ERROR", "but not into", "not followed", "Not parsed", "Skipped" and "Not read" from the report and add what you left out yourself
 
 Do not list all 73 controls and do not quote field names of the JSON report unless the user asks. Do not call the application safe, passed or proven. Mention post-quantum findings in one sentence unless the request is about them. Keep customer data, credentials and bound values out of the report. Use synthetic values in examples.
 

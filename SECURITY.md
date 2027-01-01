@@ -55,7 +55,7 @@ Published advisories: [GHSA-6227-4cf7-mc3g](https://github.com/Technoetic/node-p
 
 These modules read files, apply the rules and write the report: `lib/workspace.cjs`, `lib/controls.cjs`, `lib/unicode.cjs`, `lib/js-scan.cjs`, `lib/js-parse.cjs`, `lib/sql-scan.cjs`, `lib/config-scan.cjs`, `lib/conninfo.cjs`, `lib/advisories.cjs`, `lib/pqc-scan.cjs`, `lib/tls-groups.cjs`, `lib/contracts.cjs`, `lib/evidence-triangulation.cjs`, `lib/warning-kind.cjs`, `lib/report-text.cjs`, `lib/sarif.cjs`.
 
-These make the list of SQL places: `lib/sql-sites.cjs`, `lib/site-findings.cjs`, `lib/test-file.cjs`, `lib/sites/project.cjs`, `lib/sites/parse.cjs`, `lib/sites/values.cjs`, `lib/sites/interp.cjs`, `lib/sites/library.cjs`, `lib/sites/validators.cjs`, `lib/sites/guards.cjs`, `lib/sites/entries.cjs`, `lib/sites/events.cjs`, `lib/sites/graphql.cjs`, `lib/sites/lodash.cjs`, `lib/sites/replace.cjs`, `lib/sites/pg-promise.cjs`, `lib/sites/marks.cjs`, `lib/sites/text-safety.cjs`, `lib/sites/judge.cjs`, `lib/sites/plpgsql.cjs`, `lib/sites/row-scope.cjs`.
+These make the list of SQL places: `lib/sql-sites.cjs`, `lib/site-findings.cjs`, `lib/internal-errors.cjs`, `lib/test-file.cjs`, `lib/sites/project.cjs`, `lib/sites/parse.cjs`, `lib/sites/values.cjs`, `lib/sites/interp.cjs`, `lib/sites/library.cjs`, `lib/sites/validators.cjs`, `lib/sites/guards.cjs`, `lib/sites/entries.cjs`, `lib/sites/events.cjs`, `lib/sites/graphql.cjs`, `lib/sites/lodash.cjs`, `lib/sites/replace.cjs`, `lib/sites/pg-promise.cjs`, `lib/sites/marks.cjs`, `lib/sites/text-safety.cjs`, `lib/sites/judge.cjs`, `lib/sites/plpgsql.cjs`, `lib/sites/row-scope.cjs`.
 
 `test/loaded-modules.test.cjs` runs `check` and records every module that the process loads. The test fails when
 
@@ -87,6 +87,8 @@ Git has no setting against one more way: it opens the files that `.git` names, a
 `node:vm` serves one purpose: a constant one-line script of this tool starts the parser and the analysis of one file, so that the engine can stop them after 5 seconds. No text of the inspected package is compiled or run there. The script is no sandbox.
 
 A file of more than 1 MiB and what lies beyond 24 MiB in one package are not analysed. One run has 8,000,000 steps, one starting point 200,000. The report names what met a limit (`sqlSites.files.notAnalysed`, `finished`, `complete`). A value that lies behind a limit counts as unknown, not as harmless.
+
+An error that nobody expected is a fault of this tool. In `check` it costs the step that met it: the report names the file (`internalErrors`), and when the list of SQL places was hit, no place of that run counts as harmless. `apply` then changes nothing. `lib/internal-errors.cjs` keeps the kind of the error and the places in this tool, never its message, which can repeat the inspected code.
 
 ### What a report shows
 
