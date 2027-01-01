@@ -10,6 +10,12 @@
 
 "경고가 늘 수 있습니다"는 코드를 바꾸지 않아도 새 판이 더 많은 곳을 알려 줄 수 있다는 뜻입니다. `check`는 `--fail-on-`으로 시작하는 옵션을 붙이지 않는 한 경고가 늘어도 종료 코드를 바꾸지 않습니다.
 
+## [0.38.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.38.0) · 2027-01-01
+
+파일 하나가 이 도구의 예상하지 못한 오류를 일으켜도 `check`가 그 파일만 건너뛰고 나머지 결과를 보여 줍니다. 전에는 보고서가 통째로 나오지 않았습니다. 건너뛴 파일은 보고서 맨 위의 `INTERNAL ERROR` 줄과 `--json`의 `internalErrors`에 나옵니다. 이런 오류가 없던 앱의 경고와 종료 코드는 그대로입니다.
+
+할 일: 이런 오류의 종료 코드가 1에서, `--fail-on-`으로 시작하는 옵션을 붙였으면 3으로, 붙이지 않았으면 0으로 바뀝니다. CI에서 옵션 없이 `check`만 쓰고 있었다면 옵션을 붙이세요. 자세한 내용은 [릴리스 안내](docs/releases/v0.38.0.md)에 있습니다.
+
 ## [0.37.1](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.37.1) · 2027-01-01
 
 일부 앱에서 `check`와 `apply`가 `Cannot read properties of null (reading 'v')` 같은 오류로 멈추고 아무 결과도 내지 않던 문제를 고쳤습니다. 0.34.0부터 0.37.0까지 있던 문제입니다. 위험한 자리를 거른 곳(`low`)으로 잘못 적던 경우도 함께 고쳤습니다.
