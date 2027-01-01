@@ -113,6 +113,14 @@ kind('a list of names', {
       const unknown = fields.filter((f) => !FIELDS.includes(f));
       if (unknown.length > 0) return res.status(400).json({ unknown });
       res.json((await pool.query('SELECT ' + fields.join(',') + ' FROM items')).rows);`],
+    ['the names that are not allowed in one of two lists', ROUTE, code`
+      const FIELDS = ['id', 'name', 'price'];
+      const fields = req.query.second ? [req.query.first, req.query.second] : [req.query.first];
+      const unknown = fields.filter((f) => !FIELDS.includes(f));
+      console.warn('unknown fields', unknown);
+      if (unknown.length > 0) return require('reply')(res, unknown);
+      require('usage')(unknown);
+      res.json((await pool.query('SELECT ' + fields.join(',') + ' FROM items')).rows);`],
     ['a sign and a checked name', ROUTE, code`
       const raw = String(req.query.sort || 'id');
       const desc = raw.startsWith('-');
@@ -914,6 +922,10 @@ kind('validation libraries', {
       const parsed = Query.safeParse(req.query);
       if (!parsed.success) return res.status(400).json(parsed.error.issues);
       res.json((await pool.query(~SELECT * FROM items ORDER BY #{parsed.data.sort} LIMIT #{parsed.data.limit}~)).rows);`],
+    ['zod safeParse in an async function', using(['zod'], ZOD + `\nconst check = async (v) => z.object({ sort: z.enum(['name', 'price']) }).safeParse(v);`), code`
+      const parsed = await check(req.query);
+      if (!parsed.success) return res.status(400).json(parsed.error.issues);
+      res.json((await pool.query(~SELECT * FROM items ORDER BY #{parsed.data.sort}~)).rows);`],
     ['zod pattern and uuid', using(['zod'], ZOD), code`
       const body = z.object({ table: z.string().regex(/^[a-z_]+$/), id: z.string().uuid() }).parse(req.body);
       res.json((await pool.query(~SELECT * FROM #{body.table} WHERE id = '#{body.id}'~)).rows);`],
