@@ -114,7 +114,7 @@ test('a fault in one rule costs that rule in that file', (t) => {
     assert.deepEqual(report.absenceProof.incompleteReasons, ['internal_error']);
     assert.ok(report.overview.doesNotFollow.includes('code_behind_an_internal_error'));
     assert.match(stderr, /^INTERNAL ERROR: this tool failed in 1 file \(src\/bad\.js\)/);
-    assert.equal(run(faulty, 'check', '--project', dir, '--fail-on-incomplete').status, 3, faulty);
+    for (const option of ['incomplete', 'warning', 'candidate']) assert.equal(run(faulty, 'check', '--project', dir, `--fail-on-${option}`).status, 3, `${faulty} ${option}`);
   }
 });
 
@@ -498,7 +498,7 @@ test('the text report begins with the error, and SARIF has it as an error of the
   assert.doesNotMatch(run(LIST_FAULT, 'check', '--project', dir, '--all').stdout, /SQL text was not analysed/);
   const faulty = 'js-scan.cjs#inspectJsSecurity';
   const lines = run(faulty, 'check', '--project', dir).stdout.split('\n');
-  assert.match(lines[1], /^INTERNAL ERROR: this tool failed in 1 file \(src\/bad\.js\), which was not analysed to the end\. This report is not complete: .* --fail-on-incomplete /);
+  assert.match(lines[1], /^INTERNAL ERROR: this tool failed in 1 file \(src\/bad\.js\), which was not analysed to the end\. This report is not complete: .* --fail-on- the exit code is 3\.$/);
   assert.match(lines[2], /^Please report this line, which holds no code of the app, at https:\S+: \d+\.\d+\.\d+, Node\.js v[\d.]+\S*, SyntaxError at \S+\.cjs:\d+:\d+/);
   const { runs } = JSON.parse(run(faulty, 'check', '--project', dir, '--sarif').stdout);
   const [first, ...others] = runs[0].invocations[0].toolExecutionNotifications;
@@ -553,6 +553,11 @@ test('diff calls no warning fixed because a file could not be analysed', (t) => 
   assert.deepEqual([back.disappeared, back.appeared], [[], []]);
   assert.match(run(null, 'diff', '--before', clean, '--after', whole).stdout, /^This tool failed in a part of the later report, so that one is not complete\./m);
   assert.equal(compare(clean, clean).internalErrors, undefined);
+  // A warning that is new can be missing in the later report only.
+  const fails = (before, after) => run(null, 'diff', '--before', before, '--after', after, '--fail-on-new-warning').status;
+  assert.deepEqual([fails(clean, rules), fails(clean, whole), fails(rules, rules), fails(clean, clean)], [3, 3, 3, 0]);
+  assert.equal(fails(rules, clean), 4); // the warning that the error hid
+  assert.equal(run(null, 'diff', '--before', clean, '--after', rules).status, 0);
 });
 
 test('diff calls no warning new or fixed because an error hid the check of its value', (t) => {

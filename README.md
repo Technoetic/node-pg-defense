@@ -199,7 +199,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json
 | `--fail-on-candidate` | 2 | 자동 수정 후보가 있을 때 |
 | `diff --fail-on-new-warning` | 4 | 앞 보고서에 없던 경고가 있을 때 |
 
-여러 개를 붙이면 위에 있는 것이 먼저입니다. 오류는 1, 나머지는 0입니다. 파일 하나를 읽다가 이 도구가 내부 오류를 내면 `check`는 그 파일의 이름을 보고서 맨 위에 적고 나머지 결과를 보여 줍니다. 이때도 `--fail-on-incomplete`를 붙였을 때만 3이고, 붙이지 않으면 0일 수 있으니 `INTERNAL ERROR` 줄이 있는지 보세요([자세히](docs/scope.md#이-도구가-내부-오류를-내면)). 종료 코드 0은 안전하다는 뜻이 아니라 고른 조건에 걸리지 않았다는 뜻입니다. 이미 경고가 많은 앱에서는 `diff --fail-on-new-warning`부터 쓰세요. [CI 예제와 비교 방법](docs/report-comparison.md)
+여러 개를 붙이면 위에 있는 것이 먼저입니다. 오류는 1, 나머지는 0입니다. 파일 하나를 읽다가 이 도구가 내부 오류를 내면 `check`는 그 파일의 이름을 보고서 맨 위에 적고 나머지 결과를 보여 줍니다. 이때 위의 옵션을 하나라도 붙였으면 3으로 끝나고, 붙이지 않았으면 0이니 `INTERNAL ERROR` 줄이 있는지 보세요([자세히](docs/scope.md#이-도구가-내부-오류를-내면)). 종료 코드 0은 안전하다는 뜻이 아니라 고른 조건에 걸리지 않았다는 뜻입니다. 이미 경고가 많은 앱에서는 `diff --fail-on-new-warning`부터 쓰세요. [CI 예제와 비교 방법](docs/report-comparison.md)
 
 ## 자동으로 고치는 코드
 

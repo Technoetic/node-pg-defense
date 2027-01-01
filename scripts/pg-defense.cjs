@@ -53,6 +53,7 @@ check --project <package-directory>    read the package and report; changes noth
   --fail-on-warning       exit 4 when there is a warning (post-quantum only with --pqc)
   --fail-on-candidate     exit 2 when a warning can be edited automatically
   --fail-on-incomplete    exit 3 when a selected file was skipped or not analysed
+                          each of the three: exit 3 when an internal error of this tool left a gap in the report
   --timing-series <file>  timing data for the periodic-signal block of --json
 apply --project <package-directory>    make the automatic edits; commit your work first
   --all, --pqc, --json
@@ -61,7 +62,8 @@ restore --project <package-directory>  undo the last apply
   --json
 diff --before <before.json> --after <after.json>   compare two check --json reports
   --all, --json
-  --fail-on-new-warning   exit 4 when the later report has a warning that the earlier one does not have
+  --fail-on-new-warning   exit 4 when the later report has a warning that the earlier one does not have, and exit 3
+                          when an internal error of this tool left a gap in the later report
   --pqc                   count post-quantum warnings for that exit code as well
 
 Exit codes: 0 done, 1 error, 2 possible edit, 3 incomplete, 4 warning. Of 2, 3 and 4 the first match of 3, 4, 2 counts.`;
@@ -796,8 +798,13 @@ function requireAllowed(command, opts) {
 
 function exitCodeFor(report, opts) {
   const count = ({ total, postQuantum }) => total + (opts['--pqc'] ? postQuantum : 0);
-  if (report.command === 'diff') return opts['--fail-on-new-warning'] && count(report.diff.newWarnings) ? 4 : 0;
+  // An error of this tool can hide what the option asks about, so that the run must not pass.
+  if (report.command === 'diff') {
+    if (!opts['--fail-on-new-warning']) return 0;
+    return report.diff.internalErrors?.after ? 3 : count(report.diff.newWarnings) ? 4 : 0;
+  }
   if (report.command === 'restore') return 0;
+  if (report.internalErrors?.length && Object.keys(opts).some((key) => key.startsWith('--fail-on-'))) return 3;
   if (opts['--fail-on-incomplete'] && !(report.coverageFingerprint.complete && report.sqlSites.complete)) return 3;
   if (opts['--fail-on-warning'] && count(report.overview.warnings)) return 4;
   return opts['--fail-on-candidate'] && report.candidates.length ? 2 : 0;

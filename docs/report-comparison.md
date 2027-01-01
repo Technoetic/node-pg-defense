@@ -36,7 +36,7 @@ Windows PowerShell 5.1에서 `>`로 저장하면 파일이 UTF-16이 된다. v0.
 | `unassessed` | 상대 보고서에 비교 근거가 부족한 단독 경고 수. `side`는 근거가 부족한 쪽이다. 새 통제에서 발견한 항목은 `revealed`가 우선한다. SQL 목록이 이유이면 `reason`은 `sql_list:not_finished`(분석이 한도에 닿았거나 내부 오류를 냄), `sql_list:not_analysed`(그 파일을 끝까지 읽지 못함), `sql_list:test_file`(시험 파일로 보고 뺌) 가운데 하나다. |
 | `appeared` / `disappeared` | 상대편에 알려진 검사 제한이 없고 한쪽에서만 관찰된 경고 수. 실제 회귀나 수정은 코드 변경과 실행 증거를 함께 검토한다. 값을 `clean(x)`나 `Number(x)`로 감싸면 경고는 사라져도 자리는 SQL 목록에 남는다. 그래서 같은 파일·통제에서 출처가 같은 값의 자리가 `check`나 `low`에 앞 보고서보다 많으면 `stillListed`에 그 단계가 나온다. 매개변수로 넘겼거나 지운 자리에는 나오지 않는다. 다만 같은 값을 쓰는 다른 자리가 그 사이에 `check`나 `low`로 새로 들어왔으면, 두 보고서만으로는 구별할 수 없어 넘겼거나 지운 자리에도 나올 수 있다. |
 
-두 보고서 가운데 하나라도 `internalErrors`가 있으면 `diff`가 그 사실을 알리고 `diff.internalErrors`에 양쪽의 건수를 적는다. 분석하지 못한 파일에서 사라진 경고는 `disappeared`가 아니라 `unassessed`다. 내부 오류 때문에 SQL 목록이 온전하지 않은 보고서에만 있는 SQL 경고도 `unassessed`다. 오류가 값의 검사를 못 보게 했을 수 있고, 예전 규칙이 목록을 대신한 것일 수도 있기 때문이다. 데이터베이스가 읽기 전용인지 정하는 설정 파일을 못 읽은 보고서에만 있는 SQL 파일의 31번 경고도 `unassessed`다. 그런 경고가 뒤 보고서에 있으면 `diff.newWarnings`에는 들어간다.
+두 보고서 가운데 하나라도 `internalErrors`가 있으면 `diff`가 그 사실을 알리고 `diff.internalErrors`에 양쪽의 건수를 적는다. 분석하지 못한 파일에서 사라진 경고는 `disappeared`가 아니라 `unassessed`다. 내부 오류 때문에 SQL 목록이 온전하지 않은 보고서에만 있는 SQL 경고도 `unassessed`다. 오류가 값의 검사를 못 보게 했을 수 있고, 예전 규칙이 목록을 대신한 것일 수도 있기 때문이다. 데이터베이스가 읽기 전용인지 정하는 설정 파일을 못 읽은 보고서에만 있는 SQL 파일의 31번 경고도 `unassessed`다. 그런 경고가 뒤 보고서에 있으면 `diff.newWarnings`에는 들어간다. 뒤 보고서에 내부 오류가 있으면 새 경고가 빠졌을 수 있으므로 `--fail-on-new-warning`은 종료 코드 3으로 끝난다.
 
 `diff.summary`의 건수와 같은 이름의 배열을 함께 읽는다. `unchanged`는 건수만 제공한다. `ambiguous`는 묶음 단위이므로 모든 건수를 더해 경고 총수를 계산할 수 없다. 경로는 구분자만 `/`로 통일하며 대소문자를 구분한다. 파일 이름 변경, 경로 이동, 문구의 의미상 동등성은 추정하지 않는다.
 
@@ -59,7 +59,7 @@ node scripts/pg-defense.cjs diff --before before.json --after after.json --fail-
 | 종료 코드 | 조건 |
 | --- | --- |
 | `1` | 실행 또는 입력 오류. 파일 하나를 읽다가 난 내부 오류는 `check`에서는 여기에 들지 않는다. 명령이 쓰지 않는 옵션을 붙여도 변경 전에 거부한다. |
-| `3` | `check --fail-on-incomplete`가 켜져 있고 `coverageFingerprint.complete`나 `sqlSites.complete`가 거짓이다. `4`와 `2`보다 우선한다. |
+| `3` | `check --fail-on-incomplete`가 켜져 있고 `coverageFingerprint.complete`나 `sqlSites.complete`가 거짓이다. 또는 `--fail-on-`으로 시작하는 옵션이 켜져 있고 보고서(`diff`에서는 뒤 보고서)에 `internalErrors`가 있다. `4`와 `2`보다 우선한다. |
 | `4` | `check --fail-on-warning`이 켜져 있고 경고가 있다. 또는 `diff --fail-on-new-warning`이 켜져 있고 앞 보고서에 없던 경고가 있다. 양자내성암호로 접은 경고는 `--pqc`를 함께 붙였을 때만 센다. |
 | `2` | `check --fail-on-candidate`가 켜져 있고 자동으로 고칠 수 있는 곳이 있다. |
 | `0` | 위 조건에 해당하지 않는다. 경고가 남았을 수 있고, 안전하다는 뜻이 아니다. |
