@@ -12,9 +12,9 @@
 
 ## [0.37.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.37.0) · 2027-01-01
 
-복제, 구독, `postgres_fdw`, dblink처럼 PostgreSQL 서버끼리 잇는 연결을 `check`가 더 봅니다. 연결 문자열에 적힌 비밀번호(35번)와, `sslmode`를 `disable`·`allow`·`prefer`로 적어 TLS 없이 이어질 수 있는 연결(36번)을 경고합니다. TLS 키를 파일로 남기는 `--tls-keylog`와 `SSLKEYLOGFILE`도 경고합니다(36번). 검사 항목 73개와 자동 수정 범위는 그대로입니다.
+복제, 구독, `postgres_fdw`, dblink처럼 PostgreSQL 서버끼리 잇는 연결을 `check`가 더 봅니다. 연결 문자열에 적힌 비밀번호(35번)와, `sslmode`를 `disable`·`allow`·`prefer`로 적어 TLS 없이 이어질 수 있는 연결(36번)을 경고합니다. TLS 키를 파일로 남기게 하는 `--tls-keylog`와 `SSLKEYLOGFILE`도 경고합니다(36번). 검사 항목 73개와 자동 수정 범위는 그대로입니다.
 
-할 일: 경고가 늘 수 있으니 `--fail-on-warning`을 쓰는 CI는 먼저 한 번 돌려 보고, `diff`에 쓸 앞 보고서는 새로 만드세요. 비밀번호가 나오면 그 비밀번호를 바꾸세요. 일부 앱에서 `check`가 오류로 멈추는 문제는 v0.36.0과 같이 남아 있습니다. 자세한 내용은 [릴리스 안내](docs/releases/v0.37.0.md)에 있습니다.
+할 일: 경고가 늘 수 있으니 `--fail-on-warning`을 쓰는 CI는 먼저 한 번 돌려 보고, `diff`에 쓸 앞 보고서는 새로 만드세요. 비밀번호가 나오면 바꾸되, 복제가 끊기지 않게 안내의 순서를 따르세요. 일부 앱에서 `check`가 오류로 멈추는 문제는 v0.36.0과 같이 남아 있습니다. 자세한 내용은 [릴리스 안내](docs/releases/v0.37.0.md)에 있습니다.
 
 ## [0.36.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.36.0) · 2026-12-31
 
