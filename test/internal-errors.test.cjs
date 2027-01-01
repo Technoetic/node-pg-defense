@@ -526,6 +526,17 @@ test('apply changes nothing when a file could not be analysed', (t) => {
   assert.match(fs.readFileSync(path.join(dir, 'src/edit.js'), 'utf8'), /name = \$1/);
 });
 
+test('the installer changes nothing when apply could not go on', (t) => {
+  const dir = project(t, { 'src/edit.js': EDITABLE, 'src/bad.js': '// SET_OFF\n' });
+  const code = `const { installAndApply } = require(${JSON.stringify(path.resolve(__dirname, '../scripts/install.cjs'))});
+    const register = async () => console.log('registered');
+    installAndApply({ host: 'claude', project: process.argv[1], apply: process.argv[2] === 'apply' }, register).then(() => console.log('done'), (e) => console.log(e.code));`;
+  const install = (mode) => spawnSync(process.execPath, ['-r', fault, '-e', code, dir, mode], { encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: os.tmpdir(), NPD_FAULT: 'js-scan.cjs#inspectJsSecurity' } }).stdout;
+  assert.equal(install('apply'), 'FILE_NOT_ANALYSED\n');
+  assert.equal(install('no-apply'), 'registered\ndone\n');
+  assert.equal(fs.readFileSync(path.join(dir, 'src/edit.js'), 'utf8'), EDITABLE);
+});
+
 test('diff calls no warning fixed because a file could not be analysed', (t) => {
   const dir = project(t, { ...APP, 'src/app.ts': 'export const a: number = 1;\n', 'src/tls.js': "// SET_OFF\nconst { Pool } = require('pg');\nmodule.exports = new Pool({ ssl: { rejectUnauthorized: false } });\n" });
   const out = project(t, {});

@@ -408,6 +408,14 @@ function editedSource(f, edits) {
   return { after };
 }
 
+// What apply reports is what its reader checks the edits against, and a part of it is missing.
+function notAnalysed(errors, files) {
+  const err = new Error(internalErrorLines(errors, 'apply').join(' '));
+  err.code = 'FILE_NOT_ANALYSED';
+  err.files = files;
+  return err;
+}
+
 function runDefense(command, project, opts = {}) {
   if (!project) {
     const err = new Error('Choose an explicit application package with --project');
@@ -671,13 +679,7 @@ function runDefense(command, project, opts = {}) {
     runtimeProbe,
     surfaceMarkers,
   });
-  if (command === 'apply' && errors.list.length) {
-    // What apply reports is what its reader checks the edits against, and a part of it is missing.
-    const err = new Error(internalErrorLines(errors.list, command).join(' '));
-    err.code = 'FILE_NOT_ANALYSED';
-    err.files = internalErrorPaths;
-    throw err;
-  }
+  if (command === 'apply' && errors.list.length) throw notAnalysed(errors.list, internalErrorPaths);
   const leftAlone = historyNotUsed(root, command);
   const tx = command === 'apply' ? atomicApply(root, changes) : null;
   return {
@@ -851,4 +853,4 @@ function main(argv) {
   }
 }
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { runDefense, runDiff, parseOptions, format, toJson, exitCodeFor, nextLegalStepsFor, NEXT_LEGAL_STEPS, buildHndlInventory, loadTimingSeriesFile };
+module.exports = { notAnalysed, runDefense, runDiff, parseOptions, format, toJson, exitCodeFor, nextLegalStepsFor, NEXT_LEGAL_STEPS, buildHndlInventory, loadTimingSeriesFile };
