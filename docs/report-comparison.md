@@ -86,7 +86,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Technoetic/node-pg-defense
-          ref: v0.37.0
+          ref: v0.37.1
           path: npd
       - run: |
           git -C app worktree add ../base "$BASE_SHA"
