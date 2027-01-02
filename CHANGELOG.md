@@ -10,6 +10,12 @@
 
 "경고가 늘 수 있습니다"는 코드를 바꾸지 않아도 새 판이 더 많은 곳을 알려 줄 수 있다는 뜻입니다. `check`는 `--fail-on-`으로 시작하는 옵션을 붙이지 않는 한 경고가 늘어도 종료 코드를 바꾸지 않습니다.
 
+## [0.41.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.41.0) · 2027-01-02
+
+`readiness`와 `shield-replay`에서 발행자의 ML-DSA-65 서명과 요청 기한을 확인할 수 있습니다. 서명 검증은 선택 사항입니다. 통제 30은 npm `pg-native` 3.0.1 미만과 npm `libpq` 1.8.10 미만을 경고합니다.
+
+[변경점과 적용 조건](docs/releases/v0.41.0.md) · [서명 예제와 검증 범위](docs/operations.md#signed-operations)
+
 ## [0.40.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.40.0) · 2027-01-02
 
 `readiness`로 익명화한 운영 기록을 16개 기준에 대조합니다. `shield-replay`로 과거 요청을 다시 계산해 정상 요청을 막을지 확인합니다. Node.js 앱에서 명시적으로 연결할 수 있는 미들웨어도 추가했습니다. 기본 모드는 관찰이며 기존 설치와 `check` 동작은 그대로입니다.

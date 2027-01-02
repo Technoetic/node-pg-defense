@@ -2,7 +2,7 @@
 
 Node PG Defense의 73개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
 
-## 개발판 · 운영 증빙 서명과 PostgreSQL 네이티브 바인딩
+## v0.41.0 운영 증빙 서명과 PostgreSQL 네이티브 바인딩
 
 - [NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [Node.js 암호 API](https://nodejs.org/docs/latest-v24.x/api/crypto.html), [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html), [DSSE 프로토콜](https://github.com/dsse-lf/dsse/blob/b24f6483c3f94ec903fe8c90cecae1309db3fd16/protocol.md)을 바탕으로 기존 영수증 검증기의 ML-DSA-65 서명·SPKI 확인·PAE 처리를 두 운영 명령에 재사용했다. 운영 자료 전용 타입과 필드 순서는 [프로젝트 규약](operations.md#signed-operations)이다.
 - [AGENTGUARD](https://arxiv.org/abs/2612.36688)에서 다룬 인증과 작업별 인가의 구분을 참고해 발행자 키와 별도로 검토 명령·대상·기한을 서명에 묶었다. 에이전트 위임 체계나 권한 발급은 포함하지 않았다.
