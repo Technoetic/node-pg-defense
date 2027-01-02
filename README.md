@@ -94,6 +94,8 @@ node scripts/pg-defense.cjs shield-replay --evidence docs/examples/shield-replay
 
 예제는 가상 자료입니다. [입력 형식과 선택형 Node.js 미들웨어](docs/operations.md)를 참고하세요. 앱에 자동으로 설치하거나 운영 정책을 바꾸지 않습니다.
 
+개발판에서는 두 명령에 `--trust request.json --signature signature.json`을 함께 지정해 발행자의 **ML-DSA-65 서명**과 요청 기한을 확인할 수 있습니다. 검토자가 미리 확보한 공개키로 요청을 만듭니다. Node.js 24.8 이상과 호환되는 암호 제공자가 필요합니다. [서명 예제와 검증 범위](docs/operations.md#signed-operations)
+
 ## 하지 않는 일
 
 - **안전하다고 판정하지 않습니다.** 경고는 살펴보라는 부탁입니다. 경고가 0건이어도 안전하다는 뜻이 아닙니다.

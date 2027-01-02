@@ -18,7 +18,8 @@
 
 ## 검사할 수 있는 패키지
 
-- `package.json`의 실행, 선택, 피어 의존성에 다음 가운데 하나가 있으면 PostgreSQL을 쓰는 패키지로 봅니다: `pg`, `postgres`, `pg-promise`, `slonik`, `@neondatabase/serverless`, `@prisma/adapter-pg`, `pg-native`, `@mikro-orm/postgresql`, `@sequelize/postgres`. Prisma 설정의 데이터소스가 PostgreSQL이어도 그렇습니다.
+- `package.json`의 실행, 선택, 피어 의존성에 아래 패키지 중 하나가 있으면 PostgreSQL 사용을 확인합니다. 해당 패키지는 `pg`, `postgres`, `pg-promise`, `slonik`, `@neondatabase/serverless`, `@prisma/adapter-pg`, `pg-native`, `libpq`, `@mikro-orm/postgresql`, `@sequelize/postgres`입니다. Prisma 설정의 데이터소스가 PostgreSQL이어도 그렇습니다.
+- npm `libpq`만 사용하는 경우에도 고정 버전 권고를 검사합니다. 이 바인딩을 근거로 `pg` 코드를 자동 수정하지 않습니다.
 - 드라이버가 없어도 SQL 글을 만드는 코드가 있으면 `check`는 검사합니다. 여러 패키지로 나뉜 저장소의 공용 패키지가 그렇습니다. 보고서 첫 줄에 `PostgreSQL not confirmed`라고 적고, 자동으로 고치지 않습니다. 고칠 수 있는 꼴이 있으면 고치지 않은 이유를 보고서 끝에 적습니다. 이런 패키지에 `apply`를 쓰면 `MISSING_PG_EVIDENCE` 오류로 멈춥니다.
 - 다른 데이터베이스의 드라이버(`mysql2` 등)만 있거나, 드라이버도 SQL 글도 없으면 `check`도 `MISSING_PG_EVIDENCE` 오류로 멈춥니다.
 - 자체 `package.json`이 있는 하위 폴더는 다른 패키지로 보고 읽지 않습니다. 보고서에 이름이 나오니 따로 검사하세요.

@@ -35,6 +35,7 @@ const REQUIRED_SECURITY_MODULES = Object.freeze([
   'lib/refactor.cjs',
   'lib/controls.cjs',
   'lib/operation-input.cjs',
+  'lib/operation-signature.cjs',
   'lib/readiness.cjs',
   'lib/request-shield.cjs',
   'lib/unicode.cjs',
@@ -256,8 +257,13 @@ function checkCliFlagParity(root) {
 
 function checkErrorCodeParity(root) {
   const emitted = new Set();
-  for (const rel of ['lib/workspace.cjs', 'scripts/pg-defense.cjs']) {
+  for (const rel of ['lib/workspace.cjs', 'scripts/pg-defense.cjs', 'lib/operation-input.cjs', 'lib/operation-signature.cjs']) {
     const src = readText(path.join(root, rel));
+    // Include explicit rethrows from the provider even though the kit defines
+    // many other internal errors that do not cross the CLI boundary.
+    for (const m of src.matchAll(/if \((\w+)\?\.code === '([A-Z][A-Z0-9_]+)'\) throw \1;/g)) {
+      emitted.add(m[2]);
+    }
     for (const m of src.matchAll(/(?<!\bfunction\s+)\bcodedError\([^)]*?,\s*['"]([A-Z][A-Z0-9_]+)['"]/g)) {
       emitted.add(m[1]);
     }

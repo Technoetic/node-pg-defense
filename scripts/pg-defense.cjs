@@ -69,6 +69,7 @@ diff --before <before.json> --after <after.json>   compare two check --json repo
 
 readiness --evidence <file>           check a dated, redacted operations inventory and drill results
 shield-replay --evidence <file>       replay a labelled request timeline locally, without sending requests
+  --trust <request> --signature <file> require a fresh ML-DSA-65 signature for this command (Node 24.8+)
   --json                  derived counts only, without identifiers or event times
   --strict                exit 3 for incomplete evidence, 4 for gaps (3 first). See docs/operations.md.
 
@@ -212,6 +213,12 @@ const NEXT_LEGAL_STEPS = Object.freeze(
     ],
     INVALID_APPEND_LINE: [
       'Ensure append-only event log lines are non-empty UTF-8 without embedded newlines, CR, or NUL bytes.',
+    ],
+    EVIDENCE_AUTH_FAILED: [
+      'Check the independent reviewer request, issuer, clock and signed bytes. Do not retry without verification.',
+    ],
+    PQC_UNSUPPORTED_RUNTIME: [
+      'Use a patched Node.js 24.8+ with a native ML-DSA-65 provider. Keep signature verification enabled.',
     ],
     INVALID_REPORT: [
       'For readiness or shield-replay, check the evidence schema and bounds in docs/operations.md.',
@@ -818,8 +825,8 @@ function invalidOptions(message) {
 // Which options a command takes. Everything else is refused, so that a gate which was meant to fail a
 // build cannot be written after a command that ignores it.
 const COMMAND_OPTIONS = Object.freeze({
-  readiness: ['--evidence', '--json', '--strict'],
-  'shield-replay': ['--evidence', '--json', '--strict'],
+  readiness: ['--evidence', '--trust', '--signature', '--json', '--strict'],
+  'shield-replay': ['--evidence', '--trust', '--signature', '--json', '--strict'],
   check: ['--project', '--timing-series', '--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-candidate', '--fail-on-incomplete'],
   apply: ['--project', '--json', '--all', '--pqc'],
   restore: ['--project', '--json', '--own-history'],
@@ -851,13 +858,25 @@ function exitCodeFor(report, opts) {
   return opts['--fail-on-candidate'] && report.candidates.length ? 2 : 0;
 }
 
-function runOperations(command, opts) {
+function operationResult(command, opts) {
   if (!opts['--evidence']) invalidOptions(command + ' requires --evidence <file>');
+  if (opts['--trust'] || opts['--signature']) {
+    if (!opts['--trust'] || !opts['--signature']) invalidOptions('Supply --trust and --signature together.');
+    return require('../lib/operation-signature.cjs').readSignedOperation(
+      command, opts['--evidence'], opts['--signature'], opts['--trust']);
+  }
   const doc = require('../lib/operation-input.cjs').readEvidence(opts['--evidence']);
-  const review = command === 'readiness';
-  const result = review
+  return command === 'readiness'
     ? require('../lib/readiness.cjs').assessReadiness(doc)
     : require('../lib/request-shield.cjs').replayTraffic(doc);
+}
+
+function runOperations(command, opts) {
+  const review = command === 'readiness';
+  const result = operationResult(command, opts);
+  if (!opts['--json'] && result.authentication) {
+    console.log('ML-DSA-65 signature verified | freshness: ' + result.authentication.freshness);
+  }
   if (opts['--json']) console.log(toJson(result));
   else if (review) {
     const { met, gap, unknown } = result.summary;
@@ -884,7 +903,8 @@ function runOperations(command, opts) {
 }
 
 function main(argv) {
-  if (argv.includes('--help') || argv.includes('-h')) {
+  // A misplaced help flag must not produce a successful signed CI check.
+  if ((argv.includes('--help') || argv.includes('-h')) && !argv.includes('--trust') && !argv.includes('--signature')) {
     console.log(usage);
     return;
   }
@@ -893,7 +913,7 @@ function main(argv) {
   try {
     const opts = parseOptions(
       rest,
-      ['--evidence', '--project', '--before', '--after', '--timing-series'],
+      ['--evidence', '--trust', '--signature', '--project', '--before', '--after', '--timing-series'],
       ['--strict', '--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-new-warning', '--fail-on-candidate', '--fail-on-incomplete', '--own-history'],
     );
     requireAllowed(command, opts);

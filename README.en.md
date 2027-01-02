@@ -31,6 +31,8 @@ node scripts/pg-defense.cjs shield-replay --evidence docs/examples/shield-replay
 
 The examples are synthetic. See [the input contract and optional Node.js middleware](docs/operations.md). No application is instrumented automatically.
 
+In the development tree, both commands accept `--trust request.json --signature signature.json` together to verify an **ML-DSA-65 signature** and its request window. The reviewer issues the request using an independently pinned public key. Requires Node.js 24.8+ with a compatible provider. [Example and limits](docs/operations.md#signed-operations)
+
 ## What it does not do
 
 - **It does not call an application safe.** A warning asks for a review. No warning does not mean that the application is safe.
