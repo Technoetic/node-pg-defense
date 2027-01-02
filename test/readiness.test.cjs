@@ -143,6 +143,25 @@ test('ambiguous identities, bad dates, unsupported fields and mixed types are re
   }
 });
 
+test('the evidence reader refuses a changed file even when its size is unchanged', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-reader-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'observations.json');
+  fs.copyFileSync(example, file);
+  const readSync = fs.readSync;
+  let changed = false;
+  t.mock.method(fs, 'readSync', (...args) => {
+    const bytes = readSync(...args);
+    if (!changed) {
+      fs.utimesSync(file, 946684800, 946684800);
+      changed = true;
+    }
+    return bytes;
+  });
+  assert.throws(() => readEvidence(file), { code: 'INVALID_REPORT' });
+  assert.equal(changed, true);
+});
+
 test('CLI prints only derived results, uses an explicit gate, and never edits the evidence', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npd-ops-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

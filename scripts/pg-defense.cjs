@@ -43,10 +43,6 @@ const { FILE_LIST, InternalErrors, OUTPUT, READ_ONLY_SETTING, REPORT, arePackage
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
 const { scanProject, missingDriver, atomicApply, editBlocker, restoreLatest, historyNotUsed, sizeLimit } = require('../lib/workspace.cjs');
 
-const { assessReadiness } = require('../lib/readiness.cjs');
-const { readEvidence } = require('../lib/operation-input.cjs');
-const { replayTraffic } = require('../lib/request-shield.cjs');
-
 const MAX_DIFF_REPORT_BYTES = 16 * 1024 * 1024;
 const usage = `node scripts/pg-defense.cjs <command> [options]
 
@@ -857,9 +853,11 @@ function exitCodeFor(report, opts) {
 
 function runOperations(command, opts) {
   if (!opts['--evidence']) invalidOptions(command + ' requires --evidence <file>');
-  const doc = readEvidence(opts['--evidence']);
+  const doc = require('../lib/operation-input.cjs').readEvidence(opts['--evidence']);
   const review = command === 'readiness';
-  const result = review ? assessReadiness(doc) : replayTraffic(doc);
+  const result = review
+    ? require('../lib/readiness.cjs').assessReadiness(doc)
+    : require('../lib/request-shield.cjs').replayTraffic(doc);
   if (opts['--json']) console.log(toJson(result));
   else if (review) {
     const { met, gap, unknown } = result.summary;
