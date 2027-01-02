@@ -2,6 +2,14 @@
 
 Node PG Defense의 73개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
 
+## v0.41.0 운영 증빙 서명과 PostgreSQL 네이티브 바인딩
+
+- [NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [Node.js 암호 API](https://nodejs.org/docs/latest-v24.x/api/crypto.html), [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html), [DSSE 프로토콜](https://github.com/dsse-lf/dsse/blob/b24f6483c3f94ec903fe8c90cecae1309db3fd16/protocol.md)을 바탕으로 기존 영수증 검증기의 ML-DSA-65 서명·SPKI 확인·PAE 처리를 두 운영 명령에 재사용했다. 운영 자료 전용 타입과 필드 순서는 [프로젝트 규약](operations.md#signed-operations)이다.
+- [AGENTGUARD](https://arxiv.org/abs/2612.36688)에서 다룬 인증과 작업별 인가의 구분을 참고해 발행자 키와 별도로 검토 명령·대상·기한을 서명에 묶었다. 에이전트 위임 체계나 권한 발급은 포함하지 않았다.
+- [Provenance of astronomical data](https://arxiv.org/abs/2204.11486)는 원자료와 처리 이력을 구분하는 참고 사례다. 관측 기준 시각과 검토 시점을 분리해 기록하는 데 참고했다. 암호 규격은 위의 표준을 따른다.
+- [RFC 9334 §10](https://www.rfc-editor.org/rfc/rfc9334.html#section-10)의 시각 및 난수 기반 최신성 검토를 참고해 검토자가 발급한 요청의 유효기간과 관측 기준 시각을 구분했다. 원격 장치 증명과 신뢰 시각 발급은 구현 범위 밖이다.
+- [KISA KNVD](https://knvd.krcert.or.kr/info/cve)에서 CVE-2022-25852를 대조하고 [GitHub 검토 권고](https://github.com/advisories/GHSA-j32j-2hxv-rqf7)와 [OSV](https://osv.dev/vulnerability/GHSA-j32j-2hxv-rqf7)의 npm 패키지별 수정 경계를 통제 30에 반영했다. 고정된 npm `pg-native` 3.0.1 미만, npm `libpq` 1.8.10 미만에 적용한다. OS의 PostgreSQL 클라이언트 라이브러리는 별도 관리 대상이다.
+
 ## v0.40.0 운영 증빙과 요청 차단
 
 - [AI3, AI 해킹 방어 90일의 기록, 79쪽](https://doc4.ai/v/9VnNgj#79)의 16개 자체 점검 주제와 훈련 목표를 운영 기록 대조에 사용했다. [30~31쪽](https://doc4.ai/v/9VnNgj#30)의 공유 IP 사례를 참고해 정상 요청 오탐을 별도로 집계한다. 입력 형식과 판정 방법은 이 프로젝트가 정했다.

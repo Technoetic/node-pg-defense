@@ -35,6 +35,16 @@ function withReport(input, change) {
   return input;
 }
 
+test('OSV receipts label the npm libpq binding separately from PostgreSQL client patch evidence', () => {
+  const report = withReport(scan('yarn.lock', [{ id: 'GHSA-j32j-2hxv-rqf7', aliases: ['CVE-2022-25852'] }]), data => {
+    data.results[0].packages[0].package = { name: 'libpq', version: '1.8.9', ecosystem: 'npm' };
+  });
+  assert.deepEqual(osvEvidence(report).pgPackages, [{
+    name: 'libpq', version: '1.8.9', advisoryRecords: 1,
+    advisoryIds: ['CVE-2022-25852', 'GHSA-j32j-2hxv-rqf7'],
+  }]);
+});
+
 test('exact source inventory and exit status are required for a negative assertion', () => {
   for (const [file, manager] of [['yarn.lock', 'yarn'], ['pnpm-lock.yaml', 'pnpm']]) {
     const result = osvEvidence(scan(file));

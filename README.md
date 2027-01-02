@@ -3,7 +3,7 @@
 **English:** This offline tool reads a Node.js and PostgreSQL application and lists the places where a value can change an SQL statement. [Read this page in English](README.en.md).
 
 <p>
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.40.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.40.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.41.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.41.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </p>
@@ -25,11 +25,11 @@ Node.js와 PostgreSQL을 쓰는 앱의 코드를 읽어 SQL 인젝션과 데이�
 
 Node.js 22.16.0 이상과 Git이 필요합니다. `../my-service`를 앱의 `package.json`이 있는 폴더로 바꾸세요. `check`는 아무 파일도 바꾸지 않습니다.
 
-1. 저장소의 v0.40.0 태그를 내려받고 폴더로 이동합니다.
+1. 저장소의 v0.41.0 태그를 내려받고 폴더로 이동합니다.
 2. 대상 앱에 `check`를 실행해 경고와 자동 수정 후보를 확인합니다.
 
 ```sh
-git clone --branch v0.40.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.41.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 node scripts/pg-defense.cjs check --project "../my-service"
 ```
@@ -37,7 +37,7 @@ node scripts/pg-defense.cjs check --project "../my-service"
 위 그림의 작은 예제 앱을 검사하면 아래 보고서가 나옵니다(보고서 문장은 영어).
 
 ```text
-node-pg-defense 0.40.0 check | pg
+node-pg-defense 0.41.0 check | pg
 Read 4 files: 3 JavaScript, 1 settings, manifests and lock files.
 SQL text was followed through the functions and files of this package, but not into installed packages or other packages of the repository.
 
@@ -93,6 +93,8 @@ node scripts/pg-defense.cjs shield-replay --evidence docs/examples/shield-replay
 ```
 
 예제는 가상 자료입니다. [입력 형식과 선택형 Node.js 미들웨어](docs/operations.md)를 참고하세요. 앱에 자동으로 설치하거나 운영 정책을 바꾸지 않습니다.
+
+두 명령에 `--trust request.json --signature signature.json`을 함께 지정해 발행자의 **ML-DSA-65 서명**과 요청 기한을 확인할 수 있습니다. 검토자가 미리 확보한 공개키로 요청을 만듭니다. Node.js 24.8 이상과 호환되는 암호 제공자가 필요합니다. [서명 예제와 검증 범위](docs/operations.md#signed-operations)
 
 ## 하지 않는 일
 

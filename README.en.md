@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.40.0"><img src="docs/art/badge-release.svg" alt="Release v0.40.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.41.0"><img src="docs/art/badge-release.svg" alt="Release v0.41.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 or newer"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT license"></a>
 </div>
@@ -31,6 +31,8 @@ node scripts/pg-defense.cjs shield-replay --evidence docs/examples/shield-replay
 
 The examples are synthetic. See [the input contract and optional Node.js middleware](docs/operations.md). No application is instrumented automatically.
 
+Both commands accept `--trust request.json --signature signature.json` together to verify an **ML-DSA-65 signature** and its request window. The reviewer issues the request using an independently pinned public key. Requires Node.js 24.8+ with a compatible provider. [Example and limits](docs/operations.md#signed-operations)
+
 ## What it does not do
 
 - **It does not call an application safe.** A warning asks for a review. No warning does not mean that the application is safe.
@@ -43,7 +45,7 @@ The examples are synthetic. See [the input contract and optional Node.js middlew
 You need Node.js 22.16.0 or newer and Git. Replace `../my-service` with the folder that holds the `package.json` of your application. `check` changes no file.
 
 ```sh
-git clone --branch v0.40.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.41.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 node scripts/pg-defense.cjs check --project "../my-service"
 ```
@@ -51,7 +53,7 @@ node scripts/pg-defense.cjs check --project "../my-service"
 This is the report for a small example application.
 
 ```text
-node-pg-defense 0.40.0 check | pg
+node-pg-defense 0.41.0 check | pg
 Read 4 files: 3 JavaScript, 1 settings, manifests and lock files.
 SQL text was followed through the functions and files of this package, but not into installed packages or other packages of the repository.
 

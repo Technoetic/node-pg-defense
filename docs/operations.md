@@ -19,6 +19,54 @@ node scripts/pg-defense.cjs shield-replay --evidence docs/examples/shield-replay
 - `--json`은 원문과 식별자를 빼고 요약, 판정, 집계, 후속 확인 방법을 출력합니다. 기본 종료 코드는 성공적으로 계산하면 0, 형식이나 파일 오류면 1입니다. CI에서 `--strict`를 붙이면 미확인이나 누락이 있을 때 3, 미충족만 남으면 4, 모두 충족하면 0입니다. 3이 4보다 우선합니다.
 - 재생 명령의 종료 코드는 **모의 정책**에만 적용됩니다. 운영 점검 10번은 별도의 **실측 결과**만 사용합니다. 두 결과는 서로 다를 수 있습니다.
 
+<a id="signed-operations"></a>
+
+### 선택 사항 · 발행자와 제출 파일 확인
+
+서명 검증은 ML-DSA-65를 지원하는 최신 패치의 Node.js 24.8 이상에서 동작합니다. 운영 자료를 외부로 전송하지 않습니다. 서명이 필요한 CI에서는 검토자가 관리하는 작업 정의에 두 옵션을 모두 고정하세요.
+
+1. 검토자는 별도 경로로 확인한 발행자의 공개키를 사용해 검토 건마다 새 요청을 만듭니다. 본인이 관리하는 디렉터리에 원본을 보관하고 발행자에게 그 사본을 줍니다. 제출자가 변경할 수 있는 요청 파일이나 제출물 속 공개키를 신뢰하면 발행자 확인이 무의미해집니다.
+2. 발행자는 점검 명령과 대상 환경(`audience`)을 확인하고 본인이 수집한 비식별 자료에만 서명합니다. 개인키는 발행 측의 `KeyObject`로 유지합니다. 검토자에게는 원본 자료와 분리 서명 파일만 보냅니다.
+3. 검토자는 자신의 요청 원본, 제출된 서명, 제출된 자료를 지정합니다. 재생 명령에는 별도로 발급한 재생 전용 요청과 서명이 필요합니다.
+
+```sh
+node scripts/pg-defense.cjs readiness --evidence review.json --trust request.json --signature signature.json --strict --json
+node scripts/pg-defense.cjs shield-replay --evidence traffic.json --trust replay-request.json --signature replay-signature.json --strict --json
+```
+
+다음 예제는 저장소 최상위에서 실행할 수 있습니다. 가상 자료로 두 역할을 한 프로세스에서 시연합니다. 실제 운용 시에는 역할과 키 보관 위치를 분리하세요.
+
+```js
+const crypto = require('node:crypto');
+const { createOperationRequest, signOperationEvidence, verifyOperationEvidence } =
+  require('./lib/operation-signature.cjs');
+
+async function demo() {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ml-dsa-65');
+  const request = createOperationRequest('readiness', publicKey, {
+    audience: 'demo-ci', ttlSeconds: 900, maxAgeSeconds: 3600,
+  });
+  const evidence = Buffer.from(JSON.stringify({
+    schema: 'node-pg-defense/operations/v1',
+    asOf: new Date().toISOString().slice(0, 19) + 'Z',
+  }));
+  const envelope = await signOperationEvidence(evidence, privateKey, request);
+  const report = verifyOperationEvidence('readiness', evidence, envelope, request);
+  console.log(report.authentication, report.summary);
+}
+demo().catch(() => { process.exitCode = 1; });
+```
+
+예제에서는 서명이 확인돼도 관측값이 비어 있어 16개 항목이 모두 미확인입니다. CLI로 옮기려면 검토자 측에서 `JSON.stringify(request)`, 발행자 측에서 `JSON.stringify(envelope)`를 각 파일에 UTF-8로 저장하세요. 자료는 서명 당시의 바이트를 그대로 유지하세요. 줄바꿈만 달라도 검증이 중단됩니다.
+
+- `--trust`와 `--signature`는 각각 최대 16 KiB, `--evidence`는 최대 2 MiB입니다. 중복 키를 거절합니다. 두 옵션을 모두 생략하면 기존 무서명 방식입니다. 하나만 쓰거나 검증에 실패하면 결과 없이 종료 코드 1을 반환합니다. 인증이 필요한 검토에서 옵션을 빼고 재시도하지 마세요.
+- `audience`는 영문자 또는 숫자로 시작하는 1~64자의 영문자·숫자·점·밑줄·하이픈 조합입니다. 검토자 시계로 요청 발급 시각부터 만료 직전까지 허용합니다. `ttlSeconds`는 1~86,400초, 기본 900초입니다. 검토 건마다 32바이트 무작위 값을 새로 발급합니다. 같은 요청과 서명은 만료 전까지 반복 검증할 수 있습니다.
+- `readiness`는 `asOf`가 미래이면 거절하고, 지정한 수명 이내일 때만 `request-and-as-of`를 표시합니다. `maxAgeSeconds`는 1~604,800초, 기본 86,400초입니다. `shield-replay`는 상대 시각만 있어 `request-only`로 표시합니다. 수집 시각의 진실성, 수집 누락, 키 폐기 여부는 따로 확인하세요. 서명은 내용을 암호화하지 않습니다.
+- 인증 성공 시 JSON의 `authentication.verified`는 `true`입니다. `--strict`의 운영 판정과 종료 코드 0·3·4는 그대로 유지됩니다.
+- 파일 읽기·크기 오류, 보조 파일의 JSON 문법·중복 키 오류, 무서명 자료 오류는 `INVALID_REPORT`입니다. 서명한 원자료가 다르거나 평가할 수 없을 때, 발행자·대상·시점이 일치하지 않을 때는 `EVIDENCE_AUTH_FAILED`입니다. 옵션 오류는 `INVALID_OPTIONS`, 지원하지 않는 Node 버전은 `PQC_UNSUPPORTED_RUNTIME`입니다.
+
+**상호운용 규약** · 요청 형식은 `node-pg-defense/operation-request/v1`입니다. 공개키는 DER SPKI의 표준 Base64, challenge는 소문자 16진수, issuedAt은 UTC 유닉스 초, 재생용 maxAgeSeconds는 null입니다. 요청의 `[schema, command, audience, issuerSpki, challenge, issuedAt, ttlSeconds, maxAgeSeconds]` 값을 이 순서의 JSON 배열로 직렬화해 SHA-256을 구합니다. 본문은 `JSON.stringify({ command, requestSha256, evidenceSha256 })`로 만들고 모든 해시는 소문자 16진수로 표기합니다. 자료 해시는 원본 바이트 기준입니다. DSSE의 payloadType은 `application/vnd.node-pg-defense.operation-statement.v1+json`입니다. UTF-8 본문과 타입을 DSSE PAE로 묶어 ML-DSA-65로 한 번 서명합니다. 선택적인 keyid는 `sha256:` 뒤에 SPKI 해시를 붙입니다. 신뢰 키는 검토자가 보관한 요청에서만 가져옵니다.
+
 ## 2. 운영 자료 만들기
 
 검토자가 통제하는 경로에 새 UTF-8 JSON 파일을 만듭니다. 예제는 입력 형식 확인에만 쓰고, 실제 확인한 항목만 새 파일에 기록하세요. 인증키, 사용자명, IP, 주소, URL, 원본 로그나 응답 본문을 쓰지 마세요. 식별자는 원본과 분리한 1~1,000,000,000의 정수를 사용합니다. 한 파일에서 같은 대상은 같은 번호를 쓰세요. 파일은 일반 파일 한 개, 최대 2 MiB입니다. 알 수 없는 필드, 중복 키, 잘못된 자료형은 거절합니다. CLI는 이 파일을 변경하지 않습니다.
