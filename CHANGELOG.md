@@ -10,6 +10,12 @@
 
 "경고가 늘 수 있습니다"는 코드를 바꾸지 않아도 새 판이 더 많은 곳을 알려 줄 수 있다는 뜻입니다. `check`는 `--fail-on-`으로 시작하는 옵션을 붙이지 않는 한 경고가 늘어도 종료 코드를 바꾸지 않습니다.
 
+## [0.40.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.40.0) · 2027-01-02
+
+`readiness`로 익명화한 운영 기록을 16개 기준에 대조합니다. `shield-replay`로 과거 요청을 다시 계산해 정상 요청을 막을지 확인합니다. Node.js 앱에서 명시적으로 연결할 수 있는 미들웨어도 추가했습니다. 기본 모드는 관찰이며 기존 설치와 `check` 동작은 그대로입니다.
+
+[실행 예제와 한계](docs/releases/v0.40.0.md) · [입력 형식과 운영 가이드](docs/operations.md)
+
 ## [0.39.0](https://github.com/Technoetic/node-pg-defense/releases/tag/v0.39.0) · 2027-01-01
 
 `package.json`이나 lock 파일을 읽다가, 또는 보고서를 만들다가 이 도구의 예상하지 못한 오류가 나도 `check`가 나머지 결과를 보여 줍니다. 전에는 보고서가 통째로 나오지 않았습니다. 못 만든 부분은 `--json`에서 `null`이거나, 비어 있거나, 온전하지 않고, `internalErrors`의 `part`에 이름이 나옵니다. `overrides`가 수천 겹인 `package.json`과, PostgreSQL 드라이버의 버전이 `{"toString": 1}` 같은 객체인 `package.json`에서 멈추던 문제도 고쳤습니다. 이런 오류가 없던 앱의 경고와 종료 코드는 그대로입니다.

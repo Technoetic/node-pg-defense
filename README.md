@@ -3,7 +3,7 @@
 **English:** This offline tool reads a Node.js and PostgreSQL application and lists the places where a value can change an SQL statement. [Read this page in English](README.en.md).
 
 <p>
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.39.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.39.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.40.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.40.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 이상"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT 라이선스"></a>
 </p>
@@ -25,11 +25,11 @@ Node.js와 PostgreSQL을 쓰는 앱의 코드를 읽어 SQL 인젝션과 데이�
 
 Node.js 22.16.0 이상과 Git이 필요합니다. `../my-service`를 앱의 `package.json`이 있는 폴더로 바꾸세요. `check`는 아무 파일도 바꾸지 않습니다.
 
-1. 저장소의 v0.39.0 태그를 내려받고 폴더로 이동합니다.
+1. 저장소의 v0.40.0 태그를 내려받고 폴더로 이동합니다.
 2. 대상 앱에 `check`를 실행해 경고와 자동 수정 후보를 확인합니다.
 
 ```sh
-git clone --branch v0.39.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.40.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 node scripts/pg-defense.cjs check --project "../my-service"
 ```
@@ -37,7 +37,7 @@ node scripts/pg-defense.cjs check --project "../my-service"
 위 그림의 작은 예제 앱을 검사하면 아래 보고서가 나옵니다(보고서 문장은 영어).
 
 ```text
-node-pg-defense 0.39.0 check | pg
+node-pg-defense 0.40.0 check | pg
 Read 4 files: 3 JavaScript, 1 settings, manifests and lock files.
 SQL text was followed through the functions and files of this package, but not into installed packages or other packages of the repository.
 
@@ -82,6 +82,17 @@ Credentials and connection (1)
 - **설정에서 살펴볼 곳을 알려 줍니다.** 12개 분류의 73개 항목에 맞는 줄을 경고로 보여 줍니다. 코드에 적힌 비밀번호, 꺼진 TLS 검증, 위험한 역할 권한 같은 것입니다.
 - **알려진 취약 버전을 알려 줍니다.** 드라이버, ORM, PostgreSQL, PgBouncer, Node.js의 버전을 공지된 수정 판과 견줍니다.
 - **한 가지 꼴의 쿼리를 고칩니다.** `pg`의 단순한 조회를 매개변수 쿼리로 바꾸고, 원본을 보관해 되돌릴 수 있게 합니다.
+
+### 운영 기록과 요청 차단 점검
+
+`readiness`는 익명화한 운영 기록에서 키 회수 시간, 경보 확인 시간, 복구 훈련 등 16개 운영 기준을 확인합니다. 기록이 없으면 미확인으로 표시합니다. `shield-replay`는 요청을 보내지 않고, 특정 경로에 접근한 사용자를 잠시 차단할 경우 정상 요청이 얼마나 영향을 받는지 계산합니다.
+
+```sh
+node scripts/pg-defense.cjs readiness --evidence docs/examples/readiness.json
+node scripts/pg-defense.cjs shield-replay --evidence docs/examples/shield-replay.json
+```
+
+예제는 가상 자료입니다. [입력 형식과 선택형 Node.js 미들웨어](docs/operations.md)를 참고하세요. 앱에 자동으로 설치하거나 운영 정책을 바꾸지 않습니다.
 
 ## 하지 않는 일
 

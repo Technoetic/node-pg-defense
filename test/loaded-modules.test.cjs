@@ -188,7 +188,25 @@ test('check loads only this repository and the listed built-ins, and nothing fro
   const policy = fs.readFileSync(path.join(root, 'SECURITY.md'), 'utf8');
   assert.deepEqual(loaded.filter((file) => /^(?:lib|vendor)\//.test(file) && !policy.includes('`' + file + '`')), []);
   assert.deepEqual(loaded.filter((file) => file.startsWith('lib/sites/')).sort(), SITE_MODULES.filter((file) => file.startsWith('lib/sites/')).sort());
+  for (const name of ['lib/operation-input.cjs', 'lib/readiness.cjs', 'lib/request-shield.cjs']) {
+    assert.ok(!loaded.includes(name), 'check should not initialise ' + name);
+  }
 });
+
+for (const command of ['readiness', 'shield-replay']) {
+  test(command + ' stays local and loads no code from the evidence folder', (t) => {
+    const project = inspectedProject(t);
+    const evidence = path.join(project, 'observations.json');
+    fs.copyFileSync(path.join(root, 'docs', 'examples', command + '.json'), evidence);
+    const run = runRecorded(t, [cli, command, '--evidence', evidence, '--json']);
+    assert.equal(run.child.status, 0, run.child.stderr);
+    assert.deepEqual(violations(run, project), []);
+    const loaded = [...run.files].map(repoPath);
+    assert.ok(loaded.includes('lib/operation-input.cjs'));
+    assert.ok(loaded.includes('lib/request-shield.cjs'));
+    assert.equal(loaded.includes('lib/readiness.cjs'), command === 'readiness');
+  });
+}
 
 test('each bundled parser is loaded by one module and by nothing else', (t) => {
   const project = inspectedProject(t);
