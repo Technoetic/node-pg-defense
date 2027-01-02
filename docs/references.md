@@ -2,6 +2,12 @@
 
 Node PG Defense의 73개 통제와 검증 절차에 사용한 공개 1차 자료를 기록한다. 동봉한 시험 데이터의 원본 커밋과 이용 조건은 각 벡터 디렉터리에 있다. [Acorn 출처와 라이선스](../vendor/README.md)
 
+## v0.40.0 운영 증빙과 요청 차단
+
+- [AI3, AI 해킹 방어 90일의 기록, 79쪽](https://doc4.ai/v/9VnNgj#79)의 16개 자체 점검 주제와 훈련 목표를 운영 기록 대조에 사용했다. [30~31쪽](https://doc4.ai/v/9VnNgj#30)의 공유 IP 사례를 참고해 정상 요청 오탐을 별도로 집계한다. 입력 형식과 판정 방법은 이 프로젝트가 정했다.
+- [Redme Shield](https://github.com/ai3inc/redme-shield)의 [운영 안내](https://github.com/ai3inc/redme-shield/blob/ab7fde342e44f29926bb862de6cdb590e4c88a84/docs/guide.md)에서 전용 경로, 적용 전 관찰, 정확한 차단 범위와 즉시 해제 방식을 참고했다. 식별은 호출 앱에 맡기고 외부 통신 없이 구현했다. 외부 코드, 정책 목록, 성능 수치는 포함하지 않았다.
+- [Express 프록시 신뢰 설정](https://expressjs.com/en/guide/behind-proxies.html), [OWASP 비밀번호 복구 지침](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html), [비밀 관리 지침](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html), [API 자원 소비 제한](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/)을 전달 헤더 처리, 일회성 검증, 키 관리와 비용 한도 설계에 참고했다.
+
 ## v0.35.0 CNSA 2.0·Shamir 에스크로·PQ-JWE/DPoP·RFC 9942·2026-12-30 USG/CVE·잠금 파일·인식론 계약 근거
 
 | 적용 범위 | 공개 출처 | 사용 맥락 |

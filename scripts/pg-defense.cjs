@@ -43,6 +43,10 @@ const { FILE_LIST, InternalErrors, OUTPUT, READ_ONLY_SETTING, REPORT, arePackage
 const { toSarif, repositoryPrefix } = require('../lib/sarif.cjs');
 const { scanProject, missingDriver, atomicApply, editBlocker, restoreLatest, historyNotUsed, sizeLimit } = require('../lib/workspace.cjs');
 
+const { assessReadiness } = require('../lib/readiness.cjs');
+const { readEvidence } = require('../lib/operation-input.cjs');
+const { replayTraffic } = require('../lib/request-shield.cjs');
+
 const MAX_DIFF_REPORT_BYTES = 16 * 1024 * 1024;
 const usage = `node scripts/pg-defense.cjs <command> [options]
 
@@ -66,6 +70,11 @@ diff --before <before.json> --after <after.json>   compare two check --json repo
   --fail-on-new-warning   exit 4 when the later report has a warning that the earlier one does not have, and exit 3
                           when an internal error of this tool left a gap in the later report
   --pqc                   count post-quantum warnings for that exit code as well
+
+readiness --evidence <file>           check a dated, redacted operations inventory and drill results
+shield-replay --evidence <file>       replay a labelled request timeline locally, without sending requests
+  --json                  derived counts only, without identifiers or event times
+  --strict                exit 3 for incomplete evidence, 4 for gaps (3 first). See docs/operations.md.
 
 Exit codes: 0 done, 1 error, 2 possible edit, 3 incomplete, 4 warning. Of 2, 3 and 4 the first match of 3, 4, 2 counts.`;
 const MAX_TIMING_SERIES_BYTES = 4 * 1024 * 1024;
@@ -209,6 +218,7 @@ const NEXT_LEGAL_STEPS = Object.freeze(
       'Ensure append-only event log lines are non-empty UTF-8 without embedded newlines, CR, or NUL bytes.',
     ],
     INVALID_REPORT: [
+      'For readiness or shield-replay, check the evidence schema and bounds in docs/operations.md.',
       'Pass the files that check --json wrote to --before and --after. UTF-8 and UTF-16 both work.',
       'If a file was changed or cut off, write it again with check --json.',
     ],
@@ -812,6 +822,8 @@ function invalidOptions(message) {
 // Which options a command takes. Everything else is refused, so that a gate which was meant to fail a
 // build cannot be written after a command that ignores it.
 const COMMAND_OPTIONS = Object.freeze({
+  readiness: ['--evidence', '--json', '--strict'],
+  'shield-replay': ['--evidence', '--json', '--strict'],
   check: ['--project', '--timing-series', '--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-candidate', '--fail-on-incomplete'],
   apply: ['--project', '--json', '--all', '--pqc'],
   restore: ['--project', '--json', '--own-history'],
@@ -843,6 +855,36 @@ function exitCodeFor(report, opts) {
   return opts['--fail-on-candidate'] && report.candidates.length ? 2 : 0;
 }
 
+function runOperations(command, opts) {
+  if (!opts['--evidence']) invalidOptions(command + ' requires --evidence <file>');
+  const doc = readEvidence(opts['--evidence']);
+  const review = command === 'readiness';
+  const result = review ? assessReadiness(doc) : replayTraffic(doc);
+  if (opts['--json']) console.log(toJson(result));
+  else if (review) {
+    const { met, gap, unknown } = result.summary;
+    console.log('Submitted observations only as of ' + result.asOf + ' | ' + met + ' met, ' + gap + ' gap, ' + unknown + ' unknown');
+    for (const item of result.checks) {
+      const detail = item.status === 'met' ? '' : ' ' + item.gaps + ' gap, ' + item.missing + ' missing' +
+        (item.missingClasses ? ', ' + item.missingClasses + ' missing traffic class(es)' : '') + '. ' + item.action;
+      console.log(item.id + '. ' + item.name + ' [' + item.status + ']' + detail);
+    }
+  } else {
+    console.log('Offline replay [' + result.status + '] | ' + result.seen + ' events, ' + result.wouldBlock + ' would block, ' +
+      result.falsePositives + ' false positives, ' + result.missed + ' missed, ' + result.overflows + ' over capacity');
+    const measured = result.measured;
+    console.log('Separately measured decisions [' + measured.status + '] | ' + measured.observed + ' recorded, ' +
+      measured.falsePositives + ' false positives, ' + measured.missed + ' missed, ' + measured.missing + ' missing.');
+  }
+  if (!opts['--strict']) return 0;
+  if (review) {
+    if (result.checks.some(item => item.status === 'unknown' || item.missing || item.missingClasses)) return 3;
+    return result.summary.gap ? 4 : 0;
+  }
+  if (!result.normal || !result.unwanted) return 3;
+  return result.status === 'gap' ? 4 : 0;
+}
+
 function main(argv) {
   if (argv.includes('--help') || argv.includes('-h')) {
     console.log(usage);
@@ -853,10 +895,14 @@ function main(argv) {
   try {
     const opts = parseOptions(
       rest,
-      ['--project', '--before', '--after', '--timing-series'],
-      ['--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-new-warning', '--fail-on-candidate', '--fail-on-incomplete', '--own-history'],
+      ['--evidence', '--project', '--before', '--after', '--timing-series'],
+      ['--strict', '--json', '--sarif', '--all', '--pqc', '--fail-on-warning', '--fail-on-new-warning', '--fail-on-candidate', '--fail-on-incomplete', '--own-history'],
     );
     requireAllowed(command, opts);
+    if (command === 'readiness' || command === 'shield-replay') {
+      process.exitCode = runOperations(command, opts);
+      return;
+    }
     if (command === 'diff') report = runDiff(opts['--before'], opts['--after']);
     else {
       const timingSeries = opts['--timing-series'] ? loadTimingSeriesFile(path.resolve(opts['--timing-series'])) : undefined;

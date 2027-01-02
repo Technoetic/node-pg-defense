@@ -188,6 +188,8 @@ Never forward untrusted arguments, load reviewer state from a submission, or let
 
 ## Optional evidence commands
 
+**Operational checks.** `lib/operation-input.cjs` reads one explicit local file. The caller controls its provenance and completeness. `lib/readiness.cjs` checks submitted observations, independent of the 73 static controls. `lib/request-shield.cjs` provides replay and opt-in middleware, with no network client or automatic registration. Observation is the default. Use dedicated, unused paths and trusted subject IDs only. No IP or forwarded header is treated as identity. Quarantines are per process, bounded and lost on restart. Missing identity or capacity leaves ordinary requests unaffected. See [operational boundaries](docs/operations.md).
+
 **Row level security.** The pooled RLS verifier authenticates with a generated non-owner service login in a disposable loopback database and checks a synthetic policy. The authorization of a real service has to be tested with the tenant memberships and database roles of that service. See [the RLS fixture contract](docs/rls-verification.md).
 
 **Dependencies.** The dependency verifier reads trusted CI artifacts for an identified lockfile or deployment. An SHA-256 match binds the supplied files to each other. The identity of the CI job, the deployment inventory and the advisory source come from the operator. Keep complete scanner reports in the CI environment and share the reduced evidence output. See [dependency evidence](docs/dependency-evidence.md).

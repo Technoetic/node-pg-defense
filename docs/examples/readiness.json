@@ -1,0 +1,189 @@
+{
+  "schema": "node-pg-defense/operations/v1",
+  "asOf": "2026-12-31T12:00:00Z",
+  "timeZone": "Asia/Seoul",
+  "inventory": {
+    "external": [
+      1,
+      2
+    ],
+    "registered": [
+      1
+    ],
+    "development": [
+      3
+    ],
+    "services": [
+      1,
+      2
+    ],
+    "repositories": [
+      1
+    ],
+    "resetFlows": [
+      1
+    ],
+    "keys": [
+      {
+        "id": 1,
+        "services": [
+          1
+        ],
+        "provider": "ai",
+        "external": true
+      },
+      {
+        "id": 2,
+        "services": [
+          2
+        ],
+        "provider": "cloud",
+        "external": false
+      }
+    ],
+    "apis": [
+      1
+    ]
+  },
+  "tls": [
+    {
+      "asset": 1,
+      "tls13": true
+    },
+    {
+      "asset": 2,
+      "tls13": true
+    }
+  ],
+  "exposure": [
+    {
+      "site": 3,
+      "externalReachable": false
+    }
+  ],
+  "isolation": [
+    {
+      "source": 1,
+      "target": 2,
+      "allowed": false
+    },
+    {
+      "source": 2,
+      "target": 1,
+      "allowed": false
+    }
+  ],
+  "secretScans": [
+    {
+      "repo": 1,
+      "complete": true,
+      "findings": 0
+    }
+  ],
+  "reset": [
+    {
+      "flow": 1,
+      "validAccepted": true,
+      "missingAccepted": false,
+      "replayAccepted": false,
+      "expiredAccepted": false
+    }
+  ],
+  "budgets": [
+    {
+      "key": 1,
+      "dailyLimit": 100,
+      "hardStop": true
+    },
+    {
+      "key": 2,
+      "dailyLimit": 200,
+      "hardStop": true
+    }
+  ],
+  "ownership": [
+    {
+      "api": 1,
+      "ownerAccepted": true,
+      "otherAccepted": false
+    }
+  ],
+  "traffic": {
+    "schema": "node-pg-defense/replay/v1",
+    "ttlMs": 60000,
+    "events": [
+      {
+        "atMs": 0,
+        "subject": 1,
+        "kind": "decoy",
+        "label": "unwanted",
+        "autoBlocked": true
+      },
+      {
+        "atMs": 10,
+        "subject": 2,
+        "kind": "request",
+        "label": "normal",
+        "autoBlocked": false
+      },
+      {
+        "atMs": 20,
+        "subject": 1,
+        "kind": "request",
+        "label": "unwanted",
+        "autoBlocked": true
+      },
+      {
+        "atMs": 60000,
+        "subject": 1,
+        "kind": "request",
+        "label": "normal",
+        "autoBlocked": false
+      }
+    ]
+  },
+  "departures": [
+    {
+      "leftAt": "2026-12-30T12:00:00Z",
+      "keys": [
+        1,
+        2
+      ],
+      "rotations": [
+        {
+          "key": 1,
+          "at": "2026-12-30T12:10:00Z"
+        },
+        {
+          "key": 2,
+          "at": "2026-12-30T12:15:00Z"
+        }
+      ]
+    }
+  ],
+  "revocations": [
+    {
+      "key": 1,
+      "requestedAt": "2026-12-30T03:00:00Z",
+      "rejectedAt": "2026-12-30T03:05:01Z",
+      "otherKeyWorks": true
+    }
+  ],
+  "alerts": [
+    {
+      "at": "2026-12-30T04:00:00Z",
+      "acknowledgedAt": "2026-12-30T04:10:00Z"
+    }
+  ],
+  "logs": {
+    "separate": true,
+    "days": 90
+  },
+  "patches": [
+    {
+      "knownAt": "2026-12-23T00:00:00Z",
+      "patchedAt": "2026-12-30T00:00:00Z"
+    }
+  ],
+  "restores": []
+}

@@ -1,7 +1,7 @@
 # Node PG Defense
 
 <div align="center">
-  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.39.0"><img src="docs/art/badge-release.svg" alt="Release v0.39.0"></a>
+  <a href="https://github.com/Technoetic/node-pg-defense/releases/tag/v0.40.0"><img src="docs/art/badge-release.svg" alt="Release v0.40.0"></a>
   <a href="package.json"><img src="docs/art/badge-node.svg" alt="Node.js 22.16.0 or newer"></a>
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT license"></a>
 </div>
@@ -20,6 +20,17 @@ The Korean README and the documents in `docs/` are the reference; most of them a
 - **It names versions with known holes.** It compares drivers, ORMs, PostgreSQL, PgBouncer and Node.js with the published fixed versions.
 - **It edits one kind of query.** It turns simple `pg` lookups into parameterized queries and keeps the originals, so that you can undo it.
 
+### Operations evidence and request replay
+
+Use `readiness` for 16 checks of de-identified operational records, including key withdrawal, alert timing and restore drills. Missing evidence stays unknown. Use `shield-replay` to estimate false positives and missed requests without sending traffic.
+
+```sh
+node scripts/pg-defense.cjs readiness --evidence docs/examples/readiness.json
+node scripts/pg-defense.cjs shield-replay --evidence docs/examples/shield-replay.json
+```
+
+The examples are synthetic. See [the input contract and optional Node.js middleware](docs/operations.md). No application is instrumented automatically.
+
 ## What it does not do
 
 - **It does not call an application safe.** A warning asks for a review. No warning does not mean that the application is safe.
@@ -32,7 +43,7 @@ The Korean README and the documents in `docs/` are the reference; most of them a
 You need Node.js 22.16.0 or newer and Git. Replace `../my-service` with the folder that holds the `package.json` of your application. `check` changes no file.
 
 ```sh
-git clone --branch v0.39.0 https://github.com/Technoetic/node-pg-defense.git
+git clone --branch v0.40.0 https://github.com/Technoetic/node-pg-defense.git
 cd node-pg-defense
 node scripts/pg-defense.cjs check --project "../my-service"
 ```
@@ -40,7 +51,7 @@ node scripts/pg-defense.cjs check --project "../my-service"
 This is the report for a small example application.
 
 ```text
-node-pg-defense 0.39.0 check | pg
+node-pg-defense 0.40.0 check | pg
 Read 4 files: 3 JavaScript, 1 settings, manifests and lock files.
 SQL text was followed through the functions and files of this package, but not into installed packages or other packages of the repository.
 

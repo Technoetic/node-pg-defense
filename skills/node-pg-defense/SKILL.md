@@ -61,6 +61,10 @@ Write in the user's language and start with the answer. Keep it to about one pag
 
 Do not list all 73 controls and do not quote field names of the JSON report unless the user asks. Do not call the application safe, passed or proven. Mention post-quantum findings in one sentence unless the request is about them. Keep customer data, credentials and bound values out of the report. Use synthetic values in examples.
 
+## Operations evidence
+
+When the user asks about operational readiness, use only an explicitly supplied, redacted file. Run `node scripts/pg-defense.cjs readiness --evidence <file> --json`. For an anonymised timeline use `node scripts/pg-defense.cjs shield-replay --evidence <file> --json`. See `docs/operations.md` for the schema, examples, and the optional `--strict` gate. Do not use examples to grade a deployment. Report missing observations separately. A simulated block does not demonstrate a real block. Do not request secrets or raw traffic. Do not install the optional middleware or enable enforcement as part of a review.
+
 ## Other commands
 
 - CI: `check --project "<application-root>" --fail-on-warning` exits 4 when there is a warning; `--fail-on-incomplete` exits 3 when a selected file was skipped or not analysed; every `--fail-on-` option exits 3 when the report has a line `INTERNAL ERROR`; `--sarif` writes SARIF 2.1.0. `diff --before before.json --after after.json --fail-on-new-warning` compares two `check --json` reports and exits 4 for a warning that the earlier one does not have. A warning that disappeared is no proof of a fix. See `docs/report-comparison.md`.
